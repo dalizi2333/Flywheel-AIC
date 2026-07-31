@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.backend.engine.indirect;
 
+import java.lang.reflect.Method;
+
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL32;
@@ -217,15 +219,25 @@ public class OitFramebuffer {
 
 	/**
 	 * 26.1.2: RenderTarget 不再暴露 FBO id。通过 GlTextureView.getFbo 获取，
-	 * DirectStateAccess 需从 GlDevice（package-private）反射获取。
+	 * DirectStateAccess 需从 GlDevice（package-private）反射获取（静态缓存 Method + setAccessible）。
 	 */
+	private static final Method DIRECT_STATE_ACCESS = loadDirectStateAccess();
+
+	private static Method loadDirectStateAccess() {
+		try {
+			var method = RenderSystem.getDevice().getClass().getDeclaredMethod("directStateAccess");
+			method.setAccessible(true);
+			return method;
+		} catch (ReflectiveOperationException e) {
+			throw new RuntimeException("Failed to access DirectStateAccess", e);
+		}
+	}
+
 	private static int targetFbo(RenderTarget target) {
 		try {
-			var device = RenderSystem.getDevice();
-			var method = device.getClass().getMethod("directStateAccess");
-			var dsa = method.invoke(device);
+			var dsa = DIRECT_STATE_ACCESS.invoke(RenderSystem.getDevice());
 			return ((GlTextureView) target.getColorTextureView()).getFbo((DirectStateAccess) dsa, target.getDepthTexture());
-		} catch (Exception e) {
+		} catch (ReflectiveOperationException e) {
 			throw new RuntimeException("Failed to get target framebuffer", e);
 		}
 	}

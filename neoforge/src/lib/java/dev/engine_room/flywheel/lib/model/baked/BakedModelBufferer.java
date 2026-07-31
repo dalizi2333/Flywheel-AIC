@@ -14,12 +14,7 @@ import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockQuadOutput;
 import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
-import net.minecraft.client.renderer.block.dispatch.BlockModelRotation;
-import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.minecraft.client.resources.model.ModelBaker;
-import net.minecraft.client.resources.model.ModelBakery;
-import net.minecraft.client.resources.model.ResolvedModel;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.resources.model.geometry.QuadCollection;
 import net.minecraft.core.BlockPos;
@@ -35,40 +30,15 @@ final class BakedModelBufferer {
 	}
 
 	/**
-	 * 26.1.2: ModelBaker 只在烘焙流程内部可用（ModelBakery.ModelBakerImpl），外部无公开入口，
-	 * 通过反射按类型从 ModelBakery 中取出。
-	 */
-	private static ModelBaker getBaker() {
-		try {
-			var bakery = Minecraft.getInstance().getModelManager().getModelBakery();
-			for (var field : ModelBakery.class.getDeclaredFields()) {
-				field.setAccessible(true);
-				if (ModelBaker.class.isAssignableFrom(field.getType())) {
-					return (ModelBaker) field.get(bakery);
-			}
-		}
-		throw new IllegalStateException("No ModelBaker field found in ModelBakery");
-	} catch (ReflectiveOperationException e) {
-		throw new RuntimeException("Failed to access ModelBaker", e);
-	}
-}
-
-	/**
-	 * Buffer a single resolved model (e.g. PartialModel) into a SimpleModel.
-	 * 26.1.2: quads 从 ResolvedModel.getTopGeometry().bakeTopGeometry 提取，不再经 ModelBlockRenderer。
+	 * Buffer a single baked quad collection (e.g. from {@link dev.engine_room.flywheel.lib.model.baked.PartialModel#get()}) into a SimpleModel.
+	 * 26.1.2: quads 经 StandaloneModelLoader 烘焙后直接提取，不再需要 ModelBaker。
 	 * poseStack 参数保留用于 API 兼容，26.1.2 的 BlockQuadOutput 直接输出坐标，变换不再应用。
 	 */
-	public static SimpleModel bufferModel(ResolvedModel model, BlockPos pos, BlockAndTintGetter level, BlockState state, @Nullable PoseStack poseStack, BlockMaterialFunction blockMaterialFunction) {
+	public static SimpleModel bufferModel(QuadCollection quads, BlockPos pos, BlockAndTintGetter level, BlockState state, @Nullable PoseStack poseStack, BlockMaterialFunction blockMaterialFunction) {
 		ThreadLocalObjects objects = THREAD_LOCAL_OBJECTS.get();
 		MeshEmitterManager<NeoforgeMeshEmitter> emitters = objects.emitters;
 
 		emitters.prepare(blockMaterialFunction);
-
-		QuadCollection quads = model.bakeTopGeometry(
-				model.getTopTextureSlots(),
-				getBaker(),
-				BlockModelRotation.IDENTITY
-		);
 
 		for (BakedQuad quad : quads.getAll()) {
 			NeoforgeMeshEmitter emitter = emitters.getEmitter(quad.materialInfo().layer());
@@ -116,15 +86,17 @@ final class BakedModelBufferer {
 				FluidState fluidState = state.getFluidState();
 
 				if (!fluidState.isEmpty()) {
-					fluidRenderer.tesselate(level, pos, fluidOutput, state, fluidState);
+					// 26.1.2: FluidRenderer 对 null builder 无防护，先预检材质再 tesselate（getBuffer 同 Material 幂等）
+					var fluidModel = mc.getModelManager().getFluidStateModelSet().get(fluidState);
+					if (emitters.getEmitter(fluidModel.layer()).getBufferForFluid() != null) {
+						fluidRenderer.tesselate(level, pos, fluidOutput, state, fluidState);
+					}
 				}
 			}
 
 			if (state.getRenderShape() == RenderShape.MODEL) {
-				poseStack.pushPose();
-				poseStack.translate(pos.getX(), pos.getY(), pos.getZ());
-				blockRenderer.tesselateBlock(output, 0, 0, 0, level, pos, state, blockModelSet.get(state), state.getSeed(pos));
-				poseStack.popPose();
+				// 26.1.2: BlockQuadOutput 直接输出世界坐标（旧 poseStack 变换语义由坐标基准保留）
+				blockRenderer.tesselateBlock(output, (float) pos.getX(), (float) pos.getY(), (float) pos.getZ(), level, pos, state, blockModelSet.get(state), state.getSeed(pos));
 			}
 		}
 

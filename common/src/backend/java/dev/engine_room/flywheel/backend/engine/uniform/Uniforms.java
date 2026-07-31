@@ -11,12 +11,13 @@ public final class Uniforms {
 	public static final int LEVEL_INDEX = 4;
 
 	public static final String FRAME_BLOCK_NAME = "_FlwFrameUniforms";
-	public static final String FOG_BLOCK_NAME = "_FlwFogUniforms";
+	// 26.1.2: fog block 与 MC FogRenderer 同名同布局，数据直接绑 MC 的 GpuBufferSlice
+	public static final String FOG_BLOCK_NAME = "Fog";
 	public static final String OPTIONS_BLOCK_NAME = "_FlwOptionsUniforms";
 	public static final String PLAYER_BLOCK_NAME = "_FlwPlayerUniforms";
 	public static final String LEVEL_BLOCK_NAME = "_FlwLevelUniforms";
 
-	private static final UniformBuffer[] ALL_BUFFERS = { FrameUniforms.BUFFER, FogUniforms.BUFFER, OptionsUniforms.BUFFER, PlayerUniforms.BUFFER, LevelUniforms.BUFFER };
+	private static final UniformBuffer[] ALL_BUFFERS = { FrameUniforms.BUFFER, OptionsUniforms.BUFFER, PlayerUniforms.BUFFER, LevelUniforms.BUFFER };
 
 	private Uniforms() {
 	}
@@ -31,6 +32,8 @@ public final class Uniforms {
 		for (UniformBuffer buffer : ALL_BUFFERS) {
 			buffer.bind();
 		}
+		// fog 数据来自 MC FogRenderer（GPU 侧 GpuBufferSlice），每帧重新绑定
+		FogUniforms.update();
 	}
 
 	private static void deleteAll() {

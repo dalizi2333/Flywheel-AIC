@@ -93,7 +93,11 @@ void _flw_main(in FlwInstance instance, in uint stableInstanceID, in uint baseVe
 
     flw_vertexNormal = normalize(flw_vertexNormal);
 
-    flw_distance = fogDistance(flw_vertexPos.xyz, flw_cameraPos, flw_fogShape);
+    // 26.1.2: MC fog 无 FogShape，改为同时输出球形/圆柱距离（flw_totalFogValue 双距离雾），
+    // flw_distance 保持 API 兼容（圆柱距离，等价于 1.21.1 默认 CYLINDER 语义）
+    vec3 _flw_relPos = flw_vertexPos.xyz - flw_cameraPos;
+    flw_fogDistances = vec2(sphericalDistance(_flw_relPos), cylindricalDistance(_flw_relPos));
+    flw_distance = flw_fogDistances.y;
 
     gl_Position = flw_viewProjection * flw_vertexPos;
 

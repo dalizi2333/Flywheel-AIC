@@ -1,14 +1,38 @@
 package dev.engine_room.flywheel.backend.engine.uniform;
 
-import com.mojang.blaze3d.systems.RenderSystem;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL32;
+
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
+
+import dev.engine_room.flywheel.backend.mixin.GlBufferAccessor;
 
 public final class FogUniforms extends UniformWriter {
-	private static final int SIZE = 4 * 7;
-	static final UniformBuffer BUFFER = new UniformBuffer(Uniforms.FOG_INDEX, SIZE);
+	@Nullable
+	private static volatile GpuBufferSlice currentFog;
+
+	private FogUniforms() {
+	}
+
+	/**
+	 * 26.1.2: fog 数据由 MC FogRenderer 管理为 GpuBufferSlice（vec4 FogColor + 6 floats，无 FogShape）。
+	 * 不再自建 CPU buffer。
+	 * <p>
+	 * 注意：不能直接读 {@code RenderSystem.getShaderFog()} —— 26.1.2 的 setShaderFog(terrainFog)
+	 * 发生在 framegraph 区块 pass 内（引擎渲染之后），渲染时读到的是上一帧的 NONE 空 buffer。
+	 * 正确数据源是 renderLevel 签名自带的 terrainFog 参数，经 {@link #setFog} 传入。
+	 */
+	public static void setFog(@Nullable GpuBufferSlice fog) {
+		currentFog = fog;
+	}
 
 	public static void update() {
-		// TODO(运行时): 26.1.2 fog 由 MC FogRenderer 管理为 GpuBufferSlice（vec4 color + 6 floats，无 FogShape），
-		// 布局与 Flywheel shader 的 _FlwFogUniforms (color+range+shape) 不兼容。
-		// 计划：flywheel 的 fog.glsl 改为直接声明 MC 的 Fog UBO 布局，本类废弃。
+		GpuBufferSlice fog = currentFog;
+		if (fog != null) {
+			GL32.glBindBufferRange(GL32.GL_UNIFORM_BUFFER, Uniforms.FOG_INDEX, ((GlBufferAccessor) fog.buffer()).flywheel$handle(), fog.offset(), fog.length());
+		} else {
+			// 解绑陈旧状态，避免引用已关闭的 buffer
+			GL32.glBindBufferRange(GL32.GL_UNIFORM_BUFFER, Uniforms.FOG_INDEX, 0, 0, 0);
+		}
 	}
 }

@@ -7,7 +7,9 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.attribute.EnvironmentAttributes;
+import net.minecraft.world.level.CardinalLighting;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.phys.Vec3;
 
 public final class LevelUniforms extends UniformWriter {
@@ -47,8 +49,8 @@ public final class LevelUniforms extends UniformWriter {
 
 		ptr = writeFloat(ptr, probe.getValue(EnvironmentAttributes.SUN_ANGLE, partialTick));
 
-		// 26.1.2: 月相枚举；亮度用 MOON_ANGLE 近似原 getMoonBrightness 语义
-		ptr = writeFloat(ptr, probe.getValue(EnvironmentAttributes.MOON_ANGLE, partialTick) / 360f + 0.5f);
+		// 26.1.2: 月相亮度用 MOON_BRIGHTNESS_PER_PHASE 表（与 1.21.1 getMoonBrightness 一致）
+		ptr = writeFloat(ptr, DimensionType.MOON_BRIGHTNESS_PER_PHASE[probe.getValue(EnvironmentAttributes.MOON_PHASE, partialTick).index()]);
 		ptr = writeInt(ptr, probe.getValue(EnvironmentAttributes.MOON_PHASE, partialTick).index());
 
 		ptr = writeInt(ptr, level.isRaining() ? 1 : 0);
@@ -58,8 +60,8 @@ public final class LevelUniforms extends UniformWriter {
 
 		ptr = writeFloat(ptr, level.getSkyDarken());
 
-		// 26.1.2: DimensionEffects 已并入 EnvironmentAttributes.AMBIENT_LIGHT_COLOR
-		ptr = writeInt(ptr, probe.getValue(EnvironmentAttributes.AMBIENT_LIGHT_COLOR, partialTick) != -16777216 ? 1 : 0);
+		// 26.1.2: constantAmbientLight 等价于 Nether 维度的 cardinalLighting（DimensionEffects 已并入 EnvironmentAttributes）
+		ptr = writeInt(ptr, level.dimensionType().cardinalLightType() == CardinalLighting.Type.NETHER ? 1 : 0);
 
 		// TODO: use defines for custom dimension ids
         int dimensionId;

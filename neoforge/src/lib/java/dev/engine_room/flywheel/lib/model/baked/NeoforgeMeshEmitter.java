@@ -36,7 +36,9 @@ public class NeoforgeMeshEmitter extends MeshEmitter implements BlockQuadOutput 
 	public void put(float x, float y, float z, BakedQuad quad, QuadInstance instance) {
 		boolean shade = quad.materialInfo().shade();
 		boolean ao = quad.materialInfo().ambientOcclusion() && defaultAo;
-		Material key = blockMaterialFunction.apply(quad.materialInfo().itemRenderType(), shade, ao);
+		// 26.1.2: 材质键不能用 quad.materialInfo().itemRenderType()（item 系 RenderType，与 ModelUtil.CHUNK_LAYERS 的 entity 系引用不相等），
+		// 改用 layer.ordinal() 映射到 CHUNK_LAYERS 的下标
+		Material key = blockMaterialFunction.apply(ModelUtil.CHUNK_LAYERS[quad.materialInfo().layer().ordinal()], shade, ao);
 		if (key != null) {
 			BufferBuilder bufferBuilder = getBuffer(key);
 			if (bufferBuilder != null) {

@@ -9,5 +9,6 @@ vec4 linearFogFade(vec4 color, float distance, float fogStart, float fogEnd) {
 }
 
 vec4 flw_fogFilter(vec4 color) {
-    return linearFogFade(color, flw_distance, flw_fogRange.x, flw_fogRange.y);
+    // 26.1.2: 实体淡出用 render distance 雾（圆柱距离）
+    return linearFogFade(color, flw_fogDistances.y, FogRenderDistanceStart, FogRenderDistanceEnd);
 }

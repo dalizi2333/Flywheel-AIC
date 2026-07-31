@@ -8,14 +8,3 @@ float cylindricalDistance(vec3 relativePos) {
     return max(distXZ, distY);
 }
 
-float fogDistance(vec3 relativePos, int fogShape) {
-    if (fogShape == 0) {
-        return sphericalDistance(relativePos);
-    } else {
-        return cylindricalDistance(relativePos);
-    }
-}
-
-float fogDistance(vec3 worldPos, vec3 cameraPos, int fogShape) {
-    return fogDistance(worldPos - cameraPos, fogShape);
-}

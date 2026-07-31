@@ -9,12 +9,16 @@ import dev.engine_room.flywheel.api.event.ReloadLevelRendererEvent;
 import dev.engine_room.flywheel.backend.compile.FlwProgramsReloader;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.impl.visualization.VisualizationEventHandler;
+import dev.engine_room.flywheel.lib.model.baked.PartialModelEventHandler;
 import dev.engine_room.flywheel.lib.util.LevelAttached;
 import dev.engine_room.flywheel.lib.util.RendererReloadCache;
 import dev.engine_room.flywheel.lib.util.ResourceReloadHolder;
 import dev.engine_room.flywheel.lib.util.ResourceUtil;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.debug.DebugScreenEntryStatus;
+import net.minecraft.client.gui.components.debug.DebugScreenProfile;
 import net.minecraft.commands.synchronization.ArgumentTypeInfos;
+import net.minecraft.resources.Identifier;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.CrashReportCallables;
@@ -22,6 +26,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.RegisterDebugEntriesEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
@@ -64,8 +69,14 @@ public final class FlywheelNeoForge {
 
 		gameEventBus.addListener(FlwCommands::registerClientCommands);
 
-		// TODO(26.1.2): CustomizeGuiOverlayEvent.DebugText 已随 debug overlay 重构移除，
-		// FlwDebugInfo 的 debug 文本注入暂未迁移（需新的 DebugScreenOverlay 注入点）
+		// 26.1.2: CustomizeGuiOverlayEvent.DebugText 已随 debug overlay 重构删除，
+		// F3 调试文本改用 RegisterDebugEntriesEvent + DebugScreenEntry 体系
+		modEventBus.addListener((RegisterDebugEntriesEvent e) -> {
+			var id = Identifier.fromNamespaceAndPath(Flywheel.ID, "debug_info");
+			e.register(id, FlywheelDebugEntry.INSTANCE);
+			// register 只加入 entries 表，必须 includeInProfile 才能在默认 F3 profile 中显示
+			e.includeInProfile(id, DebugScreenProfile.DEFAULT, DebugScreenEntryStatus.IN_OVERLAY);
+		});
 
 		modEventBus.addListener((EndClientResourceReloadEvent e) -> BackendManagerImpl.onEndClientResourceReload(e.error().isPresent()));
 
@@ -83,8 +94,7 @@ public final class FlywheelNeoForge {
 
 		modEventBus.addListener((EndClientResourceReloadEvent e) -> RendererReloadCache.onReloadLevelRenderer());
 		modEventBus.addListener((EndClientResourceReloadEvent e) -> ResourceReloadHolder.onEndClientResourceReload());
-		// TODO(26.1.2): PartialModelEventHandler 依赖的 ModelEvent.RegisterAdditional/BakingCompleted 已随模型系统重构移除，
-		// 需改用 NeoForge StandaloneModelLoader 注册机制（API 待确认）
+		modEventBus.addListener(PartialModelEventHandler::onRegisterStandalone);
 	}
 
 	private static void registerBackendEventListeners(IEventBus gameEventBus, IEventBus modEventBus) {

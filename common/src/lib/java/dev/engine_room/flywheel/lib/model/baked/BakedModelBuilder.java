@@ -11,12 +11,12 @@ import dev.engine_room.flywheel.lib.internal.FlwLibXplat;
 import dev.engine_room.flywheel.lib.model.ModelUtil;
 import dev.engine_room.flywheel.lib.model.SimpleModel;
 import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.resources.model.ResolvedModel;
+import net.minecraft.client.resources.model.geometry.QuadCollection;
 import net.minecraft.core.BlockPos;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 
 public final class BakedModelBuilder {
-	final ResolvedModel bakedModel;
+	final QuadCollection quads;
 	@Nullable
 	BlockAndTintGetter level;
 	@Nullable
@@ -26,8 +26,8 @@ public final class BakedModelBuilder {
 	@Nullable
 	BlockMaterialFunction materialFunc;
 
-	public BakedModelBuilder(ResolvedModel bakedModel) {
-		this.bakedModel = bakedModel;
+	public BakedModelBuilder(QuadCollection quads) {
+		this.quads = quads;
 	}
 
 	public BakedModelBuilder level(@Nullable BlockAndTintGetter level) {

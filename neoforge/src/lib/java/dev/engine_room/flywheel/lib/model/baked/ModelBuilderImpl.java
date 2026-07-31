@@ -14,7 +14,7 @@ public final class ModelBuilderImpl {
 	public static SimpleModel buildBakedModelBuilder(BakedModelBuilder builder) {
 		BlockState blockState = builder.level.getBlockState(builder.pos);
 
-		return BakedModelBufferer.bufferModel(builder.bakedModel, builder.pos, builder.level, blockState, builder.poseStack, builder.materialFunc);
+		return BakedModelBufferer.bufferModel(builder.quads, builder.pos, builder.level, blockState, builder.poseStack, builder.materialFunc);
 	}
 
 	public static SimpleModel buildBlockModelBuilder(BlockModelBuilder builder) {

@@ -10,6 +10,8 @@ in vec2 flw_vertexLight;
 in vec3 flw_vertexNormal;
 
 in float flw_distance;
+// 26.1.2: MC 双距离雾（x=球形/environmental，y=圆柱/render distance）
+in vec2 flw_fogDistances;
 
 vec4 flw_sampleColor;
 

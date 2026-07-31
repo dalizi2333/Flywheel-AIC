@@ -10,6 +10,8 @@ out vec2 flw_vertexLight;
 out vec3 flw_vertexNormal;
 
 out float flw_distance;
+// 26.1.2: MC 双距离雾（x=球形/environmental，y=圆柱/render distance）
+out vec2 flw_fogDistances;
 
 FlwMaterial flw_material;
 
