@@ -67,6 +67,7 @@ docs/*.local
 .codegraph/
 /.commit-msg/
 .qoder/repowiki/knowledge/
+.qoder/repowiki/zh/meta/repowiki-metadata.json
 mcmodsrepo
 src/*/generatedPackageInfos/
 */src/*/generatedPackageInfos/
