@@ -1,10 +1,16 @@
 package dev.engine_room.flywheel.backend.engine.indirect;
 
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL46;
 
+import com.mojang.blaze3d.opengl.DirectStateAccess;
+import com.mojang.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.opengl.GlTexture;
+import com.mojang.blaze3d.opengl.GlTextureView;
+import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 
 import dev.engine_room.flywheel.backend.NoiseTextures;
@@ -61,17 +67,17 @@ public class OitFramebuffer {
 
 		Samplers.COEFFICIENTS.makeActive();
 		// Bind zero to render system to make sure we clear their internal state
-		RenderSystem.bindTexture(0);
+		GlStateManager._bindTexture(0);
 		GL32.glBindTexture(GL32.GL_TEXTURE_2D_ARRAY, coefficients);
 
 		Samplers.DEPTH_RANGE.makeActive();
-		RenderSystem.bindTexture(depthBounds);
+		GlStateManager._bindTexture(depthBounds);
 
 		Samplers.NOISE.makeActive();
-		NoiseTextures.BLUE_NOISE.bind();
+		GlStateManager._bindTexture(((GlTexture) NoiseTextures.BLUE_NOISE.getTexture()).glId());
 
 		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, fbo);
-		GL32.glFramebufferTexture(GL32.GL_FRAMEBUFFER, GL32.GL_DEPTH_ATTACHMENT, renderTarget.getDepthTextureId(), 0);
+		GL32.glFramebufferTexture(GL32.GL_FRAMEBUFFER, GL32.GL_DEPTH_ATTACHMENT, ((GlTextureView) renderTarget.getDepthTextureView()).texture().glId(), 0);
 	}
 
 	/**
@@ -79,21 +85,21 @@ public class OitFramebuffer {
 	 */
 	public void depthRange() {
 		// No depth writes, but we'll still use the depth test.
-		RenderSystem.depthMask(false);
-		RenderSystem.colorMask(true, true, true, true);
-		RenderSystem.enableBlend();
-		RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE);
-		RenderSystem.blendEquation(GL32.GL_MAX);
+		GlStateManager._depthMask(false);
+		GlStateManager._colorMask(ColorTargetState.WRITE_ALL);
+		GlStateManager._enableBlend();
+		GlStateManager._blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE);
+		GL14.glBlendEquation(GL14.GL_MAX);
 
-		var far = Minecraft.getInstance().gameRenderer.getDepthFar();
+		var far = Minecraft.getInstance().gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar;
 
 		if (GlCompat.SUPPORTS_DSA) {
 			GL46.glNamedFramebufferDrawBuffers(fbo, DEPTH_RANGE_DRAW_BUFFERS);
 			GL46.glClearNamedFramebufferfv(fbo, GL46.GL_COLOR, 0, new float[]{-far, -far, 0, 0});
 		} else {
 			GL32.glDrawBuffers(DEPTH_RANGE_DRAW_BUFFERS);
-			RenderSystem.clearColor(-far, -far, 0, 0);
-			RenderSystem.clear(GL32.GL_COLOR_BUFFER_BIT, false);
+			GL11.glClearColor(-far, -far, 0, 0);
+			GlStateManager._clear(GL32.GL_COLOR_BUFFER_BIT);
 		}
 	}
 
@@ -102,11 +108,11 @@ public class OitFramebuffer {
 	 */
 	public void renderTransmittance() {
 		// No depth writes, but we'll still use the depth test
-		RenderSystem.depthMask(false);
-		RenderSystem.colorMask(true, true, true, true);
-		RenderSystem.enableBlend();
-		RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE);
-		RenderSystem.blendEquation(GL32.GL_FUNC_ADD);
+		GlStateManager._depthMask(false);
+		GlStateManager._colorMask(ColorTargetState.WRITE_ALL);
+		GlStateManager._enableBlend();
+		GlStateManager._blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE);
+		GL14.glBlendEquation(GL14.GL_FUNC_ADD);
 
 		if (GlCompat.SUPPORTS_DSA) {
 			GL46.glNamedFramebufferDrawBuffers(fbo, RENDER_TRANSMITTANCE_DRAW_BUFFERS);
@@ -117,8 +123,8 @@ public class OitFramebuffer {
 			GL46.glClearNamedFramebufferfv(fbo, GL46.GL_COLOR, 3, CLEAR_TO_ZERO);
 		} else {
 			GL32.glDrawBuffers(RENDER_TRANSMITTANCE_DRAW_BUFFERS);
-			RenderSystem.clearColor(0, 0, 0, 0);
-			RenderSystem.clear(GL32.GL_COLOR_BUFFER_BIT, false);
+			GL11.glClearColor(0, 0, 0, 0);
+			GlStateManager._clear(GL32.GL_COLOR_BUFFER_BIT);
 		}
 	}
 
@@ -128,10 +134,10 @@ public class OitFramebuffer {
 	 */
 	public void renderDepthFromTransmittance() {
 		// Only write to depth, not color.
-		RenderSystem.depthMask(true);
-		RenderSystem.colorMask(false, false, false, false);
-		RenderSystem.disableBlend();
-		RenderSystem.depthFunc(GL32.GL_ALWAYS);
+		GlStateManager._depthMask(true);
+		GlStateManager._colorMask(ColorTargetState.WRITE_NONE);
+		GlStateManager._disableBlend();
+		GlStateManager._depthFunc(GL32.GL_ALWAYS);
 
 		if (GlCompat.SUPPORTS_DSA) {
 			GL46.glNamedFramebufferDrawBuffers(fbo, DEPTH_ONLY_DRAW_BUFFERS);
@@ -150,11 +156,11 @@ public class OitFramebuffer {
 	 */
 	public void accumulate() {
 		// No depth writes, but we'll still use the depth test
-		RenderSystem.depthMask(false);
-		RenderSystem.colorMask(true, true, true, true);
-		RenderSystem.enableBlend();
-		RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE);
-		RenderSystem.blendEquation(GL32.GL_FUNC_ADD);
+		GlStateManager._depthMask(false);
+		GlStateManager._colorMask(ColorTargetState.WRITE_ALL);
+		GlStateManager._enableBlend();
+		GlStateManager._blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE);
+		GL14.glBlendEquation(GL14.GL_FUNC_ADD);
 
 		if (GlCompat.SUPPORTS_DSA) {
 			GL46.glNamedFramebufferDrawBuffers(fbo, ACCUMULATE_DRAW_BUFFERS);
@@ -162,8 +168,8 @@ public class OitFramebuffer {
 			GL46.glClearNamedFramebufferfv(fbo, GL46.GL_COLOR, 0, CLEAR_TO_ZERO);
 		} else {
 			GL32.glDrawBuffers(ACCUMULATE_DRAW_BUFFERS);
-			RenderSystem.clearColor(0, 0, 0, 0);
-			RenderSystem.clear(GL32.GL_COLOR_BUFFER_BIT, false);
+			GL11.glClearColor(0, 0, 0, 0);
+			GlStateManager._clear(GL32.GL_COLOR_BUFFER_BIT);
 		}
 	}
 
@@ -171,22 +177,22 @@ public class OitFramebuffer {
 	 * Composite the accumulated luminance onto the main framebuffer.
 	 */
 	public void composite() {
+		RenderTarget compositeTarget;
 		if (Minecraft.useShaderTransparency()) {
-			Minecraft.getInstance().levelRenderer.getItemEntityTarget()
-					.bindWrite(false);
+			compositeTarget = Minecraft.getInstance().levelRenderer.getItemEntityTarget();
 		} else {
-			Minecraft.getInstance()
-					.getMainRenderTarget()
-					.bindWrite(false);
+			compositeTarget = Minecraft.getInstance().getMainRenderTarget();
 		}
+
+		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, targetFbo(compositeTarget));
 
 		// The composite shader writes out the closest depth to gl_FragDepth.
 		// depthMask = true: OIT stuff renders on top of other transparent stuff.
 		// depthMask = false: other transparent stuff renders on top of OIT stuff.
 		// If Neo gets wavelet OIT we can use their hooks to be correct with everything.
-		RenderSystem.depthMask(true);
-		RenderSystem.colorMask(true, true, true, true);
-		RenderSystem.enableBlend();
+		GlStateManager._depthMask(true);
+		GlStateManager._colorMask(ColorTargetState.WRITE_ALL);
+		GlStateManager._enableBlend();
 
 		// We rely on the blend func to achieve:
 		// final color = (1 - transmittance_total) * sum(color_f * alpha_f * transmittance_f) / sum(alpha_f * transmittance_f)
@@ -194,21 +200,34 @@ public class OitFramebuffer {
 		//
 		// Though note that the alpha value we emit in the fragment shader is actually (1. - transmittance_total).
 		// The extra inversion step is so we can have a sane alpha value written out for the fabulous blit shader to consume.
-		RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-		RenderSystem.blendEquation(GL32.GL_FUNC_ADD);
-		RenderSystem.depthFunc(GL32.GL_ALWAYS);
+		GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+		GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+		GlStateManager._depthFunc(GL32.GL_ALWAYS);
 
 		GlTextureUnit.T0.makeActive();
-		RenderSystem.bindTexture(accumulate);
+		GlStateManager._bindTexture(accumulate);
 
 		programs.getOitCompositeProgram()
 				.bind();
 
 		drawFullscreenQuad();
 
-		Minecraft.getInstance()
-				.getMainRenderTarget()
-				.bindWrite(false);
+		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, targetFbo(Minecraft.getInstance().getMainRenderTarget()));
+	}
+
+	/**
+	 * 26.1.2: RenderTarget 不再暴露 FBO id。通过 GlTextureView.getFbo 获取，
+	 * DirectStateAccess 需从 GlDevice（package-private）反射获取。
+	 */
+	private static int targetFbo(RenderTarget target) {
+		try {
+			var device = RenderSystem.getDevice();
+			var method = device.getClass().getMethod("directStateAccess");
+			var dsa = method.invoke(device);
+			return ((GlTextureView) target.getColorTextureView()).getFbo((DirectStateAccess) dsa, target.getDepthTexture());
+		} catch (Exception e) {
+			throw new RuntimeException("Failed to get target framebuffer", e);
+		}
 	}
 
 	public void delete() {
@@ -240,9 +259,9 @@ public class OitFramebuffer {
 		// We sometimes get the same texture ID back when creating new textures,
 		// so bind zero to clear the GlStateManager
 		Samplers.COEFFICIENTS.makeActive();
-		RenderSystem.bindTexture(0);
+		GlStateManager._bindTexture(0);
 		Samplers.DEPTH_RANGE.makeActive();
-		RenderSystem.bindTexture(0);
+		GlStateManager._bindTexture(0);
 	}
 
 	private void maybeResizeFBO(int width, int height) {
@@ -280,7 +299,7 @@ public class OitFramebuffer {
 			accumulate = GL32.glGenTextures();
 
 			GlTextureUnit.T0.makeActive();
-			RenderSystem.bindTexture(0);
+			GlStateManager._bindTexture(0);
 
 			GL32.glBindTexture(GL32.GL_TEXTURE_2D, depthBounds);
 			GL32.glTexImage2D(GL32.GL_TEXTURE_2D, 0, GL32.GL_RG32F, width, height, 0, GL46.GL_RGBA, GL46.GL_BYTE, 0);

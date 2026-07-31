@@ -4,6 +4,8 @@ import java.util.SortedSet;
 
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Vector4f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -12,6 +14,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.blaze3d.vertex.PoseStack;
 
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
@@ -21,12 +25,12 @@ import dev.engine_room.flywheel.lib.visualization.VisualizationHelper;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderBuffers;
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.world.entity.Entity;
 
@@ -48,10 +52,10 @@ abstract class LevelRendererMixin {
 	@Nullable
 	private RenderContextImpl flywheel$renderContext;
 
-	//	@Inject(method = "renderLevel", at = @At("HEAD"))
-	@Inject(method = "renderLevel", at = @At(value = "INVOKE_ASSIGN", target = "Lnet/minecraft/world/level/lighting/LevelLightEngine;runLightUpdates()I"))
-	private void flywheel$beginRender(DeltaTracker deltaTracker, boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer, LightTexture lightTexture, Matrix4f modelMatrix, Matrix4f projectionMatrix, CallbackInfo ci) {
-		flywheel$renderContext = RenderContextImpl.create((LevelRenderer) (Object) this, level, renderBuffers, modelMatrix, projectionMatrix, camera, deltaTracker.getGameTimeDeltaPartialTick(false));
+	// 26.1.2: renderLevel 签名重构（LightTexture 参数删除，新增 resourceAllocator/cameraState/terrainFog 等），注入点改为 HEAD
+	@Inject(method = "renderLevel", at = @At("HEAD"))
+	private void flywheel$beginRender(GraphicsResourceAllocator resourceAllocator, DeltaTracker deltaTracker, boolean renderOutline, CameraRenderState cameraState, Matrix4fc modelViewMatrix, GpuBufferSlice terrainFog, Vector4f fogColor, boolean shouldRenderSky, ChunkSectionsToRender chunkSectionsToRender, CallbackInfo ci) {
+		flywheel$renderContext = RenderContextImpl.create((LevelRenderer) (Object) this, level, renderBuffers, modelViewMatrix, cameraState.projectionMatrix, Minecraft.getInstance().gameRenderer.getMainCamera(), deltaTracker.getGameTimeDeltaPartialTick(false));
 
 		VisualizationManager manager = VisualizationManager.get(level);
 		if (manager != null) {
@@ -71,30 +75,7 @@ abstract class LevelRendererMixin {
 		}
 	}
 
-	@Inject(method = "renderLevel", at = @At(value = "INVOKE_STRING", target = "Lnet/minecraft/util/profiling/ProfilerFiller;popPush(Ljava/lang/String;)V", args = "ldc=blockentities"))
-	private void flywheel$beforeBlockEntities(CallbackInfo ci) {
-		if (flywheel$renderContext != null) {
-			VisualizationManager manager = VisualizationManager.get(level);
-			if (manager != null) {
-				manager.renderDispatcher().afterEntities(flywheel$renderContext);
-			}
-		}
-	}
-
-	@Inject(method = "renderLevel", at = @At(value = "INVOKE_STRING", target = "Lnet/minecraft/util/profiling/ProfilerFiller;popPush(Ljava/lang/String;)V", args = "ldc=destroyProgress"))
-	private void flywheel$beforeRenderCrumbling(CallbackInfo ci) {
-		if (flywheel$renderContext != null) {
-			VisualizationManager manager = VisualizationManager.get(level);
-			if (manager != null) {
-				manager.renderDispatcher().beforeCrumbling(flywheel$renderContext, destructionProgress);
-			}
-		}
-	}
-
-	@Inject(method = "renderEntity", at = @At("HEAD"), cancellable = true)
-	private void flywheel$decideNotToRenderEntity(Entity entity, double camX, double camY, double camZ, float partialTick, PoseStack poseStack, MultiBufferSource bufferSource, CallbackInfo ci) {
-		if (VisualizationManager.supportsVisualization(entity.level()) && VisualizationHelper.skipVanillaRender(entity)) {
-			ci.cancel();
-		}
-	}
+	// TODO(26.1.2): popPush "blockentities"/"destroyProgress" 锚点已随 renderLevel 重构消失，
+	// 需改用 NeoForge 官方扩展点（fireFrameGraphSetup / SubmitCustomGeometryEvent / RenderLevelStageEvent）
+	// TODO(26.1.2): renderEntity 方法已重构为 submitEntities，实体渲染拦截需改用 SubmitNodeStorage 挂钩
 }

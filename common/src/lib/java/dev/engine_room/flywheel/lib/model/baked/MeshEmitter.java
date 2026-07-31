@@ -11,13 +11,13 @@ import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import dev.engine_room.flywheel.api.material.Material;
 import dev.engine_room.flywheel.api.model.Mesh;
 import dev.engine_room.flywheel.api.model.Model;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 
 class MeshEmitter {
 	private static final int INITIAL_CAPACITY = 1;
 
 	private final ByteBufferBuilderStack byteBufferBuilderStack;
-	private final RenderType renderType;
+	private final ChunkSectionLayer layer;
 
 	private Material @UnknownNullability [] materials = new Material[INITIAL_CAPACITY];
 	private BufferBuilder @UnknownNullability [] bufferBuilders = new BufferBuilder[INITIAL_CAPACITY];
@@ -30,9 +30,9 @@ class MeshEmitter {
 
 	private int currentIndex = 0;
 
-	MeshEmitter(ByteBufferBuilderStack byteBufferBuilderStack, RenderType renderType) {
+	MeshEmitter(ByteBufferBuilderStack byteBufferBuilderStack, ChunkSectionLayer layer) {
 		this.byteBufferBuilderStack = byteBufferBuilderStack;
-		this.renderType = renderType;
+		this.layer = layer;
 	}
 
 	public void prepare(BlockMaterialFunction blockMaterialFunction) {
@@ -89,8 +89,8 @@ class MeshEmitter {
 
 		ByteBufferBuilder byteBufferBuilder = byteBufferBuilderStack.nextOrCreate();
 
-		// Trust that the RenderType mode/format don't change out from underneath us.
-		BufferBuilder bufferBuilder = new BufferBuilder(byteBufferBuilder, renderType.mode(), renderType.format());
+		// 26.1.2: 顶点格式/模式从 ChunkSectionLayer 关联的 RenderPipeline 获取
+		BufferBuilder bufferBuilder = new BufferBuilder(byteBufferBuilder, layer.pipeline().getVertexFormatMode(), layer.vertexFormat());
 
 		// currentIndex == numBufferBuildersPopulated here.
 		materials[currentIndex] = material;

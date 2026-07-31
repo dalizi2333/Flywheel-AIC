@@ -6,6 +6,8 @@ import org.jetbrains.annotations.Nullable;
 
 import dev.engine_room.flywheel.impl.FlwImpl;
 
+// OptiFine 自 1.21.x 起未再更新，本类仅保留以兼容历史版本（反射检测，无编译期 MC 依赖）
+@SuppressWarnings("deprecation")
 public final class OptifineCompat {
 	private static final String OPTIFINE_ROOT_PACKAGE = "net.optifine";
 

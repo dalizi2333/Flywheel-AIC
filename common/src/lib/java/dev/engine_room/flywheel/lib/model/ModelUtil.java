@@ -15,13 +15,16 @@ import dev.engine_room.flywheel.lib.material.Materials;
 import dev.engine_room.flywheel.lib.material.SimpleMaterial;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import dev.engine_room.flywheel.lib.vertex.PosVertexView;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.Sheets;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 
+// TODO(B组): 26.1.2 区块图层已从 RenderType 迁移到 ChunkSectionLayer+RenderPipeline，本类材质映射逻辑需随 BakedModel→ResolvedModel 重构重写
 public final class ModelUtil {
 	private static final float BOUNDING_SPHERE_EPSILON = 1e-4f;
 
-	private static final RenderType[] CHUNK_LAYERS = new RenderType[]{RenderType.solid(), RenderType.cutoutMipped(), RenderType.cutout(), RenderType.translucent(), RenderType.tripwire()};
+	// 顺序对应 ChunkSectionLayer: SOLID/CUTOUT/TRANSLUCENT（26.1.2 方块图层的 RenderType 等价物）
+	public static final RenderType[] CHUNK_LAYERS = new RenderType[]{RenderTypes.entitySolid(TextureAtlas.LOCATION_BLOCKS), RenderTypes.entityCutoutCull(TextureAtlas.LOCATION_BLOCKS), RenderTypes.entityTranslucentCullItemTarget(TextureAtlas.LOCATION_BLOCKS)};
 
 	// Array of chunk materials to make lookups easier.
 	// Index by (renderTypeIdx * 4 + shaded * 2 + ambientOcclusion).
@@ -82,22 +85,10 @@ public final class ModelUtil {
 			return chunkMaterial;
 		}
 
-		if (renderType == Sheets.cutoutBlockSheet()) {
-			return Materials.CUTOUT_BLOCK;
-		}
-
-		if (renderType == Sheets.solidBlockSheet()) {
-			return Materials.SOLID_BLOCK;
-		}
-
-		if (renderType == Sheets.translucentCullBlockSheet() || renderType == Sheets.translucentItemSheet()) {
-			return Materials.TRANSLUCENT_ENTITY;
-		}
-
-		if (renderType == RenderType.glint() || renderType == RenderType.glintTranslucent()) {
+		if (renderType == RenderTypes.glint() || renderType == RenderTypes.glintTranslucent()) {
 			return Materials.GLINT;
 		}
-		if (renderType == RenderType.entityGlint() || renderType == RenderType.entityGlintDirect()) {
+		if (renderType == RenderTypes.entityGlint()) {
 			return Materials.GLINT_ENTITY;
 		}
 		return null;

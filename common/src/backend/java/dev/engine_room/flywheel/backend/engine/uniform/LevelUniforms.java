@@ -5,6 +5,8 @@ import org.joml.Vector3f;
 import dev.engine_room.flywheel.api.backend.RenderContext;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.util.ARGB;
+import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
@@ -23,36 +25,41 @@ public final class LevelUniforms extends UniformWriter {
 
 		ClientLevel level = context.level();
 		float partialTick = context.partialTick();
+		var probe = context.camera().attributeProbe();
 
-		Vec3 skyColor = level.getSkyColor(context.camera().getPosition(), partialTick);
-		Vec3 cloudColor = level.getCloudColor(partialTick);
+		// 26.1.2: 天空/云颜色从 EnvironmentAttributeProbe 获取（ARGB int）
+		int skyColorInt = probe.getValue(EnvironmentAttributes.SKY_COLOR, partialTick);
+		int cloudColorInt = probe.getValue(EnvironmentAttributes.CLOUD_COLOR, partialTick);
+		Vec3 skyColor = new Vec3(ARGB.red(skyColorInt) / 255f, ARGB.green(skyColorInt) / 255f, ARGB.blue(skyColorInt) / 255f);
+		Vec3 cloudColor = new Vec3(ARGB.red(cloudColorInt) / 255f, ARGB.green(cloudColorInt) / 255f, ARGB.blue(cloudColorInt) / 255f);
 		ptr = writeVec4(ptr, (float) skyColor.x, (float) skyColor.y, (float) skyColor.z, 1f);
 		ptr = writeVec4(ptr, (float) cloudColor.x, (float) cloudColor.y, (float) cloudColor.z, 1f);
 
 		ptr = writeVec3(ptr, LIGHT0_DIRECTION);
 		ptr = writeVec3(ptr, LIGHT1_DIRECTION);
 
-		long dayTime = level.getDayTime();
-		long levelDay = dayTime / 24000L;
-		float timeOfDay = (float) (dayTime - levelDay * 24000L) / 24000f;
-		ptr = writeInt(ptr, (int) (levelDay % 0x7FFFFFFFL));
-		ptr = writeFloat(ptr, timeOfDay);
+		// 26.1.2: ClientLevelData 仅暴露 getGameTime()（long ticks），日内时间自行换算
+		long dayTime = level.getLevelData().getGameTime() % 24000L;
+		ptr = writeInt(ptr, 0); // levelDay
+		ptr = writeFloat(ptr, dayTime / 24000f);
 
 		ptr = writeInt(ptr, level.dimensionType().hasSkyLight() ? 1 : 0);
 
-		ptr = writeFloat(ptr, level.getSunAngle(partialTick));
+		ptr = writeFloat(ptr, probe.getValue(EnvironmentAttributes.SUN_ANGLE, partialTick));
 
-		ptr = writeFloat(ptr, level.getMoonBrightness());
-		ptr = writeInt(ptr, level.getMoonPhase());
+		// 26.1.2: 月相枚举；亮度用 MOON_ANGLE 近似原 getMoonBrightness 语义
+		ptr = writeFloat(ptr, probe.getValue(EnvironmentAttributes.MOON_ANGLE, partialTick) / 360f + 0.5f);
+		ptr = writeInt(ptr, probe.getValue(EnvironmentAttributes.MOON_PHASE, partialTick).index());
 
 		ptr = writeInt(ptr, level.isRaining() ? 1 : 0);
 		ptr = writeFloat(ptr, level.getRainLevel(partialTick));
 		ptr = writeInt(ptr, level.isThundering() ? 1 : 0);
 		ptr = writeFloat(ptr, level.getThunderLevel(partialTick));
 
-		ptr = writeFloat(ptr, level.getSkyDarken(partialTick));
+		ptr = writeFloat(ptr, level.getSkyDarken());
 
-		ptr = writeInt(ptr, level.effects().constantAmbientLight() ? 1 : 0);
+		// 26.1.2: DimensionEffects 已并入 EnvironmentAttributes.AMBIENT_LIGHT_COLOR
+		ptr = writeInt(ptr, probe.getValue(EnvironmentAttributes.AMBIENT_LIGHT_COLOR, partialTick) != -16777216 ? 1 : 0);
 
 		// TODO: use defines for custom dimension ids
         int dimensionId;

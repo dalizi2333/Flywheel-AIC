@@ -1,37 +1,30 @@
 package dev.engine_room.flywheel.backend.engine;
 
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.opengl.GlTexture;
+import com.mojang.blaze3d.opengl.GlTextureView;
 
 import dev.engine_room.flywheel.backend.Samplers;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 
 public class TextureBinder {
-	public static void bind(ResourceLocation resourceLocation) {
-		RenderSystem.bindTexture(byName(resourceLocation));
+	public static void bind(Identifier resourceLocation) {
+		GlStateManager._bindTexture(byName(resourceLocation));
 	}
 
 	public static void bindLightAndOverlay() {
 		var gameRenderer = Minecraft.getInstance().gameRenderer;
 
 		Samplers.OVERLAY.makeActive();
-		gameRenderer.overlayTexture()
-				.setupOverlayColor();
-		RenderSystem.bindTexture(RenderSystem.getShaderTexture(1));
+		GlStateManager._bindTexture(((GlTextureView) gameRenderer.overlayTexture().getTextureView()).texture().glId());
 
 		Samplers.LIGHT.makeActive();
-		gameRenderer.lightTexture()
-				.turnOnLightLayer();
-		RenderSystem.bindTexture(RenderSystem.getShaderTexture(2));
+		GlStateManager._bindTexture(((GlTextureView) gameRenderer.lightmap()).texture().glId());
 	}
 
 	public static void resetLightAndOverlay() {
-		var gameRenderer = Minecraft.getInstance().gameRenderer;
-
-		gameRenderer.overlayTexture()
-				.teardownOverlayColor();
-		gameRenderer.lightTexture()
-				.turnOffLightLayer();
+		// 26.1.2 无 setupOverlayColor/turnOnLightLayer 生命周期，无需重置
 	}
 
 	/**
@@ -40,10 +33,10 @@ public class TextureBinder {
 	 * @param texture The texture's resource location.
 	 * @return The texture.
 	 */
-	public static int byName(ResourceLocation texture) {
-		return Minecraft.getInstance()
+	public static int byName(Identifier texture) {
+		return ((GlTexture) Minecraft.getInstance()
 				.getTextureManager()
 				.getTexture(texture)
-				.getId();
+				.getTexture()).glId();
 	}
 }

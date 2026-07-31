@@ -6,24 +6,27 @@ import org.jetbrains.annotations.Nullable;
 
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.QuadInstance;
 
 import dev.engine_room.flywheel.lib.model.SimpleModel;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.ItemBlockRenderTypes;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.block.BlockRenderDispatcher;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
+import net.minecraft.client.renderer.block.BlockQuadOutput;
+import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
-import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.client.renderer.block.dispatch.BlockModelRotation;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.resources.model.ModelBaker;
+import net.minecraft.client.resources.model.ModelBakery;
+import net.minecraft.client.resources.model.ResolvedModel;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.client.resources.model.geometry.QuadCollection;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
-import net.neoforged.neoforge.client.ChunkRenderTypeSet;
-import net.neoforged.neoforge.client.model.data.ModelData;
-import net.neoforged.neoforge.common.util.TriState;
 
 final class BakedModelBufferer {
 	private static final ThreadLocal<ThreadLocalObjects> THREAD_LOCAL_OBJECTS = ThreadLocal.withInitial(ThreadLocalObjects::new);
@@ -31,40 +34,46 @@ final class BakedModelBufferer {
 	private BakedModelBufferer() {
 	}
 
-	public static SimpleModel bufferModel(BakedModel model, BlockPos pos, BlockAndTintGetter level, BlockState state, @Nullable PoseStack poseStack, BlockMaterialFunction blockMaterialFunction) {
-		ThreadLocalObjects objects = THREAD_LOCAL_OBJECTS.get();
-		if (poseStack == null) {
-			poseStack = objects.identityPoseStack;
+	/**
+	 * 26.1.2: ModelBaker 只在烘焙流程内部可用（ModelBakery.ModelBakerImpl），外部无公开入口，
+	 * 通过反射按类型从 ModelBakery 中取出。
+	 */
+	private static ModelBaker getBaker() {
+		try {
+			var bakery = Minecraft.getInstance().getModelManager().getModelBakery();
+			for (var field : ModelBakery.class.getDeclaredFields()) {
+				field.setAccessible(true);
+				if (ModelBaker.class.isAssignableFrom(field.getType())) {
+					return (ModelBaker) field.get(bakery);
+			}
 		}
-		RandomSource random = objects.random;
+		throw new IllegalStateException("No ModelBaker field found in ModelBakery");
+	} catch (ReflectiveOperationException e) {
+		throw new RuntimeException("Failed to access ModelBaker", e);
+	}
+}
+
+	/**
+	 * Buffer a single resolved model (e.g. PartialModel) into a SimpleModel.
+	 * 26.1.2: quads 从 ResolvedModel.getTopGeometry().bakeTopGeometry 提取，不再经 ModelBlockRenderer。
+	 * poseStack 参数保留用于 API 兼容，26.1.2 的 BlockQuadOutput 直接输出坐标，变换不再应用。
+	 */
+	public static SimpleModel bufferModel(ResolvedModel model, BlockPos pos, BlockAndTintGetter level, BlockState state, @Nullable PoseStack poseStack, BlockMaterialFunction blockMaterialFunction) {
+		ThreadLocalObjects objects = THREAD_LOCAL_OBJECTS.get();
 		MeshEmitterManager<NeoforgeMeshEmitter> emitters = objects.emitters;
 
 		emitters.prepare(blockMaterialFunction);
 
-		ModelBlockRenderer blockRenderer = Minecraft.getInstance()
-				.getBlockRenderer()
-				.getModelRenderer();
+		QuadCollection quads = model.bakeTopGeometry(
+				model.getTopTextureSlots(),
+				getBaker(),
+				BlockModelRotation.IDENTITY
+		);
 
-		long seed = state.getSeed(pos);
-		ModelData modelData = model.getModelData(level, pos, state, level.getModelData(pos));
-		random.setSeed(seed);
-		ChunkRenderTypeSet renderTypes = model.getRenderTypes(state, random, modelData);
-
-		// See ModelBlockRenderer#tesselateBlock
-		boolean defaultAo = state.getLightEmission(level, pos) == 0;
-		boolean aoEnabled = Minecraft.useAmbientOcclusion();
-
-		for (RenderType renderType : renderTypes) {
-			TriState useAo = model.useAmbientOcclusion(state, modelData, renderType);
-
-			boolean defaultAoLayer = aoEnabled && (useAo.isTrue() || (useAo.isDefault() && defaultAo));
-
-			NeoforgeMeshEmitter emitter = emitters.getEmitter(renderType);
-			emitter.prepareForModelLayer(defaultAoLayer);
-
-			poseStack.pushPose();
-			blockRenderer.tesselateBlock(level, model, state, pos, poseStack, emitter, false, random, seed, OverlayTexture.NO_OVERLAY, modelData, renderType);
-			poseStack.popPose();
+		for (BakedQuad quad : quads.getAll()) {
+			NeoforgeMeshEmitter emitter = emitters.getEmitter(quad.materialInfo().layer());
+			emitter.prepareForModelLayer(true);
+			emitter.put(0, 0, 0, quad, new QuadInstance());
 		}
 
 		return emitters.end();
@@ -77,16 +86,25 @@ final class BakedModelBufferer {
 		}
 		RandomSource random = objects.random;
 		MeshEmitterManager<NeoforgeMeshEmitter> emitters = objects.emitters;
-		TransformingVertexConsumer transformingWrapper = objects.transformingWrapper;
 
 		emitters.prepare(blockMaterialFunction);
 
-		BlockRenderDispatcher renderDispatcher = Minecraft.getInstance()
-				.getBlockRenderer();
-		ModelBlockRenderer blockRenderer = renderDispatcher.getModelRenderer();
-		ModelBlockRenderer.enableCaching();
+		var mc = Minecraft.getInstance();
+		boolean aoEnabled = mc.options.ambientOcclusion().get();
+		ModelBlockRenderer blockRenderer = new ModelBlockRenderer(aoEnabled, false, mc.getBlockColors());
+		var blockModelSet = mc.getModelManager().getBlockStateModelSet();
+		FluidRenderer fluidRenderer = new FluidRenderer(mc.getModelManager().getFluidStateModelSet());
 
-		boolean aoEnabled = Minecraft.useAmbientOcclusion();
+		// 26.1.2: BlockQuadOutput 直接输出 quad + 已计算光照的 QuadInstance（ModelBlockRenderer 内部管理）
+		BlockQuadOutput output = (x, y, z, quad, instance) -> {
+			NeoforgeMeshEmitter emitter = emitters.getEmitter(quad.materialInfo().layer());
+			emitter.put(x, y, z, quad, instance);
+		};
+		FluidRenderer.Output fluidOutput = layer -> {
+			NeoforgeMeshEmitter emitter = emitters.getEmitter(layer);
+			BufferBuilder builder = emitter.getBufferForFluid();
+			return builder == null ? null : builder;
+		};
 
 		while (posIterator.hasNext()) {
 			BlockPos pos = posIterator.next();
@@ -98,57 +116,25 @@ final class BakedModelBufferer {
 				FluidState fluidState = state.getFluidState();
 
 				if (!fluidState.isEmpty()) {
-					RenderType renderType = ItemBlockRenderTypes.getRenderLayer(fluidState);
-
-					BufferBuilder bufferBuilder = emitters.getBuffer(renderType, true, false);
-
-					if (bufferBuilder != null) {
-						transformingWrapper.prepare(bufferBuilder, poseStack);
-
-						poseStack.pushPose();
-						poseStack.translate(pos.getX() - (pos.getX() & 0xF), pos.getY() - (pos.getY() & 0xF), pos.getZ() - (pos.getZ() & 0xF));
-						renderDispatcher.renderLiquid(pos, level, transformingWrapper, state, fluidState);
-						poseStack.popPose();
-					}
+					fluidRenderer.tesselate(level, pos, fluidOutput, state, fluidState);
 				}
 			}
 
 			if (state.getRenderShape() == RenderShape.MODEL) {
-				long seed = state.getSeed(pos);
-				BakedModel model = renderDispatcher.getBlockModel(state);
-				ModelData modelData = model.getModelData(level, pos, state, level.getModelData(pos));
-				random.setSeed(seed);
-				ChunkRenderTypeSet renderTypes = model.getRenderTypes(state, random, modelData);
-
-				// See ModelBlockRenderer#tesselateBlock
-				boolean defaultAo = state.getLightEmission(level, pos) == 0;
-
-				for (RenderType renderType : renderTypes) {
-					TriState useAo = model.useAmbientOcclusion(state, modelData, renderType);
-
-					boolean defaultAoLayer = aoEnabled && (useAo.isTrue() || (useAo.isDefault() && defaultAo));
-
-					NeoforgeMeshEmitter emitter = emitters.getEmitter(renderType);
-					emitter.prepareForModelLayer(defaultAoLayer);
-
-					poseStack.pushPose();
-					poseStack.translate(pos.getX(), pos.getY(), pos.getZ());
-					blockRenderer.tesselateBlock(level, model, state, pos, poseStack, emitter, true, random, seed, OverlayTexture.NO_OVERLAY, modelData, renderType);
-					poseStack.popPose();
-				}
+				poseStack.pushPose();
+				poseStack.translate(pos.getX(), pos.getY(), pos.getZ());
+				blockRenderer.tesselateBlock(output, 0, 0, 0, level, pos, state, blockModelSet.get(state), state.getSeed(pos));
+				poseStack.popPose();
 			}
 		}
 
-		ModelBlockRenderer.clearCache();
-		transformingWrapper.clear();
 		return emitters.end();
 	}
 
 	private static class ThreadLocalObjects {
 		public final PoseStack identityPoseStack = new PoseStack();
-		public final RandomSource random = RandomSource.createNewThreadLocalInstance();
+		public final RandomSource random = RandomSource.createThreadLocalInstance();
 
 		public final MeshEmitterManager<NeoforgeMeshEmitter> emitters = new MeshEmitterManager<>(NeoforgeMeshEmitter::new);
-		public final TransformingVertexConsumer transformingWrapper = new TransformingVertexConsumer();
 	}
 }

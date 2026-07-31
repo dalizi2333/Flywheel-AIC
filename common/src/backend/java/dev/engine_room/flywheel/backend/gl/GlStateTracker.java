@@ -1,6 +1,10 @@
 package dev.engine_room.flywheel.backend.gl;
 
-import com.mojang.blaze3d.platform.GlStateManager;
+import static org.lwjgl.opengl.GL13.GL_ACTIVE_TEXTURE;
+
+import org.lwjgl.opengl.GL11;
+
+import com.mojang.blaze3d.opengl.GlStateManager;
 
 import dev.engine_room.flywheel.backend.gl.buffer.GlBufferType;
 
@@ -37,7 +41,7 @@ public class GlStateTracker {
 	}
 
 	public static State getRestoreState() {
-		return new State(BUFFERS.clone(), vao, program, GlStateManager._getActiveTexture());
+		return new State(BUFFERS.clone(), vao, program, GL11.glGetInteger(GL_ACTIVE_TEXTURE));
 	}
 
 	public static void bindVao(int vao) {
