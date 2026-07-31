@@ -13,7 +13,6 @@ val lib = sourceSets.create("lib")
 val backend = sourceSets.create("backend")
 val stubs = sourceSets.create("stubs")
 val main = sourceSets.getByName("main")
-val vanillin = sourceSets.create("vanillin")
 
 transitiveSourceSets {
     compileClasspath = main.compileClasspath
@@ -43,15 +42,10 @@ transitiveSourceSets {
     sourceSet(sourceSets.getByName("test")) {
         implementation(api, lib, backend)
     }
-    sourceSet(vanillin) {
-        rootCompile()
-        compileClasspath(api, lib, main)
-        outgoing()
-    }
 }
 
 defaultPackageInfos {
-    sources(api, lib, backend, main, vanillin)
+    sources(api, lib, backend, main)
 }
 
 jarSets {
@@ -79,37 +73,6 @@ jarSets {
 
             publishWithRawSources {
                 artifactId = "flywheel-common-mojmap-api-${property("artifact_minecraft_version")}"
-            }
-        }
-    }
-
-    create("vanillin", vanillin).apply {
-        addToAssemble()
-        publishWithRemappedSources {
-            artifactId = "vanillin-common-intermediary-${property("artifact_minecraft_version")}"
-            version = property("vanillin_version") as String
-            groupId = property("vanillin_group") as String
-        }
-
-        configureJar {
-            manifest {
-                attributes("Fabric-Loom-Remap" to "true")
-            }
-        }
-
-        // Don't publish the un-remapped jars because they don't have the correct manifest populated by Loom.
-        forkRemap("vanillinMojmap").apply {
-            addToAssemble()
-            configureRemap {
-                // "named" == mojmap
-                // We're probably remapping from named to named so Loom should noop this.
-                targetNamespace = "named"
-            }
-
-            publishWithRawSources {
-                artifactId = "vanillin-common-mojmap-${property("artifact_minecraft_version")}"
-                version = property("vanillin_version") as String
-                groupId = property("vanillin_group") as String
             }
         }
     }

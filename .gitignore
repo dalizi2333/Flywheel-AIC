@@ -63,6 +63,10 @@ docs/*.local
 
 # Other
 .DS_Store
+.reviewtmp/
+.codegraph/
+/.commit-msg/
+.qoder/repowiki/knowledge/
 mcmodsrepo
 src/*/generatedPackageInfos/
 */src/*/generatedPackageInfos/
