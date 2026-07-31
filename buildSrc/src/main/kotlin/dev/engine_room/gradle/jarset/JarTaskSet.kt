@@ -1,8 +1,5 @@
 package dev.engine_room.gradle.jarset
 
-import net.fabricmc.loom.task.AbstractRemapJarTask
-import net.fabricmc.loom.task.RemapJarTask
-import net.fabricmc.loom.task.RemapSourcesJarTask
 import org.gradle.api.Action
 import org.gradle.api.NamedDomainObjectProvider
 import org.gradle.api.Project
@@ -27,8 +24,6 @@ class JarTaskSet(
     val jar: TaskProvider<Jar>,
     val sources: TaskProvider<Jar>,
     val javadocJar: TaskProvider<Jar>,
-    val remapJar: TaskProvider<RemapJarTask>,
-    val remapSources: TaskProvider<RemapSourcesJarTask>
 ) {
 
     fun publishWithRawSources(action: Action<MavenPublication>): NamedDomainObjectProvider<MavenPublication> {
@@ -36,15 +31,16 @@ class JarTaskSet(
     }
 
     fun publishWithRemappedSources(action: Action<MavenPublication>): NamedDomainObjectProvider<MavenPublication> {
-        return publish(remapSources, action)
+        // moddev uses mojmap directly, so there is no remapping step.
+        return publish(sources, action)
     }
 
     private fun publish(
         sourceJar: TaskProvider<out Jar>,
         action: Action<MavenPublication>
     ): NamedDomainObjectProvider<MavenPublication> {
-        return project.the<PublishingExtension>().publications.register<MavenPublication>("${name}RemapMaven") {
-            artifact(remapJar)
+        return project.the<PublishingExtension>().publications.register<MavenPublication>("${name}Maven") {
+            artifact(jar)
             artifact(sourceJar)
             artifact(javadocJar)
             action.execute(this)
@@ -52,20 +48,6 @@ class JarTaskSet(
     }
 
     fun outgoing(name: String) {
-        outgoingRemapJar("${name}Remap")
-        outgoingJar("${name}Dev")
-    }
-
-    fun outgoingRemapJar(name: String) {
-        val config = project.configurations.register(name) {
-            isCanBeConsumed = true
-            isCanBeResolved = false
-        }
-
-        project.artifacts.add(config.name, remapJar)
-    }
-
-    fun outgoingJar(name: String) {
         val config = project.configurations.register(name) {
             isCanBeConsumed = true
             isCanBeResolved = false
@@ -75,20 +57,12 @@ class JarTaskSet(
     }
 
     /**
-     * Configure the assemble task to depend on the remap tasks and javadoc jar.
+     * Configure the assemble task to depend on the jar and javadoc tasks.
      */
     fun addToAssemble() {
         project.tasks.named("assemble").configure {
-            dependsOn(remapJar, remapSources, javadocJar)
+            dependsOn(jar, sources, javadocJar)
         }
-    }
-
-    /**
-     * Configure the remap tasks with the given action.
-     */
-    fun configureRemap(action: Action<AbstractRemapJarTask>) {
-        remapJar.configure(action)
-        remapSources.configure(action)
     }
 
     /**
@@ -99,20 +73,9 @@ class JarTaskSet(
         sources.configure(action)
     }
 
-    /**
-     * Create a new JarTaskSet with the same base jars but new tasks for remapping.
-     */
-    fun forkRemap(newName: String): JarTaskSet {
-        val remapJarTask = createRemapJar(project, newName, jar)
-        val remapSourcesTask = createRemapSourcesJar(project, newName, sources)
-
-        return JarTaskSet(project, newName, jar, sources, javadocJar, remapJarTask, remapSourcesTask)
-    }
-
     companion object {
         private const val PACKAGE_INFOS_JAVA_PATTERN = "**/package-info.java"
         private const val BUILD_GROUP: String = "build"
-        private const val LOOM_GROUP: String = "loom"
         private const val JAVADOC_CLASSIFIER: String = "javadoc"
         private const val SOURCES_CLASSIFIER: String = "sources"
 
@@ -138,10 +101,7 @@ class JarTaskSet(
             val sourcesTask = createSourcesJar(project, name, sourceSetSet)
             val javadocJarTask = createJavadocJar(project, name, sourceSetSet)
 
-            val remapJarTask = createRemapJar(project, name, jarTask)
-            val remapSourcesTask = createRemapSourcesJar(project, name, sourcesTask)
-
-            return JarTaskSet(project, name, jarTask, sourcesTask, javadocJarTask, remapJarTask, remapSourcesTask)
+            return JarTaskSet(project, name, jarTask, sourcesTask, javadocJarTask)
         }
 
         private fun createJar(
@@ -171,9 +131,6 @@ class JarTaskSet(
                 archiveClassifier.set(SOURCES_CLASSIFIER)
 
                 for (set in sourceSetSet) {
-                    // In the platform projects we inject common sources into these tasks to avoid polluting the
-                    // source set itself, but that bites us here, and we need to roll in all the sources in this kinda
-                    // ugly way. There's probably a better way to do this but JarTaskSet can't easily accommodate it.
                     from(project.tasks.named<ProcessResources>(set.processResourcesTaskName))
                     from(project.tasks.named<JavaCompile>(set.compileJavaTaskName).map { it.source.asFileTree })
                 }
@@ -191,7 +148,6 @@ class JarTaskSet(
                 setDestinationDir(project.layout.buildDirectory.dir("docs/${name}-javadoc").get().asFile)
 
                 for (set in sourceSetSet) {
-                    // See comment in #createSourcesJar.
                     source(project.tasks.named<JavaCompile>(set.compileJavaTaskName).map { it.source.asFileTree })
                     classpath += set.compileClasspath
                 }
@@ -204,35 +160,6 @@ class JarTaskSet(
                 archiveClassifier.set(JAVADOC_CLASSIFIER)
 
                 from(javadocTask.map { it.outputs })
-            }
-        }
-
-        private fun createRemapJar(
-            project: Project,
-            name: String,
-            jar: TaskProvider<Jar>
-        ): TaskProvider<RemapJarTask> {
-            return project.tasks.register<RemapJarTask>("${name}RemapJar") {
-                dependsOn(jar)
-                group = LOOM_GROUP
-                destinationDirectory.set(project.layout.buildDirectory.dir("libs/${name}"))
-
-                inputFile.set(jar.flatMap { it.archiveFile })
-            }
-        }
-
-        private fun createRemapSourcesJar(
-            project: Project,
-            name: String,
-            jar: TaskProvider<Jar>
-        ): TaskProvider<RemapSourcesJarTask> {
-            return project.tasks.register<RemapSourcesJarTask>("${name}RemapSourcesJar") {
-                dependsOn(jar)
-                group = LOOM_GROUP
-                destinationDirectory.set(project.layout.buildDirectory.dir("libs/${name}"))
-                archiveClassifier.set(SOURCES_CLASSIFIER)
-
-                inputFile.set(jar.flatMap { it.archiveFile })
             }
         }
     }

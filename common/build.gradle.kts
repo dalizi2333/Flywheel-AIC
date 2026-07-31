@@ -2,11 +2,15 @@ plugins {
     idea
     java
     `maven-publish`
-    id("dev.architectury.loom")
+    id("net.neoforged.moddev") version "2.0.141"
     id("flywheel.subproject")
 }
 
 subproject.init("flywheel-common", "flywheel_group", "flywheel_version")
+
+neoForge {
+    version = property("neoforge_version") as String
+}
 
 val api = sourceSets.create("api")
 val lib = sourceSets.create("lib")
@@ -49,42 +53,19 @@ defaultPackageInfos {
 }
 
 jarSets {
-    // For publishing.
     create("api", api, lib).apply {
         addToAssemble()
-        publishWithRemappedSources {
-            artifactId = "flywheel-common-intermediary-api-${property("artifact_minecraft_version")}"
-        }
-
-        configureJar {
-            manifest {
-                attributes("Fabric-Loom-Remap" to "true")
-            }
-        }
-
-        // Don't publish the un-remapped jars because they don't have the correct manifest populated by Loom.
-        forkRemap("apiMojmap").apply {
-            addToAssemble()
-            configureRemap {
-                // "named" == mojmap
-                // We're probably remapping from named to named so Loom should noop this.
-                targetNamespace = "named"
-            }
-
-            publishWithRawSources {
-                artifactId = "flywheel-common-mojmap-api-${property("artifact_minecraft_version")}"
-            }
+        publishWithRawSources {
+            artifactId = "flywheel-common-mojmap-api-${property("artifact_minecraft_version")}"
         }
     }
 }
 
 dependencies {
-    modCompileOnly("net.fabricmc:fabric-loader:${property("fabric_loader_version")}")
-
-    modCompileOnly("maven.modrinth:sodium:${property("sodium_version")}-fabric")
-    modCompileOnly("maven.modrinth:iris:${property("iris_version")}-fabric")
-
-    compileOnly(annotationProcessor("io.github.llamalad7:mixinextras-common:0.4.1")!!)
+    compileOnly("io.github.llamalad7:mixinextras-common:0.4.1")
+    // 官方在线 Maven：Sodium 完整包来自 CaffeineMC Maven，Iris 完整包来自 Modrinth Maven（version ID 坐标）
+    compileOnly("net.caffeinemc:sodium-neoforge-mod:${property("sodium_version")}")
+    compileOnly("maven.modrinth:YL57xq9U:BO8hxvMR")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.8.1")
 }

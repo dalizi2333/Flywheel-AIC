@@ -1,6 +1,5 @@
 package dev.engine_room.gradle.subproject
 
-import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import org.gradle.api.JavaVersion
 import org.gradle.api.Project
 import org.gradle.api.plugins.BasePluginExtension
@@ -24,7 +23,6 @@ open class SubprojectExtension(val project: Project) {
         setBaseProperties(archiveBase, group, version)
         setupJava()
         addRepositories()
-        setupLoom()
         setupDependencies()
         configureTasks()
         setupPublishing()
@@ -51,11 +49,6 @@ open class SubprojectExtension(val project: Project) {
         }
     }
 
-    private fun setupLoom() {
-        val loom = project.the<LoomGradleExtensionAPI>()
-        loom.silentMojangMappingsLicense()
-    }
-
     private fun setupJava() {
         val java_version: String by project
 
@@ -72,19 +65,18 @@ open class SubprojectExtension(val project: Project) {
     }
 
     private fun addRepositories() {
+        // Clear repos auto-added by moddev (maven.neoforged.net) so mirrors are used instead.
+        project.repositories.clear()
         project.repositories.apply {
+            mavenLocal()
+            maven("https://neoforged.forgecdn.net/releases")
+            maven("https://neoforged.forgecdn.net/mojang-meta")
+            maven("https://maven.aliyun.com/repository/public/")
+            maven("https://maven.aliyun.com/repository/central/")
             mavenCentral()
-            maven("https://maven.parchmentmc.org") {
-                name = "ParchmentMC"
-            }
-            maven("https://maven.tterrag.com/") {
-                name = "tterrag maven"
-            }
-            maven("https://www.cursemaven.com") {
-                name = "CurseMaven"
-                content {
-                    includeGroup("curse.maven")
-                }
+            maven("https://libraries.minecraft.net/")
+            maven("https://maven.caffeinemc.net/releases") {
+                name = "CaffeineMC"
             }
             maven("https://api.modrinth.com/maven") {
                 name = "Modrinth"
@@ -98,18 +90,6 @@ open class SubprojectExtension(val project: Project) {
     @Suppress("UnstableApiUsage")
     private fun setupDependencies() {
         project.dependencies.apply {
-            val minecraft_version: String by project
-            val parchment_minecraft_version: String by project
-            val parchment_version: String by project
-            val loom = project.the<LoomGradleExtensionAPI>()
-
-            add("minecraft", "com.mojang:minecraft:${minecraft_version}")
-
-            add("mappings", loom.layered {
-                officialMojangMappings()
-                parchment("org.parchmentmc.data:parchment-${parchment_minecraft_version}:${parchment_version}@zip")
-            })
-
             add("api", "com.google.code.findbugs:jsr305:3.0.2")
         }
     }

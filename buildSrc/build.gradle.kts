@@ -6,16 +6,11 @@ plugins {
 }
 
 repositories {
+    maven("https://neoforged.forgecdn.net/releases")
+    maven("https://maven.aliyun.com/repository/gradle-plugin/")
+    maven("https://maven.aliyun.com/repository/public/")
     gradlePluginPortal()
     mavenCentral()
-    maven("https://maven.neoforged.net/releases/") {
-        name = "NeoForged"
-    }
-    maven("https://maven.architectury.dev/") {
-        name = "Architectury"
-    }
-    maven("https://repo.spongepowered.org/repository/maven-public")
-    maven("https://maven.parchmentmc.org")
 }
 
 idea.module {
@@ -40,8 +35,4 @@ val properties by lazy {
     Properties().apply {
         load(rootDir.parentFile.resolve("gradle.properties").inputStream())
     }
-}
-
-dependencies {
-    implementation("dev.architectury.loom:dev.architectury.loom.gradle.plugin:${properties["arch_loom_version"]}")
 }

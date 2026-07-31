@@ -2,7 +2,7 @@ plugins {
     idea
     java
     `maven-publish`
-    id("dev.architectury.loom")
+    id("net.neoforged.moddev") version "2.0.141"
     id("flywheel.subproject")
     id("flywheel.platform")
 }
@@ -17,7 +17,6 @@ val lib = sourceSets.create("lib")
 val backend = sourceSets.create("backend")
 val stubs = sourceSets.create("stubs")
 val main = sourceSets.getByName("main")
-val testMod = sourceSets.create("testMod")
 
 transitiveSourceSets {
     compileClasspath = main.compileClasspath
@@ -53,17 +52,8 @@ transitiveSourceSets {
 
         bundleOutput(api, lib, backend)
     }
-    sourceSet(testMod) {
-        rootCompile()
-    }
 
     createCompileConfigurations()
-}
-
-platform {
-    setupLoomMod(api, lib, backend, main)
-    setupLoomRuns()
-    setupTestMod(testMod)
 }
 
 val replaceProperties = listOf(
@@ -98,12 +88,6 @@ jarSets {
         publishWithRawSources {
             artifactId = "flywheel-neoforge-api-${property("artifact_minecraft_version")}"
         }
-
-        configureJar {
-            manifest {
-                attributes("Fabric-Loom-Remap" to "true")
-            }
-        }
     }
 }
 
@@ -111,32 +95,34 @@ defaultPackageInfos {
     sources(api, lib, backend, main)
 }
 
-loom {
-    mixin {
-        useLegacyMixinAp = true
-        add(main, "flywheel.refmap.json")
-        add(backend, "backend-flywheel.refmap.json")
+neoForge {
+    version = property("neoforge_version") as String
+
+    mods {
+        create("flywheel") {
+            sourceSet(api)
+            sourceSet(lib)
+            sourceSet(backend)
+            sourceSet(main)
+        }
     }
 
     runs {
-        configureEach {
-            property("forge.logging.markers", "")
-            property("forge.logging.console.level", "debug")
+        create("client") {
+            client()
+            programArguments.addAll("--width", "1280", "--height", "720")
+        }
+        create("server") {
+            server()
+            programArguments.addAll("--nogui")
         }
     }
 }
 
-repositories {
-    maven("https://maven.neoforged.net/releases/")
-}
-
 dependencies {
-    neoForge("net.neoforged:neoforge:${property("neoforge_version")}")
-
-    modCompileOnly("maven.modrinth:sodium:${property("sodium_version")}-neoforge")
-    modCompileOnly("maven.modrinth:iris:${property("iris_version")}-neoforge")
-
-    modCompileOnly("maven.modrinth:embeddium:${property("embeddium_version")}")
+    // 官方在线 Maven：Sodium 完整包来自 CaffeineMC Maven，Iris 完整包来自 Modrinth Maven（version ID 坐标）
+    compileOnly("net.caffeinemc:sodium-neoforge-mod:${property("sodium_version")}")
+    compileOnly("maven.modrinth:YL57xq9U:BO8hxvMR")
 
     "forApi"(project(path = common, configuration = "apiClasses"))
     "forLib"(project(path = common, configuration = "libClasses"))

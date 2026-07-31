@@ -1,15 +1,12 @@
 pluginManagement {
     repositories {
+        mavenLocal()
+        maven("https://neoforged.forgecdn.net/releases")
+        maven("https://neoforged.forgecdn.net/mojang-meta")
+        maven("https://maven.aliyun.com/repository/gradle-plugin/")
+        maven("https://maven.aliyun.com/repository/public/")
         gradlePluginPortal()
         mavenCentral()
-        maven("https://maven.neoforged.net/releases/") {
-            name = "NeoForged"
-        }
-        maven("https://maven.architectury.dev/") {
-            name = "Architectury"
-        }
-        maven("https://repo.spongepowered.org/repository/maven-public")
-        maven("https://maven.parchmentmc.org")
     }
 }
 
