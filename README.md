@@ -42,10 +42,6 @@ dependencies {
     // With MDG
     compileOnly("dev.engine-room.flywheel:flywheel-neoforge-api-${minecraft_version}:${flywheel_version}")
     runtimeOnly("dev.engine-room.flywheel:flywheel-neoforge-${minecraft_version}:${flywheel_version}")
-
-    // With loom
-    modApi "dev.engine-room.flywheel:flywheel-fabric-api-${minecraft_version}:${flywheel_version}"
-    modImplementation "dev.engine-room.flywheel:flywheel-fabric-${minecraft_version}:${flywheel_version}"
 }
 ```
 
@@ -55,10 +51,3 @@ dependencies {
 
 For a list of available Flywheel versions, you can
 check [the maven](https://maven.createmod.net/dev/engine-room/flywheel/).
-
-If you aren't using mixed mappings (or just want to be safe), add the following properties to your run configurations:
-```groovy
-property 'mixin.env.remapRefMap', 'true'
-property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
-```
-This ensures that Flywheel's mixins get properly loaded in your dev env.

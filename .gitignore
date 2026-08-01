@@ -1,6 +1,8 @@
 ## Based on GitHub's Eclipse .gitignore
 
 run/
+run-test/
+run-test-compat/
 .gradle/
 build/
 gradle-app.setting
@@ -68,6 +70,7 @@ docs/*.local
 /.commit-msg/
 .qoder/repowiki/knowledge/
 .qoder/repowiki/zh/meta/repowiki-metadata.json
+.qoder/better-harness/
 mcmodsrepo
 src/*/generatedPackageInfos/
 */src/*/generatedPackageInfos/

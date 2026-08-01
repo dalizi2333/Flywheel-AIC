@@ -67,3 +67,83 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 
 - 迁移目标已写入 `.qoder/repowiki/wiki_plan.yaml`，重新运行 Repo Wiki 构建即可生成文档
 - 知识卡片已记录迁移目标与审查发现（跨会话可用）
+
+## 七、全量落地路径清单（原始规划）
+
+> 性质：迁移规划阶段的原始全量清单（2026-07-31 产出），覆盖 api/ 58 接口 + lib/ 107 类的全部链路。
+> 执行状态：A 组硬阻断已随提交 `2c4ad40b`（工程全量编译通过）与 `18cb8aeb`（审查修复）落地；
+> B 组 PartialModel 等已部分落地（`get()` 现返回 `QuadCollection`）；C/D/E 组为方向规划，实际进度以代码为准。
+> 文件链接已由绝对路径转为仓库相对路径。
+
+### A. 编译硬阻断（不修则编译不过，第一优先级，共 10 处）
+
+| # | 组件 | 阻断原因（引用已删 API） | 落地路径 |
+|---|---|---|---|
+| A1 | [MaterialRenderState](common/src/backend/java/dev/engine_room/flywheel/backend/engine/MaterialRenderState.java) | `RenderSystem.enableBlend/blendFunc/depthFunc/colorMask/depthMask/setShaderTexture/bindTexture/polygonOffset/enableCull` + `platform.GlStateManager.SourceFactor/DestFactor` 全删 | Material → `RenderPipeline`（BlendFunction/DepthStencilState/ColorTargetState）；DepthTest/WriteMask/Transparency 枚举映射 MC 状态对象；polygonOffset 若 Pipeline 表达不了则降级 `opengl.GlStateManager` |
+| A2 | [OitFramebuffer](common/src/backend/java/dev/engine_room/flywheel/backend/engine/indirect/OitFramebuffer.java) | ~20 处 RenderSystem 状态 API + `RenderTarget.bindWrite/getDepthTextureId` + `platform.GlStateManager._glBindFramebuffer` | 手搓（MRT/浮点格式/blend MAX 均无锚点）；纹理创建等 `TextureFormat` 扩展或手搓 LWJGL；FBO 用 `DirectStateAccess.createFrameBufferObject`（需 Mixin 暴露）；`blendEquation(GL_MAX)` 保留 raw GL |
+| A3 | [TextureBinder](common/src/backend/java/dev/engine_room/flywheel/backend/engine/TextureBinder.java) | `gameRenderer.lightTexture()`（LightTexture 类删除）+ `RenderSystem.bindTexture/getShaderTexture` + `setupOverlayColor` | 数据源换 `gameRenderer.lightmap()`（GpuTextureView）+ `overlayTexture().getTextureView()`；instancing 路径绑定归 `RenderPass.bindTexture`，indirect 路径手搓 `_activeTexture/_bindTexture` |
+| A4 | [NoiseTextures](common/src/backend/java/dev/engine_room/flywheel/backend/NoiseTextures.java) | `RenderSystem.texParameter/bindTexture` | **接回**：`GpuDevice.createTexture(RED8)` + `CommandEncoder.writeToTexture` + `SamplerCache.getRepeat(LINEAR,false)`（零成本） |
+| A5 | [FogUniforms](common/src/backend/java/dev/engine_room/flywheel/backend/engine/uniform/FogUniforms.java) | `RenderSystem` fog 状态 API + `FogShape`（迁移位置） | 改读 `RenderSystem.getShaderFog()`（GpuBufferSlice）；fog 数据整体委托 MC |
+| A6 | backend [GlProgram](common/src/backend/java/dev/engine_room/flywheel/backend/gl/shader/GlProgram.java) | `blaze3d.shaders.ProgramManager` 删除 | 编译/链接委托 `GlDevice.precompilePipeline(pipeline, customShaderSource)`（接受自定义 ShaderSource，保留 GLSL 生成 DSL） |
+| A7 | impl [LevelRendererMixin](common/src/main/java/dev/engine_room/flywheel/impl/mixin/LevelRendererMixin.java) | `LightTexture` import + `renderLevel` 签名变化 + `renderEntity` 重构 | 改用 NeoForge 官方扩展点：`fireFrameGraphSetup`（FrameGraph pass 注入）+ `SubmitCustomGeometryEvent` + `RenderLevelStageEvent`；`setBlockDirty` 锚点保留 |
+| A8 | [RenderSystemMixin](common/src/backend/java/dev/engine_room/flywheel/backend/mixin/RenderSystemMixin.java) | `initRenderer(IZ)V` 签名变 + `setShaderFogStart/End/Shape/Color` 全删 | `GlCompat.init()` 挂到新初始化流程；fog 监听逻辑删除（FogUniforms 改 UBO） |
+| A9 | [GlStateManagerMixin](common/src/backend/java/dev/engine_room/flywheel/backend/mixin/GlStateManagerMixin.java) | `platform.GlStateManager` 类删除 + `setupLevelDiffuseLighting` 重构 | mixin 目标改 `opengl.GlStateManager`（`_glBindBuffer/_glBindVertexArray/_glUseProgram` 还在）；光源方向改读 `Lighting` UBO（`RenderSystem.setShaderLights/getShaderLights`）或复制常量 |
+| A10 | lib 层 LightTexture 引用 7 文件 | `LightTexture` 类删除 | `FULL_BRIGHT`→`LightCoordsUtil.FULL_BRIGHT`；`FULL_BLOCK`→`LightCoordsUtil.pack(15,0)`；`pack()`→`LightCoordsUtil.pack()`；`getBrightness()`→`Lightmap.getBrightness()`（MC 26.1.2 源码 `net.minecraft.client.renderer.Lightmap` L92） |
+
+### B. API 适配面（编译过但语义/结构变化，第二优先级）
+
+| # | 链路 | 26.1.2 变化 | 落地路径 |
+|---|---|---|---|
+| B1 | **PartialModel**（Create 74 次）、BakedModelBuilder、BlockModelBuilder、ModelUtil、FlwLibXplat | **BakedModel 类删除** → `ResolvedModel` + `UnbakedGeometry` + `QuadCollection`；`ModelManager.getBakedModel` 删除 | 网格提取改 `ResolvedModel.findTopGeometry()`；模型获取改 `getBlockStateModelSet()/getItemModel()/ResolvedModels`；FlwLibXplat 签名 `BakedModel→ResolvedModel` |
+| B2 | BakedModelBuilder、TransformingVertexConsumer、ByteBufferBuilderStack | `VertexConsumer.putBulkData` 删除 → `putBakedQuad(Pose, BakedQuad, QuadInstance)`；BakedQuad 变 record | 顶点提交适配新签名 + QuadInstance 构造 |
+| B3 | lib 6 文件（BakedModelBuilder/BlockMaterialFunction/BlockModelBuilder/MeshEmitter/MeshEmitterManager/ModelUtil） | `RenderType` 包路径：`renderer.RenderType` → `renderer.rendertype.RenderType` | 改 import（类本身还在） |
+| B4 | VirtualBlockGetter 族 | `BlockAndTintGetter` 包路径变化 | 改 import |
+| B5 | AbstractBlockEntityVisual L103/107/115/123 | `LevelRenderer.getLightColor` 删除 | 内部改 `getLightCoords`/`LightCoordsUtil`（签名不变） |
+| B6 | PoseStackMixin/PoseStackAccessor | PoseStack 内部结构变（poses List+lastIndex） | 适配 mixin 字段/方法 |
+| B7 | LevelRendererAccessor、LevelChunkMixin、SectionCompilerMixin、FixFabulousDepthMixin | 目标类都在但方法签名变 | 逐点适配（类存续已验证） |
+
+### C. 可委托 MC 原生抽象（实现换底，API 不变，第三优先级）
+
+| # | 链路 | 委托目标 | 状态 |
+|---|---|---|---|
+| C1 | RecyclingPoseStack | `PoseStack` 空壳化（内置 Pose 复用） | 确认 |
+| C2 | TransformStack | `PoseTransformStack` 已包装 PoseStack | 已委托 |
+| C3 | uniform/*（Uniforms/UniformWriter/UniformBuffer/FrameUniforms/LevelUniforms/FogUniforms/PlayerUniforms） | `DynamicUniforms`+`DynamicUniformStorage`（环形 UBO）+`Std140Builder`+`Std140SizeCalculator` | 确认 |
+| C4 | GlBuffer/GlBufferType（存储层） | `GpuDevice.createBuffer`（persistent mapping）+`CommandEncoder.mapBuffer/writeToBuffer` | 确认 |
+| C5 | GlTexture | `GpuDevice.createTexture` + `CommandEncoder.writeToTexture` | 确认 |
+| C6 | Samplers（Pipeline 路径）/TextureBinder | `SamplerCache` + `RenderPass.bindTexture(name, view, sampler)` 命名绑定 | 确认 |
+| C7 | ShaderSources（加载/import/循环检测） | `GlslPreprocessor`（moj_import/#version/defines/#line） | 确认（保留 SourceComponent DSL） |
+| C8 | ProgramLinker/ShaderCache | `GlDevice` 的 shaderCache/pipelineCache + `precompilePipeline` | 确认 |
+| C9 | **Instancing 后端**（InstancedDrawManager/InstancedInstancer/MeshPool 绘制） | `RenderPass`：顶点→`setVertexBuffer(0)`+VertexArrayCache；实例数据→texel buffer uniform（`USAGE_UNIFORM_TEXEL_BUFFER`+`setUniform`）；绘制→`drawIndexed(instanceCount, baseVertex)`；texture buffer 纹理对象自建 | **整体重构** |
+| C10 | OitFramebuffer（部分） | `GpuTexture` 纹理 + `DirectStateAccess`（MRT/blend MAX 手搓） | 部分委托 |
+| C11 | LevelAttached | NeoForge `AttachmentHolder`（`Level extends AttachmentHolder`，`level.getData(attachmentType)`） | 确认 |
+| C12 | EngineImpl 渲染调度 | `FrameGraphBuilder.addPass` + `fireFrameGraphSetup` 注入 | 确认 |
+| C13 | 实例数据上传（InstancedInstancer.updateBuffer） | `CommandEncoder.mapBuffer`（持久映射零拷贝） | 确认 |
+| C14 | Lighting 方向（LevelUniforms） | `Lighting` UBO + `RenderSystem.setShaderLights/getShaderLights` | 确认 |
+
+### D. 必须保留（MC 无等价物，9 项）+ 26.1.2 落地路径
+
+| # | 保留项 | 26.1.2 落地路径 | 风险 |
+|---|---|---|---|
+| D1 | Indirect 全家桶（IndirectBuffers/IndirectDrawManager/cull compute） | 继续手搓 LWJGL（SSBO/glDrawElementsIndirect），封装在 backend/gl/ 薄层 | 无变化 |
+| D2 | divisor VAO（GlVertexArrayDSA/Separate/GL3） | 继续手搓；`GlStateManager` 改 import `opengl` 包（`_glDeleteVertexArrays` 等还在） | 低 |
+| D3 | GLSL 生成 DSL（SourceComponent/InstanceAssembler/PipelineCompiler 生成侧） | 保留；只把编译/链接委托 C8 | 无 |
+| D4 | 可视化调度（VisualizationManager 全系） | mixin 锚点换 NeoForge 官方事件（A7）；核心生命周期纯自研 | 中 |
+| D5 | Plan/TaskExecutor 任务系统 | 纯自研不动 | 无 |
+| D6 | LightDataCollector | MC 光照类（LightEngine/SkyLightSectionStorage）原样存在，mixin 仅签名适配 | 低 |
+| D7 | Mesh/Model/VertexList/VertexView | 纯自研不动；BakedModel 相关入口走 B1 | 无 |
+| D8 | MemoryBlock | 纯 LWJGL 不动；上传路径可委托 C13 | 无 |
+| D9 | MeshTree/ModelTrees/InstanceTree | 纯自研不动；LightTexture 引用走 A10 | 无 |
+
+### E. `_` 前缀方法风险管控（贯穿所有手搓路径）
+
+| 原则 | 落地动作 |
+|---|---|
+| 薄层隔离 | `_` 方法依赖只允许出现在 `backend/gl/`（GlObject/GlStateTracker/GlVertexArray），禁止上层业务触碰 |
+| 优先公开 API | 首选 `RenderSystem` 公开方法（getDevice/getSamplerCache/bindDefaultUniforms）和 `net.neoforged.neoforge.client` 扩展 |
+| mixin 风险标记 | `remap=false` 注入 `_` 方法的（GlStateManagerMixin）单独标记「运行时风险点」，方法消失=运行时崩溃 |
+| 未来 Vulkan 兼容 | 手搓部分保持「算法/shader 后端无关、仅 GL 调用在薄层」；`TextureFormat` 是 `@NonExhaustiveEnum`，NeoForge 扩展后 OIT 纹理可局部接回 |
+
+**执行顺序建议**：A（硬阻断，先让工程编译过）→ B（适配，恢复功能正确性）→ C（委托重构，按收益排序 C9 instancing 重构最大）→ D/E（保留项确认与风险隔离）。
+
+这四张表覆盖了 api/ 58 接口 + lib/ 107 类的全部链路，无遗漏。

@@ -20,10 +20,6 @@ idea.module {
 
 gradlePlugin {
     plugins {
-        create("platformPlugin") {
-            id = "flywheel.platform"
-            implementationClass = "dev.engine_room.gradle.platform.PlatformPlugin"
-        }
         create("subprojectPlugin") {
             id = "flywheel.subproject"
             implementationClass = "dev.engine_room.gradle.subproject.SubprojectPlugin"

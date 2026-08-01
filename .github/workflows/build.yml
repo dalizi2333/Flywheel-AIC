@@ -2,9 +2,6 @@ name: Build
 
 on: [ workflow_dispatch, pull_request, push ]
 
-env:
-  JAVA_VERSION: 21
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,14 +10,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Java
-        run: echo "JAVA_HOME=$JAVA_HOME_${{ env.JAVA_VERSION }}_X64" >> "$GITHUB_ENV"
+        # Read the Java version from gradle.properties so CI stays in sync with the project declaration.
+        run: echo "JAVA_VERSION=$(grep '^java_version =' gradle.properties | cut -d'=' -f2 | tr -d ' ')" >> "$GITHUB_ENV"
 
-      - name: Loom Cache
-        uses: actions/cache@v4
+      - name: Install JDK
+        uses: actions/setup-java@v4
         with:
-          path: "**/.gradle/loom-cache"
-          key: "${{ runner.os }}-gradle-${{ hashFiles('**/libs.versions.*', '**/*.gradle*', '**/gradle-wrapper.properties') }}"
-          restore-keys: "${{ runner.os }}-gradle-"
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -30,8 +27,10 @@ jobs:
 
       - name: Build
         # Doesn't actually publish, as no secrets are passed in, just makes sure that publishing works
-        # Also generate the mod jars for the test job
-        run: ./gradlew remapTestModJar publish --no-daemon
+        # API 兼容性检查（:common:japicmpApi）已挂入 check，作为 build 的一部分自动执行：
+        # 发现 api sourceSet 公开接口相对基线版本（gradle.properties 的 api_baseline_*）
+        # 的二进制不兼容变更时任务失败，报告见 common/build/reports/japicmp/。
+        run: ./gradlew build publish --no-daemon
 
       - name: Capture Build Artifacts
         uses: actions/upload-artifact@v4
@@ -39,46 +38,54 @@ jobs:
           name: Artifacts
           path: |
             common/build/libs/
-            fabric/build/libs/
+            common/build/reports/japicmp/
             neoforge/build/libs/
-            vanillinFabric/build/libs/
-            vanillinNeoForge/build/libs/
 
   test:
     strategy:
       fail-fast: false
       matrix:
-        loader: [ neoforge, fabric ]
+        compat: [ none, with-mods ]
     needs: build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Download build artifact
-        uses: actions/download-artifact@v4
+      - name: Setup Java
+        # Read the Java version from gradle.properties so CI stays in sync with the project declaration.
+        run: echo "JAVA_VERSION=$(grep '^java_version =' gradle.properties | cut -d'=' -f2 | tr -d ' ')" >> "$GITHUB_ENV"
+
+      - name: Install JDK
+        uses: actions/setup-java@v4
         with:
-          name: Artifacts
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Setup Environment Variables
-        run: |
-          echo "MINECRAFT_VERSION=$(grep '^minecraft_version =' gradle.properties | cut -d'=' -f2 | tr -d ' ')" >> "$GITHUB_ENV"
-          echo "FABRIC_API_VERSION=$(grep '^fabric_api_version =' gradle.properties | cut -d'=' -f2 | tr -d ' ' | sed 's/+.*//')" >> "$GITHUB_ENV"
-
-      - name: Move Test Mod and Flywheel into run/mods
-        # We don't want to recreate the jar name formatting so glob everything over then remove the sources and javadoc jars
-        run: |
-          mkdir -p run/mods
-          cp ${{ matrix.loader }}/build/libs/*.jar run/mods
-          rm -f run/mods/*-sources.jar run/mods/*-javadoc.jar
-
-      # Lock to a specific commit, it would be bad if the tag is re-pushed with unwanted changes
-      - name: Run the MC client
-        uses: 3arthqu4ke/mc-runtime-test@e72f8fe1134aabf6fc749a2a8c09bb56dd7d283e
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          mc: ${{ env.MINECRAFT_VERSION }}
-          modloader: ${{ matrix.loader }}
-          regex: .*${{ matrix.loader }}.*
-          mc-runtime-test: none
-          java: ${{ env.JAVA_VERSION }}
-          fabric-api: ${{ matrix.loader == 'fabric' && env.FABRIC_API_VERSION || 'none' }}
+          gradle-home-cache-cleanup: true
+          cache-read-only: ${{ !endsWith(github.ref_name, '/dev') }}
+
+      # The test mod (neoforge/src/testMod) runs a mixin audit on the first client tick and then
+      # stops the game. ModDevGradle launches the client straight from the compiled source sets,
+      # so no jar packaging or run/mods copying is needed. The matrix runs the audit twice:
+      # once without other mods, and once with Sodium/Iris loaded via the ModDev runtime
+      # dependency mechanism (MC 1.21.9+ mod locator rework). xvfb provides the virtual display
+      # for the headless CI runner.
+      - name: Audit mixin injections
+        run: |
+          if [ "${{ matrix.compat }}" = "with-mods" ]; then
+            xvfb-run -a ./gradlew :neoforge:runTestCompat --no-daemon
+          else
+            xvfb-run -a ./gradlew :neoforge:runTest --no-daemon
+          fi
+        timeout-minutes: 30
+
+      # If the compat run crashes, the crash report names the offending mod directly
+      # ("Mixin [...] from mod xxx"), so no bisecting is needed.
+      - name: Report suspect mod from crash log
+        if: failure() && matrix.compat == 'with-mods'
+        run: |
+          grep -rhoE "from mod [a-zA-Z0-9_]+\]" neoforge/run-test-compat/crash-reports/*.txt 2>/dev/null | sort -u || echo "No crash report found; check the build log above."

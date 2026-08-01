@@ -44,5 +44,10 @@ public final class Backends {
 	}
 
 	public static void init() {
+		// Accessing the static fields forces class initialization, which is what registers
+		// the backends above. An empty method here would leave the class unloaded and
+		// the backends unregistered, defaulting the runtime to 'flywheel:off'.
+		Backend.REGISTRY.getIdOrThrow(INSTANCING);
+		Backend.REGISTRY.getIdOrThrow(INDIRECT);
 	}
 }
