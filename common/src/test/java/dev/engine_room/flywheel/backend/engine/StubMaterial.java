@@ -15,7 +15,8 @@ import net.minecraft.resources.Identifier;
  * 可逐字段变异的 Material 实现，供引擎单元测试使用。
  *
  * <p>默认取值使 {@link MaterialRenderState#materialIsAllNonNull} 通过。
- * useOverlay/useLight 不参与 {@link MaterialRenderState} 的比较与判等，返回固定值。
+ * useOverlay/useLight/ambientOcclusion 不参与 {@link MaterialRenderState} 的比较与判等，
+ * 但参与 {@link MaterialEncoder#packProperties} 位打包，同样以可变字段暴露。
  */
 final class StubMaterial implements Material {
 	static final Identifier VERTEX = Identifier.parse("flywheel_test:vertex");
@@ -38,6 +39,9 @@ final class StubMaterial implements Material {
 	Transparency transparency = Transparency.OPAQUE;
 	WriteMask writeMask = WriteMask.COLOR_DEPTH;
 	CardinalLightingMode cardinalLightingMode = CardinalLightingMode.CHUNK;
+	boolean useOverlay = false;
+	boolean useLight = true;
+	boolean ambientOcclusion = true;
 
 	StubMaterial() {
 	}
@@ -56,6 +60,9 @@ final class StubMaterial implements Material {
 		transparency = o.transparency;
 		writeMask = o.writeMask;
 		cardinalLightingMode = o.cardinalLightingMode;
+		useOverlay = o.useOverlay;
+		useLight = o.useLight;
+		ambientOcclusion = o.ambientOcclusion;
 	}
 
 	@Override
@@ -120,12 +127,17 @@ final class StubMaterial implements Material {
 
 	@Override
 	public boolean useOverlay() {
-		return false;
+		return useOverlay;
 	}
 
 	@Override
 	public boolean useLight() {
-		return true;
+		return useLight;
+	}
+
+	@Override
+	public boolean ambientOcclusion() {
+		return ambientOcclusion;
 	}
 
 	@Override
