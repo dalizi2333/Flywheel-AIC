@@ -213,7 +213,8 @@ public class LightStorage implements Effect {
 		collector.collectSection(ptr, section);
 	}
 
-	private int indexForSection(long section) {
+	// 包私有：测试子类截获 collectSection 时调用此方法维持追踪状态
+	int indexForSection(long section) {
 		int out = section2ArenaIndex.get(section);
 
 		// Need to allocate.
