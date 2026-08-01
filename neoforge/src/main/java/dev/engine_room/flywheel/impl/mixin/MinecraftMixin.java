@@ -1,7 +1,6 @@
 package dev.engine_room.flywheel.impl.mixin;
 
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -23,18 +22,19 @@ abstract class MinecraftMixin {
 	@Final
 	private ReloadableResourceManager resourceManager;
 
+	@Shadow
+	private boolean gameLoadFinished;
+
 	@Inject(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/packs/resources/ReloadableResourceManager;createReload(Ljava/util/concurrent/Executor;Ljava/util/concurrent/Executor;Ljava/util/concurrent/CompletableFuture;Ljava/util/List;)Lnet/minecraft/server/packs/resources/ReloadInstance;"))
 	private void flywheel$onBeginInitialResourceReload(CallbackInfo ci) {
 		FlwImpl.freezeRegistries();
 	}
 
-	@Inject(method = "lambda$new$8", at = @At("HEAD"), remap = false)
-	private void flywheel$onEndInitialResourceReload(@Coerce Object gameLoadCookie, Optional<Throwable> error, CallbackInfo ci) {
-		ModLoader.postEvent(new EndClientResourceReloadEvent((Minecraft) (Object) this, resourceManager, true, error));
-	}
-
-	@Inject(method = "lambda$reloadResourcePacks$21", at = @At("HEAD"), remap = false)
-	private void flywheel$onEndManualResourceReload(boolean recovery, @Coerce Object gameLoadCookie, CompletableFuture<Void> completablefuture, Optional<Throwable> error, CallbackInfo ci) {
-		ModLoader.postEvent(new EndClientResourceReloadEvent((Minecraft) (Object) this, resourceManager, false, error));
+	// 失败路径兜底：官方 ClientResourceLoadFinishedEvent 只在资源加载成功时触发，
+	// 失败（回滚）路径经 rollbackResourcePacks 注入补发 EndClientResourceReloadEvent，
+	// 保留 error 语义（此时 resourceManager 处于回滚前状态）。
+	@Inject(method = "rollbackResourcePacks", at = @At("HEAD"))
+	private void flywheel$onResourceReloadFailed(Throwable t, @Coerce Object gameLoadCookie, CallbackInfo ci) {
+		ModLoader.postEvent(new EndClientResourceReloadEvent((Minecraft) (Object) this, resourceManager, !gameLoadFinished, Optional.of(t)));
 	}
 }

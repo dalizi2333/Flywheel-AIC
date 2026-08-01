@@ -9,8 +9,13 @@ import net.neoforged.fml.event.IModBusEvent;
 
 /**
  * This event is posted to mod event buses.
+ * <p>
+ * Since 26.1.2, the success path is forwarded from the official {@link net.neoforged.neoforge.client.event.ClientResourceLoadFinishedEvent}
+ * (fired by NeoForge when the client finishes loading or reloading its resources successfully), with {@code error} always empty.
+ * <p>
+ * The failure path is fired from a {@code rollbackResourcePacks} mixin injection; in that case {@code error} holds the cause and
+ * {@link #resourceManager()} is in its pre-rollback state.
  */
-// TODO: This should not be a mod bus event. However, currently, it cannot be a Forge bus event since that bus is not started by the time this event needs to be posted.
 public final class EndClientResourceReloadEvent extends Event implements IModBusEvent {
 	private final Minecraft minecraft;
 	private final ResourceManager resourceManager;

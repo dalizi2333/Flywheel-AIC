@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.impl;
 
+import java.util.Optional;
+
 import org.apache.maven.artifact.versioning.ArtifactVersion;
 import org.jetbrains.annotations.UnknownNullability;
 
@@ -23,9 +25,11 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.CrashReportCallables;
 import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.ModLoader;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.ClientResourceLoadFinishedEvent;
 import net.neoforged.neoforge.client.event.RegisterDebugEntriesEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
@@ -76,6 +80,13 @@ public final class FlywheelNeoForge {
 			e.register(id, FlywheelDebugEntry.INSTANCE);
 			// register 只加入 entries 表，必须 includeInProfile 才能在默认 F3 profile 中显示
 			e.includeInProfile(id, DebugScreenProfile.DEFAULT, DebugScreenEntryStatus.IN_OVERLAY);
+		});
+
+		// 26.1.2: 资源加载成功路径改由官方 ClientResourceLoadFinishedEvent 转发（复用 MC 原生事件），
+		// 失败（回滚）路径由 MinecraftMixin 在 rollbackResourcePacks 注入兜底，保留 error 语义。
+		gameEventBus.addListener((ClientResourceLoadFinishedEvent e) -> {
+			Minecraft mc = Minecraft.getInstance();
+			ModLoader.postEvent(new EndClientResourceReloadEvent(mc, mc.getResourceManager(), e.isInitial(), Optional.empty()));
 		});
 
 		modEventBus.addListener((EndClientResourceReloadEvent e) -> BackendManagerImpl.onEndClientResourceReload(e.error().isPresent()));
