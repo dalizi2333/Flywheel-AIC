@@ -63,6 +63,10 @@ docs/dist
 docs/dist-ssr
 docs/*.local
 
+# Trae local skills and MCP config (not committed)
+.trae/skills/
+.trae/mcp.json
+
 # Other
 .DS_Store
 .reviewtmp/
