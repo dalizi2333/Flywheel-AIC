@@ -26,11 +26,11 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 3 | B1 ModelUtil 材质映射重写 | ✅ 已完成 | dc5b77ef |
 | 4 | D2 divisor VAO 评估 | ✅ 已完成（确认死代码并删除） | 827fcc49 |
 | 5 | testModelMod runClient 渲染验证接线 | ✅ 已接线；C10 修复后 engine 创建不再崩 | 3864cbd1、6294a2b4、c29cb331 |
-| 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ✅ 已落地（待进世界验证） | 24e5bae2 |
+| 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ⚠️ 已落地，进世界验证失败（5 处阻断待修） | 24e5bae2 |
 | 7 | testMod 审计触发点修复（runTest 挂起） | ✅ 已完成 | 52f7d81c |
 | 8 | runClient 黑屏修复（主渲染目标全黑）+ InternalVertex 崩溃 | ✅ 已完成 | 2b79c9a8 |
 
-验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载，indirect backend 激活）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）；C9 管线编译链路（ShaderSource/precompilePipeline）的运行时验证待 runClient 进世界（用户交互）。
+验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载，indirect backend 激活）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证失败**（2026-08-03 runClient 实证）：testModelMod visualCount=4 但画面无输出，无 "Falling back" 异常——阻断链见"原型验收"节。
 
 ### 7. testMod 审计触发点修复（runTest/runTestCompat 挂起）✅ 已完成
 
@@ -111,7 +111,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 - **实施起点**：C10 DSA 修复先行（runClient 解锁前置，OIT 因浮点格式墙无法 RenderPass 化，C10 最终形态=裸 GL + 两级反射修 DSA 获取，见下节硬墙）；随后 C9 原型垂直切片（RenderPipeline 实例驻留 + 实例 texel buffer + RenderPass 绘制）
 - **文档同步**：MIGRATION_26.1.2.md C 组状态标注需从"确认"修正为"待 C9 原型，runClient 阻断中"，避免文档与代码事实不符
 
-## C9 原型垂直切片方案（2026-08-02 调研产出，垂直切片已落地 24e5bae2，待进世界验证）
+## C9 原型垂直切片方案（2026-08-02 调研产出，垂直切片已落地 24e5bae2，⚠️ 进世界验证失败）
 
 ### 委托链路已验证（MC 26.1.2 源码实证，无不确定项）
 
@@ -127,20 +127,34 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 - 实例 texel buffer：现用 GL_RGBA32UI（16B/texel，`BufferTextureInstanceComponent` 每实例按 16B texel fetch + `u{idx}.xyzw` 取 uint32）→ 委托后改用 **RED8I（1B/texel，整数格式配 usamplerBuffer，官方云渲染先例 `RenderPipelines.CLOUDS`）**，每 uint32 拆 4 texel 位组装（掩码去符号位后移位拼接），拆包生成器已改造（`texelFetch(...).r` 逐 texel + `uint(t & 0xFF) | ... << 8/16/24`）；InstancedLight 的 R32UI lut/sections 同改（R8I + shader 位组装）。注：最初调研结论写 RGBA8（4B/texel），实测归一化格式配整数采样器存在驱动兼容风险，已修正为 RED8I
 - **OIT 浮点纹理（RGBA16F/R32F）TextureFormat 无法表达 → OIT 四阶段无法 RenderPass 化，C10 最终形态 = OitFramebuffer 保持裸 GL 手搓 + 修 DirectStateAccess 获取（两级反射：`GpuDevice.backend` 字段 → `GlDevice.directStateAccess()`，惰性缓存）**——C 组计划内项，同时是 runClient 解锁前置
 
-### 垂直切片改动面（已全部落地 24e5bae2）
+### 垂直切片改动面（已全部落地 24e5bae2，⚠️ 代码审查发现 5 处阻断）
 
 1. ✅ **C10 DSA 修复**（e5f11cf7，runClient 解锁前置）
 2. ✅ **VertexFormat 映射**：InternalVertex.VERTEX_FORMAT（MC 元素，_flw_a* 名）+ vertex_input_instancing.vert（ivec2）
+   - ⚠️ **阻断**：`PipelineCompiler.createStitcher` L133 硬编码 float 版 `LAYOUT_SHADER`，ivec2 版未接入 → overlay/light 整数属性以 vec2 读取，值错误
 3. ✅ **管线定义层**：FlwPipelines（PipelineProgramKey+Material → RenderPipeline；uniforms/samplers/状态映射；OIT 变体拒绝）
 4. ✅ **编译层**：Compilation/ShaderCache 纯拼装源码模式 + FlwShaderSource 接入 precompilePipeline；PipelineCompiler.createStitcher 与 GL 路径共享组件链
+   - ⚠️ **阻断**：`FlwPipelines.compile()` 从未调用 `precompilePipeline(pipeline, shaderSource)` → 渲染时 cache miss 走 defaultShaderSource → 无法解析 `flywheel:` shader ID
 5. ✅ **实例数据**：TextureBuffer 统一 R8I；BufferTextureInstanceComponent/light.glsl RED8I 位组装
+   - ⚠️ **阻断**：CPU 侧 `InstancedInstancer.instanceStride = align16(byteSize)` vs shader 侧 `byteSize`，RED8I 无对齐要求，instance≥1 数据错位
 6. ✅ **顶点/索引**：MeshPool/IndexPool 增 GpuBuffer 副本（GL 路径保留，indirect 共用）
+   - ⚠️ **阻断**：全部 7 处 `createBuffer` 缺 `USAGE_COPY_DST`（MC `GlCommandEncoder.writeToBuffer` 无条件校验 usage&8）
 7. ✅ **绘制**：InstancedDrawManager.render → RenderPass（createRenderPass/bindDefaultUniforms/setVertexBuffer/setIndexBuffer/drawIndexed）；OIT/crumbling 未委托（C10 范围）跳过并记日志
+   - ⚠️ **阻断**：`Uniforms.bindToPass(pass, encoder)` 在 RenderPass 内调用 `encoder.writeToBuffer` → MC 禁止 pass 内 writeToBuffer
 8. ✅ **UBO**：UniformBuffer.uploadGpu + Uniforms.bindToPass（GpuBuffer + setUniform；fog 由 MC bindDefaultUniforms 的 Fog 块覆盖）；C3 完整委托（DynamicUniforms）留待铺开阶段
 
 ### 原型验收
 
-runClient + testModelMod 齿轮 solid 渲染正确（待用户交互验证；验证点：管线编译链路、RED8I 拆包正确性、RenderPass 绘制）；`:common:test` 全绿；runTest/runTestCompat 双审计通过（已跑）。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端维持 D1 手搓（SSBO/cull compute 无等价物），仅 OitFramebuffer 受益于 C10。
+**验收条件**：runClient + testModelMod 齿轮 solid 渲染正确；`:common:test` 全绿；runTest/runTestCompat 双审计通过（已跑）。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端维持 D1 手搓（SSBO/cull compute 无等价物），仅 OitFramebuffer 受益于 C10。
+
+**⚠️ 验证失败（2026-08-03）**：runClient 进世界，testModelMod visualCount=4 但画面无齿轮输出。日志无 "Falling back" ERROR（render 路径未执行到 writeToBuffer，疑为 allDraws 为空或首帧时序）。代码审查确认 5 处阻断（见上方改动面各 ⚠️ 标注）：
+1. 7 处 `createBuffer` 缺 `USAGE_COPY_DST` → `writeToBuffer` 必抛
+2. UBO 上传在 RenderPass 内 → `writeToBuffer` 必抛
+3. `precompilePipeline` 从未调用 → shader 编译失败
+4. texel stride CPU/shader 不一致 → instance≥1 数据错位
+5. ivec2 layout shader 未接入 stitcher → overlay/light 值错误
+
+另发现 testModelMod 资产问题：缺 `items/test_model.json`（26.1.2 物品模型新格式）→ 手持物品紫黑。修复后重新验证。
 
 ## 测试影响与放宽授权（2026-08-02 确认）
 
