@@ -23,7 +23,8 @@ public class FlywheelTestModClient {
 	// 会绕过 onResourceLoadFinished → gameLoadFinished 永为 false → ClientTickEvent.Post
 	// 永不发布（fireClientTickPost 有 gameLoadFinished 守卫），审计永不触发、runTest 挂起。
 	// 故审计触发点改为渲染帧延迟触发：mixin 注入在类加载阶段即完成，审计与加载链解耦。
-	private static final long AUDIT_DELAY_MS = 8000;
+	// 2s 足够覆盖首帧后的稳定期；audit 本身耗时（冷加载目标类）是黑屏期的主要成分。
+	private static final long AUDIT_DELAY_MS = 2000;
 	private boolean audited;
 	private long firstFrameMs = -1;
 
