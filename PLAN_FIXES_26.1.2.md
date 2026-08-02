@@ -26,11 +26,11 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 3 | B1 ModelUtil 材质映射重写 | ✅ 已完成 | dc5b77ef |
 | 4 | D2 divisor VAO 评估 | ✅ 已完成（确认死代码并删除） | 827fcc49 |
 | 5 | testModelMod runClient 渲染验证接线 | ✅ 已接线；C10 修复后 engine 创建不再崩 | 3864cbd1、6294a2b4、c29cb331 |
-| 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ✅ 已完成（进世界验证通过，齿轮 visual 正常渲染） | 24e5bae2、ac335ea2、本次 |
+| 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ⚠️ 绘制链路已通（齿轮可渲染）；光照质量缺陷待修——“渲染正确”验收未完全达成 | 24e5bae2、ac335ea2、本次 |
 | 7 | testMod 审计触发点修复（runTest 挂起） | ✅ 已完成 | 52f7d81c |
 | 8 | runClient 黑屏修复（主渲染目标全黑）+ InternalVertex 崩溃 | ✅ 已完成 | 2b79c9a8 |
 
-验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证通过**（2026-08-03 runClient 实证）：齿轮 visual 正常渲染（draws=1、instances=12、零编译错误、零 fallback）——根因链与修复见第 9 节。
+验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证：绘制链路已通**（2026-08-03 runClient 实证：draws=1、instances=12、零编译错误、零 fallback，齿轮 visual 可渲染并旋转），**但光照质量缺陷未解**（阴影随旋转体转、非世界固定）——“渲染正确”验收未完全达成，见第 9 节。
 
 ### 7. testMod 审计触发点修复（runTest/runTestCompat 挂起）✅ 已完成
 
@@ -52,7 +52,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验证**：runClient 完整配置连续两次进世界正常；`:common:test` 全绿；双审计完整退出。顺带澄清：此前观察到的 "Active backend: flywheel:off" 是程序未加载时的正常回退，进世界后经 onProgramsReady 恢复。
 
-### 9. 实体渲染问题修复（C9 验收阻断解除）✅ 已完成
+### 9. 实体渲染问题修复（“实体不渲染”阻断解除；光照质量待修）⚠️ 部分完成
 
 **症状**：Flywheel 存在时“实体不渲染”（盔甲架与齿轮 visual 均不可见），backend=OFF/DEFAULT 均复现，阻断 C9 原型运行时验收。
 
@@ -66,7 +66,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验证**：runClient 进世界 `draws=1 instancers=1 totalInstances=12`，零编译错误、零 fallback；盔甲架被齿轮 visual 替换并正常旋转（testModelMod 设计：`SimpleEntityVisualizer` 默认 `skipVanillaRender=true`，接管所有盔甲架为齿轮，属预期）；`:common:test` + 双审计全过。
 
-**遗留**：① indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用）；② OIT/crumbling 未委托（C10 范围）；③ 齿轮光照疑似模型空间烘焙着色（阴影随旋转体转、非世界固定）——新发现问题，与 C14 光源方向 bug（已修）不同，待单独立项。
+**遗留**：① **齿轮光照质量缺陷（阻断 C9“渲染正确”验收完全达成）**——阴影随旋转体转、非世界固定，疑似模型空间烘焙着色；新发现问题，与 C14 光源方向 bug（已修）不同，待坐实根因（模型烘焙路径 vs RP 路径光照处理）后修复并重新验收；② indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用）；③ OIT/crumbling 未委托（C10 范围）。
 
 ### 5. testModelMod runClient 渲染验证接线 ⚠️ 26.1.2 进世界崩溃（预期内，待 C 组）
 
@@ -163,7 +163,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验收条件**：runClient + testModelMod 齿轮 solid 渲染正确；`:common:test` 全绿；runTest/runTestCompat 双审计通过（已跑）。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端维持 D1 手搓（SSBO/cull compute 无等价物），仅 OitFramebuffer 受益于 C10。
 
-**✅ 验证通过（2026-08-03）**：ac335ea2 修复上方 5 处阻断 + testModelMod 物品模型适配后，进世界仍无齿轮输出（visualCount>0）；进一步排查定位到另外三处根因（配置解析、indirect 默认选中、GLSL 采样器类型 + 光照 uniform 缺绑），全部修复后齿轮 normal 渲染（draws=1、instances=12、零编译错误、零 fallback）。完整根因链与修复见第 9 节。
+**⚠️ 部分通过（2026-08-03）**：ac335ea2 修复上方 5 处阻断 + testModelMod 物品模型适配后，进世界仍无齿轮输出（visualCount>0）；进一步排查定位到另外三处根因（配置解析、indirect 默认选中、GLSL 采样器类型 + 光照 uniform 缺绑），全部修复后齿轮可渲染并旋转（draws=1、instances=12、零编译错误、零 fallback）。**但“渲染正确”未完全达成**：光照存在质量缺陷（阴影随旋转体转、非世界固定，疑似模型空间烘焙着色），需坐实根因并修复后重新验收。根因链见第 9 节。
 
 ## 测试影响与放宽授权（2026-08-02 确认）
 
