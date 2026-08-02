@@ -143,7 +143,7 @@ public class MeshPool {
 					gpuVbo.close();
 				}
 				gpuVbo = RenderSystem.getDevice()
-						.createBuffer(() -> "flw_mesh_pool", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE, vertexBlock.size());
+						.createBuffer(() -> "flw_mesh_pool", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, vertexBlock.size());
 			}
 			encoder.writeToBuffer(gpuVbo.slice(), vertexBlock.asBuffer());
 		}

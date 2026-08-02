@@ -97,7 +97,7 @@ public class IndexPool {
 					gpuEbo.close();
 				}
 				gpuEbo = RenderSystem.getDevice()
-						.createBuffer(() -> "flw_index_pool", GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_MAP_WRITE, indexBlock.size());
+						.createBuffer(() -> "flw_index_pool", GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, indexBlock.size());
 			}
 			encoder.writeToBuffer(gpuEbo.slice(), indexBlock.asBuffer());
 		}

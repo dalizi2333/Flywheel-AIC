@@ -13,7 +13,6 @@ import dev.engine_room.flywheel.api.instance.Instance;
 import dev.engine_room.flywheel.api.instance.InstanceWriter;
 import dev.engine_room.flywheel.backend.engine.BaseInstancer;
 import dev.engine_room.flywheel.backend.engine.InstancerKey;
-import dev.engine_room.flywheel.lib.math.MoreMath;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 
 public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
@@ -28,8 +27,9 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 	public InstancedInstancer(InstancerKey<I> key, Recreate<I> recreate) {
 		super(key, recreate);
 		var layout = type.layout();
-		// Align to one texel in the texture buffer
-		instanceStride = MoreMath.align16(layout.byteSize());
+		// RED8I texel buffer: 1 byte/texel, no alignment requirement.
+		// Must match shader-side stride in BufferTextureInstanceComponent (layout.byteSize()).
+		instanceStride = layout.byteSize();
 		writer = type.writer();
 	}
 
@@ -68,7 +68,7 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 				vbo.close();
 			}
 			vbo = RenderSystem.getDevice()
-					.createBuffer(() -> "flw_instances", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, block.size());
+					.createBuffer(() -> "flw_instances", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, block.size());
 		}
 		encoder.writeToBuffer(vbo.slice(), block.asBuffer());
 	}

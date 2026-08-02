@@ -41,7 +41,7 @@ public class InstancedLight {
 
 		if (sections == null) {
 			sections = RenderSystem.getDevice()
-					.createBuffer(() -> "flw_light_sections", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, light.capacity() * LightStorage.SECTION_SIZE_BYTES);
+					.createBuffer(() -> "flw_light_sections", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, light.capacity() * LightStorage.SECTION_SIZE_BYTES);
 		}
 		light.upload(sections, encoder);
 
@@ -61,7 +61,7 @@ public class InstancedLight {
 					this.lut.close();
 				}
 				this.lut = RenderSystem.getDevice()
-						.createBuffer(() -> "flw_light_lut", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, up.size());
+						.createBuffer(() -> "flw_light_lut", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, up.size());
 			}
 			encoder.writeToBuffer(this.lut.slice(), up.asBuffer());
 

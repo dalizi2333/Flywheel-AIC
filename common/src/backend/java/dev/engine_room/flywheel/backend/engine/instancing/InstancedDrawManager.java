@@ -128,6 +128,9 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 		var materialSlices = uploadMaterialBlocks(encoder);
 
+		// UBO 上传必须在 createRenderPass 之前（MC 禁止 pass 内 writeToBuffer）
+		var uboSlices = Uniforms.uploadAll(encoder);
+
 		RenderTarget target;
 		if (Minecraft.useShaderTransparency()) {
 			target = Minecraft.getInstance()
@@ -144,7 +147,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 				target.getDepthTextureView(),
 				OptionalDouble.empty())) {
 			RenderSystem.bindDefaultUniforms(pass);
-			Uniforms.bindToPass(pass, encoder);
+			Uniforms.bindToPass(pass, uboSlices);
 
 			var vbo = meshPool.gpuVbo();
 			var ebo = meshPool.gpuEbo();
@@ -215,7 +218,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 				materialBuffer.close();
 			}
 			materialBuffer = RenderSystem.getDevice()
-					.createBuffer(() -> "flw_material_blocks", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, total);
+					.createBuffer(() -> "flw_material_blocks", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, total);
 		}
 
 		var block = MemoryBlock.malloc(total);

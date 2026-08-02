@@ -1,5 +1,6 @@
 package dev.engine_room.flywheel.backend.engine.uniform;
 
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderPass;
 
@@ -40,14 +41,31 @@ public final class Uniforms {
 	}
 
 	/**
-	 * 26.1.2 C 组: RenderPipeline 委托路径的 UBO 绑定（上传 + setUniform）。
+	 * 26.1.2 C 组: RenderPipeline 委托路径的 UBO 上传。
+	 * 必须在 encoder.createRenderPass() 之前调用（MC 禁止 pass 内 writeToBuffer）。
 	 * fog 由 RenderSystem.bindDefaultUniforms 的 Fog 块覆盖（同名同布局）。
+	 *
+	 * @return 4 个 slice（frame/options/player/level），供 {@link #bindToPass} 绑定
 	 */
-	public static void bindToPass(RenderPass pass, CommandEncoder encoder) {
-		pass.setUniform(FRAME_BLOCK_NAME, FrameUniforms.BUFFER.uploadGpu(encoder));
-		pass.setUniform(OPTIONS_BLOCK_NAME, OptionsUniforms.BUFFER.uploadGpu(encoder));
-		pass.setUniform(PLAYER_BLOCK_NAME, PlayerUniforms.BUFFER.uploadGpu(encoder));
-		pass.setUniform(LEVEL_BLOCK_NAME, LevelUniforms.BUFFER.uploadGpu(encoder));
+	public static GpuBufferSlice[] uploadAll(CommandEncoder encoder) {
+		return new GpuBufferSlice[] {
+				FrameUniforms.BUFFER.uploadGpu(encoder),
+				OptionsUniforms.BUFFER.uploadGpu(encoder),
+				PlayerUniforms.BUFFER.uploadGpu(encoder),
+				LevelUniforms.BUFFER.uploadGpu(encoder),
+		};
+	}
+
+	/**
+	 * 26.1.2 C 组: RenderPipeline 委托路径的 UBO 绑定（纯 setUniform，无 encoder 写操作，pass 内安全）。
+	 *
+	 * @param slices {@link #uploadAll} 的返回值
+	 */
+	public static void bindToPass(RenderPass pass, GpuBufferSlice[] slices) {
+		pass.setUniform(FRAME_BLOCK_NAME, slices[0]);
+		pass.setUniform(OPTIONS_BLOCK_NAME, slices[1]);
+		pass.setUniform(PLAYER_BLOCK_NAME, slices[2]);
+		pass.setUniform(LEVEL_BLOCK_NAME, slices[3]);
 	}
 
 	private static void deleteAll() {

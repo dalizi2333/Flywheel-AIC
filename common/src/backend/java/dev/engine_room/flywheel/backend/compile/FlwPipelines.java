@@ -14,6 +14,7 @@ import com.mojang.blaze3d.platform.CompareOp;
 import com.mojang.blaze3d.platform.DestFactor;
 import com.mojang.blaze3d.platform.SourceFactor;
 import com.mojang.blaze3d.shaders.UniformType;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.TextureFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 
@@ -59,7 +60,7 @@ public class FlwPipelines {
 	private final Map<PipelineCompiler.PipelineProgramKey, RenderPipeline> pipelines = new HashMap<>();
 
 	public FlwPipelines(Pipeline pipeline, List<SourceComponent> vertexComponents, List<SourceComponent> fragmentComponents, Collection<String> extensions) {
-		stitcher = PipelineCompiler.createStitcher(pipeline, vertexComponents, fragmentComponents, extensions);
+		stitcher = PipelineCompiler.createStitcher(pipeline, vertexComponents, fragmentComponents, extensions, InternalVertex.INSTANCING_LAYOUT_SHADER);
 	}
 
 	public FlwShaderSource shaderSource() {
@@ -90,7 +91,7 @@ public class FlwPipelines {
 		shaderSource.register(vertexId, vertex.source());
 		shaderSource.register(fragmentId, fragment.source());
 
-		return RenderPipeline.builder()
+		var pipeline = RenderPipeline.builder()
 				.withLocation(Identifier.fromNamespaceAndPath("flywheel", vertex.name()))
 				.withVertexShader(vertexId)
 				.withFragmentShader(fragmentId)
@@ -111,6 +112,12 @@ public class FlwPipelines {
 				.withColorTargetState(colorTargetState(material))
 				.withDepthStencilState(depthStencilState(material))
 				.build();
+
+		// 用自定义 ShaderSource 预编译并注入 MC 管线缓存，
+		// 后续 pass.setPipeline() 命中缓存，不再走 defaultShaderSource。
+		RenderSystem.getDevice().precompilePipeline(pipeline, shaderSource);
+
+		return pipeline;
 	}
 
 	private static ColorTargetState colorTargetState(Material material) {

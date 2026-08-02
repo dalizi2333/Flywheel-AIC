@@ -46,7 +46,7 @@ public class UniformBuffer {
 	public GpuBufferSlice uploadGpu(CommandEncoder encoder) {
 		if (gpuBuffer == null) {
 			gpuBuffer = RenderSystem.getDevice()
-					.createBuffer(() -> "flw_uniform_" + index, GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, clientBuffer.size());
+					.createBuffer(() -> "flw_uniform_" + index, GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, clientBuffer.size());
 			needsUpload = true;
 		}
 

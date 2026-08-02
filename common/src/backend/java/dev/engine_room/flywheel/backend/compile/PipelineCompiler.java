@@ -82,7 +82,7 @@ public final class PipelineCompiler {
 	static PipelineCompiler create(ShaderSources sources, Pipeline pipeline, List<SourceComponent> vertexComponents, List<SourceComponent> fragmentComponents, Collection<String> extensions) {
 		// We could technically compile every version of light smoothness ahead of time,
 		// but that seems unnecessary as I doubt most folks will be changing this option often.
-		var stitcher = createStitcher(pipeline, vertexComponents, fragmentComponents, extensions);
+		var stitcher = createStitcher(pipeline, vertexComponents, fragmentComponents, extensions, InternalVertex.LAYOUT_SHADER);
 		var harness = stitcher.harness(pipeline.compilerMarker(), sources);
 
 		return new PipelineCompiler(harness);
@@ -92,8 +92,11 @@ public final class PipelineCompiler {
 	 * 26.1.2 (C 组): 构建 pipeline 的 ProgramStitcher（顶点+片元组件链）。
 	 * 供 GL 编译路径（create）与 RenderPipeline 委托路径（FlwPipelines 源码模式）共用，
 	 * 保证两条路径的组件拼装逻辑单一事实源、不漂移。
+	 *
+	 * @param layoutShader 顶点输入 shader：GL 路径用 float 版（{@link InternalVertex#LAYOUT_SHADER}），
+	 *                     RenderPipeline 路径用 ivec2 版（{@link InternalVertex#INSTANCING_LAYOUT_SHADER}）
 	 */
-	static Compile.ProgramStitcher<PipelineProgramKey> createStitcher(Pipeline pipeline, List<SourceComponent> vertexComponents, List<SourceComponent> fragmentComponents, Collection<String> extensions) {
+	static Compile.ProgramStitcher<PipelineProgramKey> createStitcher(Pipeline pipeline, List<SourceComponent> vertexComponents, List<SourceComponent> fragmentComponents, Collection<String> extensions, Identifier layoutShader) {
 		return PIPELINE.program()
 				.link(PIPELINE.shader(GlCompat.MAX_GLSL_VERSION, ShaderType.VERTEX)
 						.nameMapper(key -> {
@@ -130,7 +133,7 @@ public final class PipelineCompiler {
 						.withResource(key -> key.materialShaders()
 								.vertexSource())
 						.withComponents(vertexComponents)
-						.withResource(InternalVertex.LAYOUT_SHADER)
+						.withResource(layoutShader)
 						.withComponent(key -> pipeline.assembler()
 								.assemble(key.instanceType()))
 						.withResource(pipeline.vertexMain()))
