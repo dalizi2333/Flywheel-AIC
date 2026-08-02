@@ -16,8 +16,11 @@ public final class LevelUniforms extends UniformWriter {
 	private static final int SIZE = 16 * 4 + 4 * 12;
 	static final UniformBuffer BUFFER = new UniformBuffer(Uniforms.LEVEL_INDEX, SIZE);
 
-	public static final Vector3f LIGHT0_DIRECTION = new Vector3f();
-	public static final Vector3f LIGHT1_DIRECTION = new Vector3f();
+	// 26.1.2: Lighting.setupLevelDiffuseLighting 已删，光源方向从 MC Lighting 常量复制（值同 1.21.1）
+	private static final Vector3f DIFFUSE_LIGHT_0 = new Vector3f(0.2F, 1.0F, -0.7F).normalize();
+	private static final Vector3f DIFFUSE_LIGHT_1 = new Vector3f(-0.2F, 1.0F, 0.7F).normalize();
+	private static final Vector3f NETHER_DIFFUSE_LIGHT_0 = new Vector3f(0.2F, 1.0F, -0.7F).normalize();
+	private static final Vector3f NETHER_DIFFUSE_LIGHT_1 = new Vector3f(-0.2F, -1.0F, 0.7F).normalize();
 
 	private LevelUniforms() {
 	}
@@ -29,6 +32,9 @@ public final class LevelUniforms extends UniformWriter {
 		float partialTick = context.partialTick();
 		var probe = context.camera().attributeProbe();
 
+		// 26.1.2: Nether 维度用 NETHER_DIFFUSE_LIGHT 变体（对应 Lighting.updateLevel 的 cardinalLightType 分支）
+		boolean nether = level.dimensionType().cardinalLightType() == CardinalLighting.Type.NETHER;
+
 		// 26.1.2: 天空/云颜色从 EnvironmentAttributeProbe 获取（ARGB int）
 		int skyColorInt = probe.getValue(EnvironmentAttributes.SKY_COLOR, partialTick);
 		int cloudColorInt = probe.getValue(EnvironmentAttributes.CLOUD_COLOR, partialTick);
@@ -37,8 +43,13 @@ public final class LevelUniforms extends UniformWriter {
 		ptr = writeVec4(ptr, (float) skyColor.x, (float) skyColor.y, (float) skyColor.z, 1f);
 		ptr = writeVec4(ptr, (float) cloudColor.x, (float) cloudColor.y, (float) cloudColor.z, 1f);
 
-		ptr = writeVec3(ptr, LIGHT0_DIRECTION);
-		ptr = writeVec3(ptr, LIGHT1_DIRECTION);
+		if (nether) {
+			ptr = writeVec3(ptr, NETHER_DIFFUSE_LIGHT_0);
+			ptr = writeVec3(ptr, NETHER_DIFFUSE_LIGHT_1);
+		} else {
+			ptr = writeVec3(ptr, DIFFUSE_LIGHT_0);
+			ptr = writeVec3(ptr, DIFFUSE_LIGHT_1);
+		}
 
 		// 26.1.2: ClientLevelData 仅暴露 getGameTime()（long ticks），日内时间自行换算
 		long dayTime = level.getLevelData().getGameTime() % 24000L;
@@ -61,7 +72,7 @@ public final class LevelUniforms extends UniformWriter {
 		ptr = writeFloat(ptr, level.getSkyDarken());
 
 		// 26.1.2: constantAmbientLight 等价于 Nether 维度的 cardinalLighting（DimensionEffects 已并入 EnvironmentAttributes）
-		ptr = writeInt(ptr, level.dimensionType().cardinalLightType() == CardinalLighting.Type.NETHER ? 1 : 0);
+		ptr = writeInt(ptr, nether ? 1 : 0);
 
 		// TODO: use defines for custom dimension ids
         int dimensionId;

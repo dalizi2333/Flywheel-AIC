@@ -29,5 +29,4 @@ abstract class GlStateManagerMixin {
 	private static void flywheel$onUseProgram(int program, CallbackInfo ci) {
 		GlStateTracker._setProgram(program);
 	}
-	// TODO: 26.1.2 Lighting 已重构为 UBO（RenderSystem.setShaderLights），LevelUniforms 光源方向需改读 Lighting UBO 或常量复制
 }
