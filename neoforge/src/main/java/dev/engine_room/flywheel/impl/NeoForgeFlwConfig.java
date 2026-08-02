@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.impl;
 
+import java.util.Locale;
+
 import org.apache.commons.lang3.tuple.Pair;
 import org.jetbrains.annotations.Nullable;
 
@@ -7,6 +9,7 @@ import dev.engine_room.flywheel.api.backend.Backend;
 import dev.engine_room.flywheel.api.backend.BackendManager;
 import dev.engine_room.flywheel.backend.BackendConfig;
 import dev.engine_room.flywheel.backend.compile.LightSmoothness;
+import dev.engine_room.flywheel.lib.util.ResourceUtil;
 import net.minecraft.IdentifierException;
 import net.minecraft.resources.Identifier;
 import net.neoforged.fml.ModContainer;
@@ -38,13 +41,17 @@ public class NeoForgeFlwConfig implements FlwConfig {
 
 	@Nullable
 	private static Backend parseBackend(String value) {
-		if (value.equals(DEFAULT_BACKEND_STR)) {
+		if (value.equalsIgnoreCase(DEFAULT_BACKEND_STR)) {
 			return BackendManager.defaultBackend();
 		}
 
 		Identifier backendId;
 		try {
-			backendId = Identifier.parse(value);
+			// 与 /flywheel backend 命令一致（BackendArgument 用 readFlywheelDefault）：
+			// 无命名空间默认 flywheel 命名空间——否则配置里写 "OFF" 会被 Identifier.parse
+			// 解析成 minecraft:off，查不到注册表而静默回退 DEFAULT（导致 backend=off
+			// 测试实际跑的是 DEFAULT）；大小写宽容处理。
+			backendId = ResourceUtil.parseFlywheelDefault(value.toLowerCase(Locale.ROOT));
 		} catch (IdentifierException e) {
 			FlwImpl.CONFIG_LOGGER.warn("'backend' value '{}' is not a valid resource location", value);
 			return null;

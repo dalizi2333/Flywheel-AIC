@@ -25,6 +25,11 @@ public final class Backends {
 
 	/**
 	 * Use Compute shaders to cull instances.
+	 *
+	 * <p>26.1.2：indirect 后端仍走 raw GL（SSBO/glDrawElementsIndirect/compute cull），
+	 * 尚未迁移到 RenderPipeline 委托路径。在 26.1.2 的 framegraph 架构下，游离于
+	 * RenderPass 之外的 raw GL 绘制无法正确绑定渲染目标，会静默不渲染（不报错）。
+	 * 因此暂时标记为不支持，让 DEFAULT 回退到 instancing；代码保留，待后续迁移。
 	 */
 	public static final Backend INDIRECT = SimpleBackend.builder()
 			.engineFactory(level -> new EngineImpl(level, new IndirectDrawManager(IndirectPrograms.get()), 256))
@@ -38,7 +43,7 @@ public final class Backends {
 					return 1000;
 				}
 			})
-			.supported(() -> GlCompat.SUPPORTS_INDIRECT && IndirectPrograms.allLoaded() && !ShadersModHelper.isShaderPackInUse())
+			.supported(() -> false)
 			.register(ResourceUtil.rl("indirect"));
 
 	private Backends() {

@@ -36,6 +36,15 @@ public class InstancedLight {
 
 	public void flush(LightStorage light, CommandEncoder encoder) {
 		if (light.capacity() == 0) {
+			// 首帧/无光照 section 时 lut/sections 可能尚未创建，但 RenderPipeline
+			// 声明了这两个 TEXEL_BUFFER uniform，缺绑会在 draw 时抛
+			// "Missing uniform"——创建零占位 buffer 保底（下一帧有数据后会被替换/覆写）。
+			if (sections == null) {
+				sections = createZeroBuffer(encoder, "flw_light_sections");
+			}
+			if (lut == null) {
+				lut = createZeroBuffer(encoder, "flw_light_lut");
+			}
 			return;
 		}
 
@@ -67,6 +76,19 @@ public class InstancedLight {
 
 			up.free();
 		}
+	}
+
+	/**
+	 * 创建 4 字节零占位 buffer（1 个 uint32），仅作 uniform 绑定保底。
+	 */
+	private static GpuBuffer createZeroBuffer(CommandEncoder encoder, String label) {
+		var buffer = RenderSystem.getDevice()
+				.createBuffer(() -> label, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, Integer.BYTES);
+		var zero = MemoryBlock.malloc(Integer.BYTES);
+		zero.clear();
+		encoder.writeToBuffer(buffer.slice(), zero.asBuffer());
+		zero.free();
+		return buffer;
 	}
 
 	public void delete() {

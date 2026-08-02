@@ -16,6 +16,9 @@ public class BufferTextureInstanceComponent extends InstanceAssemblerComponent {
 	/**
 	 * 26.1.2 C 组: 实例 texel buffer 统一 R8I（1 字节/texel）。
 	 * 每个 uint32 由 4 个 texel 的 8bit 分量位组装（掩码去符号位后移位拼接）。
+	 * R8I 是有符号格式，采样器必须用 isamplerBuffer（texelFetch 返回 ivec4，
+	 * .r 为 int，与生成的 int tN 声明匹配）；usamplerBuffer 配 R8I 在 NVIDIA
+	 * 上会产生 uint→int 隐式转换编译错误（C7011）且格式不匹配。
 	 */
 	private static final int TEXELS_PER_UINT = 4;
 
@@ -55,7 +58,7 @@ public class BufferTextureInstanceComponent extends InstanceAssemblerComponent {
 		fnBody.ret(GlslExpr.call(STRUCT_NAME, unpackArgs));
 
 		builder.uniform()
-				.type("usamplerBuffer")
+				.type("isamplerBuffer")
 				.name("_flw_instances");
 		builder.blankLine();
 		builder.function()

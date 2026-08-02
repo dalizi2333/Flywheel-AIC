@@ -26,11 +26,11 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 3 | B1 ModelUtil 材质映射重写 | ✅ 已完成 | dc5b77ef |
 | 4 | D2 divisor VAO 评估 | ✅ 已完成（确认死代码并删除） | 827fcc49 |
 | 5 | testModelMod runClient 渲染验证接线 | ✅ 已接线；C10 修复后 engine 创建不再崩 | 3864cbd1、6294a2b4、c29cb331 |
-| 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ⚠️ 已落地，进世界验证失败（5 处阻断待修） | 24e5bae2 |
+| 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ✅ 已完成（进世界验证通过，齿轮 visual 正常渲染） | 24e5bae2、ac335ea2、本次 |
 | 7 | testMod 审计触发点修复（runTest 挂起） | ✅ 已完成 | 52f7d81c |
 | 8 | runClient 黑屏修复（主渲染目标全黑）+ InternalVertex 崩溃 | ✅ 已完成 | 2b79c9a8 |
 
-验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载，indirect backend 激活）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证失败**（2026-08-03 runClient 实证）：testModelMod visualCount=4 但画面无输出，无 "Falling back" 异常——阻断链见"原型验收"节。
+验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证通过**（2026-08-03 runClient 实证）：齿轮 visual 正常渲染（draws=1、instances=12、零编译错误、零 fallback）——根因链与修复见第 9 节。
 
 ### 7. testMod 审计触发点修复（runTest/runTestCompat 挂起）✅ 已完成
 
@@ -51,6 +51,22 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 **修复**：① `VERTEX_FORMAT` 加 `padding(1)`（35→36，与 `LAYOUT.byteSize()` 自动对齐一致）；② 程序重建延迟到渲染帧内（`markForReload` + `reloadIfNeeded`，重载回调只标记）；③ `BackendManagerImpl.onProgramsReady()` 重建完成后重选 backend；④ `NoiseTextures` 懒加载（重载只标记，首次 OIT prepare 时创建 + 恢复 UNPACK_* pixelStore）。
 
 **验证**：runClient 完整配置连续两次进世界正常；`:common:test` 全绿；双审计完整退出。顺带澄清：此前观察到的 "Active backend: flywheel:off" 是程序未加载时的正常回退，进世界后经 onProgramsReady 恢复。
+
+### 9. 实体渲染问题修复（C9 验收阻断解除）✅ 已完成
+
+**症状**：Flywheel 存在时“实体不渲染”（盔甲架与齿轮 visual 均不可见），backend=OFF/DEFAULT 均复现，阻断 C9 原型运行时验收。
+
+**根因链（三个独立问题叠加；实体抽取路径本身无 bug——已导出 LevelRenderer 混合字节码实证：Iris `@WrapOperation` 与 Flywheel `@ModifyExpressionValue` 在同一 `entitiesForRendering()` 调用点正确链式叠加，无损坏）**：
+
+1. **配置解析 bug（backend=OFF 测试无效）**：`NeoForgeFlwConfig.parseBackend` 用 `Identifier.parse(value)`，配置写 `"OFF"` 被解析为 `minecraft:off`（默认命名空间），查无注册项 → 静默回退 DEFAULT。所谓“backend=OFF 仍不渲染”实跑的是 DEFAULT。修复：改用 `ResourceUtil.parseFlywheelDefault`（与 `/flywheel backend` 命令一致，无命名空间默认 flywheel）+ 大小写宽容。
+2. **DEFAULT 选中未迁移的 indirect 后端**：`Backends.INDIRECT` 优先级 1000 > `INSTANCING` 500，非 Intel GPU 上 DEFAULT 选中 indirect；indirect 仍走 raw GL（SSBO/glDrawElementsIndirect），在 26.1.2 framegraph 架构下游离于 RenderPass 之外，静默不渲染（不报错）。修复：indirect 标记 `supported(() -> false)`（代码保留待迁移），DEFAULT 回退 instancing。
+3. **C9 instancing 绘制链两处致命 bug**（盔甲架被 `skipVanillaRender=true` 跳过原版渲染后本应由齿轮 visual 接替，但绘制失败 → 看似“实体消失”）：
+   - **GLSL uint→int 隐式转换**：实例/光照 texel buffer 用 R8I（有符号格式），生成代码却声明 `usamplerBuffer`，`int tN = texelFetch(usampler...).r` 在 NVIDIA + `#version 460` 严格模式报 C7011（1.21.1 的 330 宽容，未暴露）。编译失败 → `triggerFallback` → `InstancingPrograms.kill()` → instancing 永久“未加载” → 连锁回退 OFF。修复：`BufferTextureInstanceComponent` 与 `instancing/light.glsl` 改用 `isamplerBuffer`（与 R8I 匹配）。
+   - **Missing uniform**：首帧光照 section 为空时 `InstancedLight.lut()/sections()` 为 null，但 RenderPipeline 声明了这两个 TEXEL_BUFFER uniform，draw 时 MC 校验抛 `Missing uniform _flw_lightLut`。修复：`InstancedLight.flush` 在 capacity==0 时创建 4 字节零占位 buffer 保底。
+
+**验证**：runClient 进世界 `draws=1 instancers=1 totalInstances=12`，零编译错误、零 fallback；盔甲架被齿轮 visual 替换并正常旋转（testModelMod 设计：`SimpleEntityVisualizer` 默认 `skipVanillaRender=true`，接管所有盔甲架为齿轮，属预期）；`:common:test` + 双审计全过。
+
+**遗留**：① indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用）；② OIT/crumbling 未委托（C10 范围）；③ 齿轮光照疑似模型空间烘焙着色（阴影随旋转体转、非世界固定）——新发现问题，与 C14 光源方向 bug（已修）不同，待单独立项。
 
 ### 5. testModelMod runClient 渲染验证接线 ⚠️ 26.1.2 进世界崩溃（预期内，待 C 组）
 
@@ -147,14 +163,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验收条件**：runClient + testModelMod 齿轮 solid 渲染正确；`:common:test` 全绿；runTest/runTestCompat 双审计通过（已跑）。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端维持 D1 手搓（SSBO/cull compute 无等价物），仅 OitFramebuffer 受益于 C10。
 
-**⚠️ 验证失败（2026-08-03）**：runClient 进世界，testModelMod visualCount=4 但画面无齿轮输出。日志无 "Falling back" ERROR（render 路径未执行到 writeToBuffer，疑为 allDraws 为空或首帧时序）。代码审查确认 5 处阻断（见上方改动面各 ⚠️ 标注）：
-1. 7 处 `createBuffer` 缺 `USAGE_COPY_DST` → `writeToBuffer` 必抛
-2. UBO 上传在 RenderPass 内 → `writeToBuffer` 必抛
-3. `precompilePipeline` 从未调用 → shader 编译失败
-4. texel stride CPU/shader 不一致 → instance≥1 数据错位
-5. ivec2 layout shader 未接入 stitcher → overlay/light 值错误
-
-另发现 testModelMod 资产问题：缺 `items/test_model.json`（26.1.2 物品模型新格式）→ 手持物品紫黑。修复后重新验证。
+**✅ 验证通过（2026-08-03）**：ac335ea2 修复上方 5 处阻断 + testModelMod 物品模型适配后，进世界仍无齿轮输出（visualCount>0）；进一步排查定位到另外三处根因（配置解析、indirect 默认选中、GLSL 采样器类型 + 光照 uniform 缺绑），全部修复后齿轮 normal 渲染（draws=1、instances=12、零编译错误、零 fallback）。完整根因链与修复见第 9 节。
 
 ## 测试影响与放宽授权（2026-08-02 确认）
 
