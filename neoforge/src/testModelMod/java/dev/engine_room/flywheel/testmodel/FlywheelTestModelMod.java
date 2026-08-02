@@ -1,0 +1,71 @@
+package dev.engine_room.flywheel.testmodel;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import dev.engine_room.flywheel.api.visualization.VisualizationManager;
+import dev.engine_room.flywheel.lib.visualization.SimpleEntityVisualizer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
+
+/**
+ * Test mod that renders {@link ArmorStand}s with Flywheel instancing so that
+ * rendering can be verified by eye in a dev client run. Use the test model
+ * item to spawn a stand anywhere, in any dimension.
+ *
+ * <p>Render verification is opt-in via the system property
+ * {@code flywheel.testmodelmod.render}. CI runs (which load this mod alongside
+ * the test mod for the mixin audit) must not set it: the mod then does nothing.
+ */
+@Mod("flywheel_testmodelmod")
+public class FlywheelTestModelMod {
+	public static final String NAME = "Flywheel Test Model Mod";
+	private static final Logger LOGGER = LoggerFactory.getLogger(NAME);
+
+	private static final boolean RENDER_MODE = Boolean.getBoolean("flywheel.testmodelmod.render");
+
+	private final Minecraft mc = Minecraft.getInstance();
+
+	private int tickCount;
+
+	public FlywheelTestModelMod(IEventBus modEventBus) {
+		LOGGER.info("Starting {} (render mode: {})", NAME, RENDER_MODE);
+
+		TestModelItems.ITEMS.register(modEventBus);
+		modEventBus.addListener((BuildCreativeModeTabContentsEvent e) -> {
+			if (e.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
+				e.accept(TestModelItems.TEST_MODEL.get());
+			}
+		});
+
+		if (!RENDER_MODE) {
+			return;
+		}
+
+		SimpleEntityVisualizer.builder(EntityType.ARMOR_STAND)
+				.factory(TestModelVisual::new)
+				.apply();
+
+		NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> this.onClientTick());
+	}
+
+	private void onClientTick() {
+		tickCount++;
+
+		if (tickCount % 100 == 0) {
+			int visualCount = 0;
+			if (mc.level != null) {
+				var manager = VisualizationManager.get(mc.level);
+				visualCount = manager != null ? manager.entities()
+						.visualCount() : -1;
+			}
+			LOGGER.info("[{}] tick={} fps={} visualCount={}", NAME, tickCount, mc.getFps(), visualCount);
+		}
+	}
+}

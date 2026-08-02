@@ -1,0 +1,36 @@
+Asset License Notice
+====================
+
+The block models in this directory (models/block/cogwheel.json and
+models/block/shaftless_cogwheel.json) are adapted from the Extended-Cogwheels
+project (https://github.com/Rabbitminers/Extended-Cogwheels), licensed under
+the MIT License.
+
+Modifications made for Flywheel's testModelMod:
+- Changed parent model from "create:block/large_wheels" to vanilla "block/block"
+- Replaced texture references to Create's assets ("create:block/cogwheel_axis",
+  "create:block/axis_top") with vanilla "minecraft:block/iron_block"
+  (Create's assets are All Rights Reserved and must not be redistributed)
+- All other textures reference vanilla Minecraft assets
+
+MIT License
+
+Copyright (c) 2024 Rabbitminers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
