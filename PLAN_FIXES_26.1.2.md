@@ -25,9 +25,10 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 2 | A7 实体渲染拦截 + 生命周期重挂 | ✅ 已完成 | 7b372be6 |
 | 3 | B1 ModelUtil 材质映射重写 | ✅ 已完成 | dc5b77ef |
 | 4 | D2 divisor VAO 评估 | ✅ 已完成（确认死代码并删除） | 827fcc49 |
-| 5 | testModelMod runClient 渲染验证接线 | ⚠️ 已接线，26.1.2 进世界崩溃（C10，预期内） | 3864cbd1、6294a2b4、c29cb331 |
+| 5 | testModelMod runClient 渲染验证接线 | ✅ 已接线；C10 修复后 engine 创建不再崩 | 3864cbd1、6294a2b4、c29cb331 |
+| 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ✅ 已落地（待进世界验证） | 24e5bae2 |
 
-验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载，indirect backend 激活）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。
+验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载，indirect backend 激活）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）；C9 管线编译链路（ShaderSource/precompilePipeline）的运行时验证待 runClient 进世界（用户交互）。
 
 ### 5. testModelMod runClient 渲染验证接线 ⚠️ 26.1.2 进世界崩溃（预期内，待 C 组）
 
@@ -88,7 +89,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 - **实施起点**：C10 DSA 修复先行（runClient 解锁前置，OIT 因浮点格式墙无法 RenderPass 化，C10 最终形态=裸 GL + 两级反射修 DSA 获取，见下节硬墙）；随后 C9 原型垂直切片（RenderPipeline 实例驻留 + 实例 texel buffer + RenderPass 绘制）
 - **文档同步**：MIGRATION_26.1.2.md C 组状态标注需从"确认"修正为"待 C9 原型，runClient 阻断中"，避免文档与代码事实不符
 
-## C9 原型垂直切片方案（2026-08-02 调研产出，实施中）
+## C9 原型垂直切片方案（2026-08-02 调研产出，垂直切片已落地 24e5bae2，待进世界验证）
 
 ### 委托链路已验证（MC 26.1.2 源码实证，无不确定项）
 
@@ -101,23 +102,23 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 ### 硬墙（决定 C10 边界，已坐实）
 
 - **TextureFormat 仅 6 种**（RGBA8/RED8/RED8I/DEPTH32/DEPTH24_STENCIL8/DEPTH32_STENCIL8；后两个是 Neo patch 直加，非运行时扩展机制——`NonExhaustiveEnum` 只是标注注解）；**无 RGBA32UI/R32F/RGBA16F**
-- 实例 texel buffer：现用 GL_RGBA32UI（16B/texel，`BufferTextureInstanceComponent` 每实例按 16B texel fetch + `u{idx}.xyzw` 取 uint32）→ 委托后改用 **RGBA8（4B/texel，每 uint32 拆 4×8bit 通道，shader 位组装）**，拆包生成器改造（texels 数 ×4、`access()` 改为位拼接）；InstancedLight 的 R32UI lut/sections 同改
+- 实例 texel buffer：现用 GL_RGBA32UI（16B/texel，`BufferTextureInstanceComponent` 每实例按 16B texel fetch + `u{idx}.xyzw` 取 uint32）→ 委托后改用 **RED8I（1B/texel，整数格式配 usamplerBuffer，官方云渲染先例 `RenderPipelines.CLOUDS`）**，每 uint32 拆 4 texel 位组装（掩码去符号位后移位拼接），拆包生成器已改造（`texelFetch(...).r` 逐 texel + `uint(t & 0xFF) | ... << 8/16/24`）；InstancedLight 的 R32UI lut/sections 同改（R8I + shader 位组装）。注：最初调研结论写 RGBA8（4B/texel），实测归一化格式配整数采样器存在驱动兼容风险，已修正为 RED8I
 - **OIT 浮点纹理（RGBA16F/R32F）TextureFormat 无法表达 → OIT 四阶段无法 RenderPass 化，C10 最终形态 = OitFramebuffer 保持裸 GL 手搓 + 修 DirectStateAccess 获取（两级反射：`GpuDevice.backend` 字段 → `GlDevice.directStateAccess()`，惰性缓存）**——C 组计划内项，同时是 runClient 解锁前置
 
-### 垂直切片改动面（按依赖序）
+### 垂直切片改动面（已全部落地 24e5bae2）
 
-1. **C10 DSA 修复**（先做，解锁 runClient 验证通道，~30 行）
-2. **VertexFormat 映射**：InternalVertex → MC VertexFormat（元素 register）
-3. **管线定义层**：PipelineProgramKey → MC RenderPipeline（MaterialRenderState 状态映射 + uniforms/samplers 声明）
-4. **编译层**：PipelineCompiler 产物经 ShaderSource 喂 precompilePipeline；CompiledRenderPipeline 驻留缓存（IdentityHashMap）
-5. **实例数据**：TextureBuffer → GpuBuffer + RGBA8 TEXEL_BUFFER；BufferTextureInstanceComponent RGBA8 拆包；InstancedLight 同改
-6. **顶点/索引**：MeshPool vbo/IndexPool → GpuBuffer（setVertexBuffer/setIndexBuffer）
-7. **绘制**：InstancedDrawManager.render → RenderPass（solid 路径；OIT 裸 GL 分支保留至 C10 完成）
-8. **UBO**：Uniforms → DynamicUniforms slice + setUniform（C3 先手）
+1. ✅ **C10 DSA 修复**（e5f11cf7，runClient 解锁前置）
+2. ✅ **VertexFormat 映射**：InternalVertex.VERTEX_FORMAT（MC 元素，_flw_a* 名）+ vertex_input_instancing.vert（ivec2）
+3. ✅ **管线定义层**：FlwPipelines（PipelineProgramKey+Material → RenderPipeline；uniforms/samplers/状态映射；OIT 变体拒绝）
+4. ✅ **编译层**：Compilation/ShaderCache 纯拼装源码模式 + FlwShaderSource 接入 precompilePipeline；PipelineCompiler.createStitcher 与 GL 路径共享组件链
+5. ✅ **实例数据**：TextureBuffer 统一 R8I；BufferTextureInstanceComponent/light.glsl RED8I 位组装
+6. ✅ **顶点/索引**：MeshPool/IndexPool 增 GpuBuffer 副本（GL 路径保留，indirect 共用）
+7. ✅ **绘制**：InstancedDrawManager.render → RenderPass（createRenderPass/bindDefaultUniforms/setVertexBuffer/setIndexBuffer/drawIndexed）；OIT/crumbling 未委托（C10 范围）跳过并记日志
+8. ✅ **UBO**：UniformBuffer.uploadGpu + Uniforms.bindToPass（GpuBuffer + setUniform；fog 由 MC bindDefaultUniforms 的 Fog 块覆盖）；C3 完整委托（DynamicUniforms）留待铺开阶段
 
 ### 原型验收
 
-runClient + testModelMod 齿轮 solid 渲染正确；`:common:test` 全绿；runTest/runTestCompat 双审计通过。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端维持 D1 手搓（SSBO/cull compute 无等价物），仅 OitFramebuffer 受益于 C10。
+runClient + testModelMod 齿轮 solid 渲染正确（待用户交互验证；验证点：管线编译链路、RED8I 拆包正确性、RenderPass 绘制）；`:common:test` 全绿；runTest/runTestCompat 双审计通过（已跑）。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端维持 D1 手搓（SSBO/cull compute 无等价物），仅 OitFramebuffer 受益于 C10。
 
 ## 测试影响与放宽授权（2026-08-02 确认）
 
