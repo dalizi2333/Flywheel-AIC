@@ -37,7 +37,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **根因（26.1.2 源码实证 + 探针验证）**：`fireClientTickPost` 有 `gameLoadFinished` 守卫（Minecraft.tick 尾部）；而 `ShaderManager` 管线编译偶发失败 → `triggerResourcePackRecovery` → `abortResourcePackRecovery`（setScreen(TitleScreen) + toast）会绕过 `onResourceLoadFinished` → `gameLoadFinished` 永为 false → `ClientTickEvent.Post` 永不发布 → 审计永不触发。探针实证：`gameLoadFinished=false` + `screen=TitleScreen`。另发现 `pendingReload` 机制（重载期间 reloadResourcePacks 被 defer）导致二次重载的 LoadingOverlay(fadeIn=true) 在渲染/tick 异常时序下永不移除。
 
-**修复**：审计触发改为 `RenderFrameEvent.Post` 首个帧后 8s 延迟——mixin 注入在类加载阶段即完成，审计与资源加载链解耦（不依赖 gameLoadFinished/tick）。验证：runTest + runTestCompat 均完整退出（audit → Stopping → 进程结束，Sodium/Iris 同载通过）。
+**修复（最终方案，5a6eb37d）**：审计触发改回原始设计的事件驱动——监听 `EndClientResourceReloadEvent`（成功路径由 FlywheelNeoForge 转发官方 `ClientResourceLoadFinishedEvent`；失败/回滚路径由 MinecraftMixin 在 `rollbackResourcePacks` 注入补发，即原始设计的"失败路径新注入点"）。两条路径都触发，与 gameLoadFinished 解耦；失败路径打印 error 后照常审计。中间尝试过的延迟 hack（RenderFrameEvent 8s/2s）已废弃。testMod 增加 api sourceSet 编译依赖（事件类在 api 包）。验证：runTest + runTestCompat 均完整退出，初始重载完成即审计（无延迟等待）。
 
 **遗留观察点**：双审计环境 Active backend 为 `flywheel:off`（backend 选择未激活，与退出问题无关，需在 runClient 环境确认是否既有状态）。
 
