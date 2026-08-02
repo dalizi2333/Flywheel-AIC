@@ -48,6 +48,11 @@ public class FlywheelTestModelMod {
 			return;
 		}
 
+		// Register the partial models eagerly (see TestModelPartials): on 1.21.1
+		// they are baked during resource reload, so they must exist before the
+		// first reload, not at visual creation time.
+		TestModelPartials.init();
+
 		SimpleEntityVisualizer.builder(EntityType.ARMOR_STAND)
 				.factory(TestModelVisual::new)
 				.apply();

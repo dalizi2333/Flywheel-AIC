@@ -4,7 +4,6 @@ import dev.engine_room.flywheel.api.visualization.VisualizationContext;
 import dev.engine_room.flywheel.lib.instance.InstanceTypes;
 import dev.engine_room.flywheel.lib.instance.TransformedInstance;
 import dev.engine_room.flywheel.lib.model.Models;
-import dev.engine_room.flywheel.lib.model.baked.PartialModel;
 import dev.engine_room.flywheel.lib.visual.AbstractEntityVisual;
 import dev.engine_room.flywheel.lib.visual.SimpleDynamicVisual;
 import net.minecraft.util.Mth;
@@ -21,7 +20,7 @@ public class TestModelVisual extends AbstractEntityVisual<ArmorStand> implements
 		super(ctx, entity, partialTick);
 
 		instance = instancerProvider().instancer(InstanceTypes.TRANSFORMED,
-				Models.partial(PartialModel.of(TestModelIds.COGWHEEL)))
+				Models.partial(TestModelPartials.COGWHEEL))
 				.createInstance();
 	}
 
