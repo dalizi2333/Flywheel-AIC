@@ -15,24 +15,19 @@ import dev.engine_room.flywheel.lib.material.Materials;
 import dev.engine_room.flywheel.lib.material.SimpleMaterial;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import dev.engine_room.flywheel.lib.vertex.PosVertexView;
-import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 
-// TODO(B组): 26.1.2 区块图层已从 RenderType 迁移到 ChunkSectionLayer+RenderPipeline，本类材质映射逻辑需随 BakedModel→ResolvedModel 重构重写
+// 26.1.2: 区块图层从 RenderType 迁移到 ChunkSectionLayer（SOLID/CUTOUT/TRANSLUCENT，各带 RenderPipeline），材质映射直接以 ChunkSectionLayer 为键
 public final class ModelUtil {
 	private static final float BOUNDING_SPHERE_EPSILON = 1e-4f;
 
-	// 顺序对应 ChunkSectionLayer: SOLID/CUTOUT/TRANSLUCENT（26.1.2 方块图层的 RenderType 等价物）
-	public static final RenderType[] CHUNK_LAYERS = new RenderType[]{RenderTypes.entitySolid(TextureAtlas.LOCATION_BLOCKS), RenderTypes.entityCutoutCull(TextureAtlas.LOCATION_BLOCKS), RenderTypes.entityTranslucentCullItemTarget(TextureAtlas.LOCATION_BLOCKS)};
-
 	// Array of chunk materials to make lookups easier.
-	// Index by (renderTypeIdx * 4 + shaded * 2 + ambientOcclusion).
+	// Index by (layer.ordinal() * 4 + shaded * 2 + ambientOcclusion).
 	private static final Material[] CHUNK_MATERIALS = new Material[20];
 
 	static {
 		Material[] baseChunkMaterials = new Material[]{Materials.SOLID_BLOCK, Materials.CUTOUT_MIPPED_BLOCK, Materials.CUTOUT_BLOCK, Materials.TRANSLUCENT_BLOCK, Materials.TRIPWIRE_BLOCK,};
-		for (int chunkLayerIdx = 0; chunkLayerIdx < CHUNK_LAYERS.length; chunkLayerIdx++) {
+		for (int chunkLayerIdx = 0; chunkLayerIdx < ChunkSectionLayer.values().length; chunkLayerIdx++) {
 			int baseMaterialIdx = chunkLayerIdx * 4;
 			Material baseChunkMaterial = baseChunkMaterials[chunkLayerIdx];
 
@@ -58,40 +53,13 @@ public final class ModelUtil {
 	}
 
 	@Nullable
-	public static Material getMaterial(RenderType chunkRenderType, boolean shaded) {
-		return getMaterial(chunkRenderType, shaded, true);
-	}
+	public static Material getMaterial(ChunkSectionLayer layer, boolean shaded, boolean ambientOcclusion) {
+		int shadedIdx = shaded ? 1 : 0;
+		int ambientOcclusionIdx = ambientOcclusion ? 1 : 0;
 
-	@Nullable
-	public static Material getMaterial(RenderType chunkRenderType, boolean shaded, boolean ambientOcclusion) {
-		for (int chunkLayerIdx = 0; chunkLayerIdx < CHUNK_LAYERS.length; ++chunkLayerIdx) {
-			if (chunkRenderType == CHUNK_LAYERS[chunkLayerIdx]) {
-				int shadedIdx = shaded ? 1 : 0;
-				int ambientOcclusionIdx = ambientOcclusion ? 1 : 0;
+		int materialIdx = layer.ordinal() * 4 + shadedIdx * 2 + ambientOcclusionIdx;
 
-				int materialIdx = chunkLayerIdx * 4 + shadedIdx * 2 + ambientOcclusionIdx;
-
-				return CHUNK_MATERIALS[materialIdx];
-			}
-		}
-		return null;
-	}
-
-	@Nullable
-	public static Material getItemMaterial(RenderType renderType) {
-		var chunkMaterial = getMaterial(renderType, true, false);
-
-		if (chunkMaterial != null) {
-			return chunkMaterial;
-		}
-
-		if (renderType == RenderTypes.glint() || renderType == RenderTypes.glintTranslucent()) {
-			return Materials.GLINT;
-		}
-		if (renderType == RenderTypes.entityGlint()) {
-			return Materials.GLINT_ENTITY;
-		}
-		return null;
+		return CHUNK_MATERIALS[materialIdx];
 	}
 
 	public static int computeTotalVertexCount(Iterable<Mesh> meshes) {

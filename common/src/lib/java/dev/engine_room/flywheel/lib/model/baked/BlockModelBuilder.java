@@ -1,17 +1,13 @@
 package dev.engine_room.flywheel.lib.model.baked;
 
-import java.util.function.BiFunction;
-
 import org.jetbrains.annotations.Nullable;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 
-import dev.engine_room.flywheel.api.material.Material;
 import dev.engine_room.flywheel.lib.internal.FlwLibXplat;
 import dev.engine_room.flywheel.lib.model.ModelUtil;
 import dev.engine_room.flywheel.lib.model.SimpleModel;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
-import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.core.BlockPos;
 
 public final class BlockModelBuilder {
@@ -35,16 +31,6 @@ public final class BlockModelBuilder {
 
 	public BlockModelBuilder renderFluids(boolean renderFluids) {
 		this.renderFluids = renderFluids;
-		return this;
-	}
-
-	@Deprecated(forRemoval = true)
-	public BlockModelBuilder materialFunc(@Nullable BiFunction<RenderType, Boolean, @Nullable Material> materialFunc) {
-		if (materialFunc != null) {
-			this.materialFunc = (chunkRenderType, shaded, ambientOcclusion) -> materialFunc.apply(chunkRenderType, shaded);
-		} else {
-			this.materialFunc = null;
-		}
 		return this;
 	}
 
