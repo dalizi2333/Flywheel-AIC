@@ -17,6 +17,7 @@ val backend = sourceSets.create("backend")
 val stubs = sourceSets.create("stubs")
 val main = sourceSets.getByName("main")
 val testMod = sourceSets.create("testMod")
+val testModelMod = sourceSets.create("testModelMod")
 
 // Classpath-only source set used by runs that should load Sodium/Iris at runtime.
 // It has no sources of its own; it only carries the extra runtime dependencies.
@@ -29,6 +30,13 @@ configurations {
         extendsFrom(configurations.named("compileClasspath").get())
     }
     named("testModRuntimeClasspath") {
+        extendsFrom(configurations.named("runtimeClasspath").get())
+    }
+
+    named("testModelModCompileClasspath") {
+        extendsFrom(configurations.named("compileClasspath").get())
+    }
+    named("testModelModRuntimeClasspath") {
         extendsFrom(configurations.named("runtimeClasspath").get())
     }
 
@@ -127,6 +135,9 @@ neoForge {
         create("flywheel_testmod") {
             sourceSet(testMod)
         }
+        create("flywheel_testmodelmod") {
+            sourceSet(testModelMod)
+        }
     }
 
     runs {
@@ -134,10 +145,11 @@ neoForge {
             client()
             programArguments.addAll("--width", "1280", "--height", "720")
 
-            // Interactive debugging run: load Sodium/Iris but not the test mod, so the
-            // game can be played normally to inspect rendering.
+            // Interactive debugging run: load Sodium/Iris and the test model mod so
+            // instanced rendering can be verified by eye.
             sourceSet.set(compatMain)
-            loadedMods.set(setOf(mods.getByName("flywheel")))
+            loadedMods.set(setOf(mods.getByName("flywheel"), mods.getByName("flywheel_testmodelmod")))
+            systemProperty("flywheel.testmodelmod.render", "true")
         }
         create("server") {
             server()

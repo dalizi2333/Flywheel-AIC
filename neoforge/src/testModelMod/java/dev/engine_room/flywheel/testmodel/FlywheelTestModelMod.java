@@ -30,8 +30,6 @@ public class FlywheelTestModelMod {
 
 	private static final boolean RENDER_MODE = Boolean.getBoolean("flywheel.testmodelmod.render");
 
-	private final Minecraft mc = Minecraft.getInstance();
-
 	private int tickCount;
 
 	public FlywheelTestModelMod(IEventBus modEventBus) {
@@ -64,8 +62,11 @@ public class FlywheelTestModelMod {
 		tickCount++;
 
 		if (tickCount % 100 == 0) {
+			// Minecraft.getInstance() may be null during mod construction, so
+			// resolve it lazily on each diagnostic tick.
+			Minecraft mc = Minecraft.getInstance();
 			int visualCount = 0;
-			if (mc.level != null) {
+			if (mc != null && mc.level != null) {
 				var manager = VisualizationManager.get(mc.level);
 				visualCount = manager != null ? manager.entities()
 						.visualCount() : -1;
