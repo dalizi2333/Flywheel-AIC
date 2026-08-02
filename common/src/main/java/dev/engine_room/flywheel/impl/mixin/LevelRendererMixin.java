@@ -1,5 +1,6 @@
 package dev.engine_room.flywheel.impl.mixin;
 
+import java.util.Iterator;
 import java.util.SortedSet;
 
 import org.jetbrains.annotations.Nullable;
@@ -14,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -21,6 +23,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
 import dev.engine_room.flywheel.backend.engine.uniform.FogUniforms;
 import dev.engine_room.flywheel.impl.FlwImplXplat;
+import dev.engine_room.flywheel.impl.LevelRendererDuck;
 import dev.engine_room.flywheel.impl.event.RenderContextImpl;
 import dev.engine_room.flywheel.lib.visualization.VisualizationHelper;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -36,7 +39,7 @@ import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.world.entity.Entity;
 
 @Mixin(value = LevelRenderer.class, priority = 1001) // Higher priority to go after Sodium
-abstract class LevelRendererMixin {
+abstract class LevelRendererMixin implements LevelRendererDuck {
 	@Shadow
 	@Nullable
 	private ClientLevel level;
@@ -80,7 +83,50 @@ abstract class LevelRendererMixin {
 		}
 	}
 
-	// TODO(26.1.2): popPush "blockentities"/"destroyProgress" 锚点已随 renderLevel 重构消失，
-	// 需改用 NeoForge 官方扩展点（fireFrameGraphSetup / SubmitCustomGeometryEvent / RenderLevelStageEvent）
-	// TODO(26.1.2): renderEntity 方法已重构为 submitEntities，实体渲染拦截需改用 SubmitNodeStorage 挂钩
+	// 26.1.2: renderEntity 已重构为 extractVisibleEntities + submitEntities 两段。
+	// 实体跳过渲染只能在 extract 阶段拦截（submit 阶段只有 EntityRenderState，无 Entity 回指）：
+	// 被跳过的实体不产生 EntityRenderState → 不提交任何渲染节点（模型/影子/名牌/火焰全不画），
+	// 与 1.21.1 cancel renderEntity 语义等价。require=0 保底，注入失败不阻断启动。
+	@ModifyExpressionValue(method = "extractVisibleEntities",
+			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientLevel;entitiesForRendering()Ljava/lang/Iterable;"),
+			require = 0)
+	private Iterable<Entity> flywheel$filterSkippableEntities(Iterable<Entity> original) {
+		return () -> {
+			Iterator<Entity> it = original.iterator();
+			return new Iterator<>() {
+				private Entity next;
+
+				@Override
+				public boolean hasNext() {
+					while (it.hasNext()) {
+						Entity entity = it.next();
+						if (!shouldSkipVanillaRender(entity)) {
+							next = entity;
+							return true;
+						}
+					}
+					return false;
+				}
+
+				@Override
+				public Entity next() {
+					return next;
+				}
+			};
+		};
+	}
+
+	private static boolean shouldSkipVanillaRender(Entity entity) {
+		return VisualizationManager.supportsVisualization(entity.level()) && VisualizationHelper.skipVanillaRender(entity);
+	}
+
+	@Override
+	public RenderContextImpl flywheel$getRenderContext() {
+		return flywheel$renderContext;
+	}
+
+	@Override
+	public Long2ObjectMap<SortedSet<BlockDestructionProgress>> flywheel$getDestructionProgress() {
+		return destructionProgress;
+	}
 }

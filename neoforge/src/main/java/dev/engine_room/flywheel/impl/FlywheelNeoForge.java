@@ -8,8 +8,11 @@ import org.jetbrains.annotations.UnknownNullability;
 import dev.engine_room.flywheel.api.Flywheel;
 import dev.engine_room.flywheel.api.event.EndClientResourceReloadEvent;
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererEvent;
+import dev.engine_room.flywheel.api.visualization.VisualizationManager;
 import dev.engine_room.flywheel.backend.compile.FlwProgramsReloader;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
+import dev.engine_room.flywheel.impl.LevelRendererDuck;
+import dev.engine_room.flywheel.impl.event.RenderContextImpl;
 import dev.engine_room.flywheel.impl.visualization.VisualizationEventHandler;
 import dev.engine_room.flywheel.lib.model.baked.PartialModelEventHandler;
 import dev.engine_room.flywheel.lib.util.LevelAttached;
@@ -19,6 +22,7 @@ import dev.engine_room.flywheel.lib.util.ResourceUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.debug.DebugScreenEntryStatus;
 import net.minecraft.client.gui.components.debug.DebugScreenProfile;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.commands.synchronization.ArgumentTypeInfos;
 import net.minecraft.resources.Identifier;
 import net.neoforged.api.distmarker.Dist;
@@ -31,6 +35,7 @@ import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.ClientResourceLoadFinishedEvent;
 import net.neoforged.neoforge.client.event.RegisterDebugEntriesEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
@@ -70,6 +75,23 @@ public final class FlywheelNeoForge {
 		});
 		gameEventBus.addListener((EntityJoinLevelEvent e) -> VisualizationEventHandler.onEntityJoinLevel(e.getLevel(), e.getEntity()));
 		gameEventBus.addListener((EntityLeaveLevelEvent e) -> VisualizationEventHandler.onEntityLeaveLevel(e.getLevel(), e.getEntity()));
+
+		// 26.1.2: renderLevel 重构后 popPush "blockentities"/"destroyProgress" 锚点消失，
+		// afterEntities/beforeCrumbling 经官方 RenderLevelStageEvent.AfterOpaqueFeatures 重挂
+		// （main pass 内 opaque features 绘制完成后、translucent 批次前，语义对应 1.21.1 锚点）
+		gameEventBus.addListener((RenderLevelStageEvent.AfterOpaqueFeatures e) -> {
+			LevelRenderer levelRenderer = e.getLevelRenderer();
+			if (levelRenderer instanceof LevelRendererDuck duck) {
+				RenderContextImpl ctx = duck.flywheel$getRenderContext();
+				if (ctx != null) {
+					VisualizationManager manager = VisualizationManager.get(ctx.level());
+					if (manager != null) {
+						manager.renderDispatcher().afterEntities(ctx);
+						manager.renderDispatcher().beforeCrumbling(ctx, duck.flywheel$getDestructionProgress());
+					}
+				}
+			}
+		});
 
 		gameEventBus.addListener(FlwCommands::registerClientCommands);
 
