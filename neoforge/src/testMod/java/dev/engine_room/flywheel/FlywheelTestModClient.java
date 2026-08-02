@@ -5,9 +5,11 @@ import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.util.Util;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 import dev.engine_room.flywheel.impl.BackendManagerImpl;
@@ -17,15 +19,26 @@ public class FlywheelTestModClient {
 	public static final String NAME = "Flywheel Test Mod";
 	private static final Logger LOGGER = LoggerFactory.getLogger(NAME);
 
-	// stop() only requests a graceful shutdown, so the client may tick a few more times before exiting.
-	// Guard the audit so it only runs once.
+	// 26.1.2: 资源加载失败恢复路径（ShaderManager 编译失败 → triggerResourcePackRecovery）
+	// 会绕过 onResourceLoadFinished → gameLoadFinished 永为 false → ClientTickEvent.Post
+	// 永不发布（fireClientTickPost 有 gameLoadFinished 守卫），审计永不触发、runTest 挂起。
+	// 故审计触发点改为渲染帧延迟触发：mixin 注入在类加载阶段即完成，审计与加载链解耦。
+	private static final long AUDIT_DELAY_MS = 8000;
 	private boolean audited;
+	private long firstFrameMs = -1;
 
 	public FlywheelTestModClient() {
 		LOGGER.info("Starting {} on Dist: {}", NAME, FMLEnvironment.getDist());
 
-		NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
+		NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, (RenderFrameEvent.Post e) -> {
 			if (audited) {
+				return;
+			}
+			if (firstFrameMs == -1) {
+				firstFrameMs = Util.getMillis();
+				return;
+			}
+			if (Util.getMillis() - firstFrameMs < AUDIT_DELAY_MS) {
 				return;
 			}
 			audited = true;
@@ -34,7 +47,7 @@ public class FlywheelTestModClient {
 			MixinEnvironment.getCurrentEnvironment()
 					.audit();
 
-			// By the first client tick the resource reload has finished, so the backend has been chosen.
+			// 首个渲染帧后的延迟窗口内资源重载已结束，backend 已选定。
 			LOGGER.info("Active backend: {}", BackendManagerImpl.getBackendString());
 
 			LOGGER.info("Stopping client");
