@@ -28,6 +28,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 5 | testModelMod runClient 渲染验证接线 | ✅ 已接线；C10 修复后 engine 创建不再崩 | 3864cbd1、6294a2b4、c29cb331 |
 | 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ✅ 已落地（待进世界验证） | 24e5bae2 |
 | 7 | testMod 审计触发点修复（runTest 挂起） | ✅ 已完成 | 52f7d81c |
+| 8 | runClient 黑屏修复（主渲染目标全黑）+ InternalVertex 崩溃 | ✅ 已完成 | 2b79c9a8 |
 
 验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载，indirect backend 激活）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）；C9 管线编译链路（ShaderSource/precompilePipeline）的运行时验证待 runClient 进世界（用户交互）。
 
@@ -40,6 +41,16 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 **修复（最终方案，5a6eb37d）**：审计触发改回原始设计的事件驱动——监听 `EndClientResourceReloadEvent`（成功路径由 FlywheelNeoForge 转发官方 `ClientResourceLoadFinishedEvent`；失败/回滚路径由 MinecraftMixin 在 `rollbackResourcePacks` 注入补发，即原始设计的"失败路径新注入点"）。两条路径都触发，与 gameLoadFinished 解耦；失败路径打印 error 后照常审计。中间尝试过的延迟 hack（RenderFrameEvent 8s/2s）已废弃。testMod 增加 api sourceSet 编译依赖（事件类在 api 包）。验证：runTest + runTestCompat 均完整退出，初始重载完成即审计（无延迟等待）。
 
 **遗留观察点**：双审计环境 Active backend 为 `flywheel:off`（backend 选择未激活，与退出问题无关，需在 runClient 环境确认是否既有状态）。
+
+### 8. runClient 黑屏修复（主渲染目标全黑）+ InternalVertex 崩溃 ✅ 已完成
+
+**症状**：仅加载 Flywheel 时标题界面黑屏（有声音/按键反馈、渲染循环正常、F2 截图全黑 mean=0）；完整配置下偶发崩溃。纯净版（无 Flywheel）正常。
+
+**根因（二分法 + 探针实证）**：`FlwPrograms.reload` 在 LoadingOverlay 完成瞬间（onEndClientResourceReload → chooseBackend → supported）执行；且 `InternalVertex` 类首次加载时 `VERTEX_FORMAT`（vertexSize=35 非 4 倍数，MC 26.1.2 校验拒绝）抛 `ExceptionInInitializerError`——被 supported 异常路径吞掉 → 概率性黑屏；渲染帧内执行后异常显性化（崩溃）暴露根因。
+
+**修复**：① `VERTEX_FORMAT` 加 `padding(1)`（35→36，与 `LAYOUT.byteSize()` 自动对齐一致）；② 程序重建延迟到渲染帧内（`markForReload` + `reloadIfNeeded`，重载回调只标记）；③ `BackendManagerImpl.onProgramsReady()` 重建完成后重选 backend；④ `NoiseTextures` 懒加载（重载只标记，首次 OIT prepare 时创建 + 恢复 UNPACK_* pixelStore）。
+
+**验证**：runClient 完整配置连续两次进世界正常；`:common:test` 全绿；双审计完整退出。顺带澄清：此前观察到的 "Active backend: flywheel:off" 是程序未加载时的正常回退，进世界后经 onProgramsReady 恢复。
 
 ### 5. testModelMod runClient 渲染验证接线 ⚠️ 26.1.2 进世界崩溃（预期内，待 C 组）
 
