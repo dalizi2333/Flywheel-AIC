@@ -18,7 +18,6 @@ public class GlVertexArrayDSA extends GlVertexArray {
 	private final int[] bindingBuffers = new int[MAX_ATTRIB_BINDINGS];
 	private final long[] bindingOffsets = new long[MAX_ATTRIB_BINDINGS];
 	private final int[] bindingStrides = new int[MAX_ATTRIB_BINDINGS];
-	private final int[] bindingDivisors = new int[MAX_ATTRIB_BINDINGS];
 
 	private int elementBufferBinding = 0;
 
@@ -33,14 +32,6 @@ public class GlVertexArrayDSA extends GlVertexArray {
 			bindingBuffers[bindingIndex] = vbo;
 			bindingOffsets[bindingIndex] = offset;
 			bindingStrides[bindingIndex] = stride;
-		}
-	}
-
-	@Override
-	public void setBindingDivisor(final int bindingIndex, final int divisor) {
-		if (bindingDivisors[bindingIndex] != divisor) {
-			GL45C.glVertexArrayBindingDivisor(handle(), bindingIndex, divisor);
-			bindingDivisors[bindingIndex] = divisor;
 		}
 	}
 
@@ -85,6 +76,6 @@ public class GlVertexArrayDSA extends GlVertexArray {
 
 	private static boolean isSupported() {
 		var c = GlCompat.CAPABILITIES;
-		return GlCompat.ALLOW_DSA && Checks.checkFunctions(c.glCreateVertexArrays, c.glVertexArrayElementBuffer, c.glVertexArrayVertexBuffer, c.glVertexArrayBindingDivisor, c.glVertexArrayAttribBinding, c.glEnableVertexArrayAttrib, c.glVertexArrayAttribFormat, c.glVertexArrayAttribIFormat);
+		return GlCompat.ALLOW_DSA && Checks.checkFunctions(c.glCreateVertexArrays, c.glVertexArrayElementBuffer, c.glVertexArrayVertexBuffer, c.glVertexArrayAttribBinding, c.glEnableVertexArrayAttrib, c.glVertexArrayAttribFormat, c.glVertexArrayAttribIFormat);
 	}
 }

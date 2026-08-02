@@ -19,12 +19,8 @@ public abstract class GlVertexArray extends GlObject {
 			return new GlVertexArrayDSA();
 		} else if (GlVertexArraySeparateAttributes.SUPPORTED) {
 			return new GlVertexArraySeparateAttributes();
-		} else if (GlVertexArrayGL3.Core33.SUPPORTED) {
-			return new GlVertexArrayGL3.Core33();
-		} else if (GlVertexArrayGL3.ARB.SUPPORTED) {
-			return new GlVertexArrayGL3.ARB();
 		} else {
-			return new GlVertexArrayGL3.Core();
+			return new GlVertexArrayGL3();
 		}
 	}
 
@@ -33,8 +29,6 @@ public abstract class GlVertexArray extends GlObject {
 	}
 
 	public abstract void bindVertexBuffer(int bindingIndex, int vbo, long offset, int stride);
-
-	public abstract void setBindingDivisor(int bindingIndex, int divisor);
 
 	public abstract void bindAttributes(int bindingIndex, int startAttribIndex, List<VertexAttribute> vertexAttributes);
 

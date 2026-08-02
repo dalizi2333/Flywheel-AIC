@@ -4,18 +4,14 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 
-import org.lwjgl.opengl.ARBInstancedArrays;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
-import org.lwjgl.opengl.GL33C;
-import org.lwjgl.system.Checks;
 
-import dev.engine_room.flywheel.backend.gl.GlCompat;
 import dev.engine_room.flywheel.backend.gl.buffer.GlBufferType;
 import net.minecraft.util.Util;
 
-public abstract class GlVertexArrayGL3 extends GlVertexArray {
+public class GlVertexArrayGL3 extends GlVertexArray {
 	private final BitSet attributeDirty = new BitSet(MAX_ATTRIBS);
 	private final int[] attributeOffsets = new int[MAX_ATTRIBS];
 	private final VertexAttribute[] attributes = new VertexAttribute[MAX_ATTRIBS];
@@ -23,7 +19,6 @@ public abstract class GlVertexArrayGL3 extends GlVertexArray {
 	private final int[] bindingBuffers = new int[MAX_ATTRIB_BINDINGS];
 	private final long[] bindingOffsets = new long[MAX_ATTRIB_BINDINGS];
 	private final int[] bindingStrides = new int[MAX_ATTRIB_BINDINGS];
-	private final int[] bindingDivisors = new int[MAX_ATTRIB_BINDINGS];
 	private int requestedElementBuffer = 0;
 	private int boundElementBuffer = 0;
 
@@ -52,12 +47,6 @@ public abstract class GlVertexArrayGL3 extends GlVertexArray {
 					attributeDirty.set(attribIndex);
 				}
 			}
-		}
-	}
-	@Override
-	public void setBindingDivisor(int bindingIndex, int divisor) {
-		if (bindingDivisors[bindingIndex] != divisor) {
-			bindingDivisors[bindingIndex] = divisor;
 		}
 	}
 
@@ -117,51 +106,6 @@ public abstract class GlVertexArrayGL3 extends GlVertexArray {
 		} else if (attribute instanceof VertexAttribute.Int vi) {
 			GL32.glVertexAttribIPointer(attribIndex, vi.size(), vi.type()
 					.glEnum(), stride, offset);
-		}
-
-		int divisor = bindingDivisors[bindingIndex];
-		if (divisor != 0) {
-			setDivisor(attribIndex, divisor);
-		}
-	}
-
-	protected abstract void setDivisor(int attribIndex, int divisor);
-
-	public static class Core33 extends GlVertexArrayGL3 {
-		public static final boolean SUPPORTED = isSupported();
-
-		@Override
-		protected void setDivisor(int attribIndex, int divisor) {
-			GL33C.glVertexAttribDivisor(attribIndex, divisor);
-		}
-
-		private static boolean isSupported() {
-			return Checks.checkFunctions(GlCompat.CAPABILITIES.glVertexAttribDivisor);
-		}
-	}
-
-	public static class ARB extends GlVertexArrayGL3 {
-		public static final boolean SUPPORTED = isSupported();
-
-		@Override
-		protected void setDivisor(int attribIndex, int divisor) {
-			ARBInstancedArrays.glVertexAttribDivisorARB(attribIndex, divisor);
-		}
-
-		private static boolean isSupported() {
-			return Checks.checkFunctions(GlCompat.CAPABILITIES.glVertexAttribDivisorARB);
-		}
-	}
-
-	public static class Core extends GlVertexArrayGL3 {
-		@Override
-		protected void setDivisor(int attribIndex, int divisor) {
-			throw new UnsupportedOperationException("Instanced arrays are not supported");
-		}
-
-		@Override
-		public void setBindingDivisor(int bindingIndex, int divisor) {
-			throw new UnsupportedOperationException("Instanced arrays are not supported");
 		}
 	}
 }
