@@ -82,7 +82,19 @@ public final class PipelineCompiler {
 	static PipelineCompiler create(ShaderSources sources, Pipeline pipeline, List<SourceComponent> vertexComponents, List<SourceComponent> fragmentComponents, Collection<String> extensions) {
 		// We could technically compile every version of light smoothness ahead of time,
 		// but that seems unnecessary as I doubt most folks will be changing this option often.
-		var harness = PIPELINE.program()
+		var stitcher = createStitcher(pipeline, vertexComponents, fragmentComponents, extensions);
+		var harness = stitcher.harness(pipeline.compilerMarker(), sources);
+
+		return new PipelineCompiler(harness);
+	}
+
+	/**
+	 * 26.1.2 (C 组): 构建 pipeline 的 ProgramStitcher（顶点+片元组件链）。
+	 * 供 GL 编译路径（create）与 RenderPipeline 委托路径（FlwPipelines 源码模式）共用，
+	 * 保证两条路径的组件拼装逻辑单一事实源、不漂移。
+	 */
+	static Compile.ProgramStitcher<PipelineProgramKey> createStitcher(Pipeline pipeline, List<SourceComponent> vertexComponents, List<SourceComponent> fragmentComponents, Collection<String> extensions) {
+		return PIPELINE.program()
 				.link(PIPELINE.shader(GlCompat.MAX_GLSL_VERSION, ShaderType.VERTEX)
 						.nameMapper(key -> {
 							var instance = ResourceUtil.toDebugFileNameNoExtension(key.instanceType()
@@ -199,10 +211,7 @@ public final class PipelineCompiler {
 							.onLink(program);
 
 					GlProgram.unbind();
-				})
-				.harness(pipeline.compilerMarker(), sources);
-
-		return new PipelineCompiler(harness);
+				});
 	}
 
 	public static void createFogComponent() {

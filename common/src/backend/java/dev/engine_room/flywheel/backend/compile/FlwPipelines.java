@@ -1,0 +1,153 @@
+package dev.engine_room.flywheel.backend.compile;
+
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import com.mojang.blaze3d.pipeline.BlendFunction;
+import com.mojang.blaze3d.pipeline.ColorTargetState;
+import com.mojang.blaze3d.pipeline.DepthStencilState;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.platform.CompareOp;
+import com.mojang.blaze3d.platform.DestFactor;
+import com.mojang.blaze3d.platform.SourceFactor;
+import com.mojang.blaze3d.shaders.UniformType;
+import com.mojang.blaze3d.textures.TextureFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
+
+import dev.engine_room.flywheel.api.instance.InstanceType;
+import dev.engine_room.flywheel.api.material.DepthTest;
+import dev.engine_room.flywheel.api.material.Material;
+import dev.engine_room.flywheel.api.material.Transparency;
+import dev.engine_room.flywheel.backend.InternalVertex;
+import dev.engine_room.flywheel.backend.compile.core.Compile;
+import dev.engine_room.flywheel.backend.compile.core.ShaderCache;
+import dev.engine_room.flywheel.backend.engine.uniform.FrameUniforms;
+import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
+import dev.engine_room.flywheel.backend.gl.shader.ShaderType;
+import dev.engine_room.flywheel.backend.glsl.SourceComponent;
+import dev.engine_room.flywheel.lib.material.CutoutShaders;
+import net.minecraft.resources.Identifier;
+
+/**
+ * 26.1.2 C 组：Instancing 后端 RenderPipeline 委托层。
+ *
+ * <p>{@link PipelineCompiler.PipelineProgramKey} → MC {@link RenderPipeline}（实例驻留，
+ * 命中 MC 侧 pipelineCache 的 IdentityHashMap）+ 唯一 shader id 对（源码经
+ * {@link FlwShaderSource} 供 precompilePipeline 拦截）。组件链与 GL 编译路径共享
+ * （{@link PipelineCompiler#createStitcher}），保证两条路径的源码拼装单一事实源。
+ *
+ * <p>材质 GL 状态（cull/depthTest/transparency/writeMask/polygonOffset）编译进管线：
+ * polygonOffset 映射 DepthStencilState 的 depth bias；OIT 变体不在委托范围（浮点
+ * 格式墙，见 PLAN_FIXES_26.1.2.md C 组硬墙节），调用方只允许 OitMode.OFF。
+ */
+public class FlwPipelines {
+	/** 每 draw 的材质/实例参数块（std140，见 flywheel:internal/flw_material_block.glsl）。 */
+	public static final String MATERIAL_BLOCK_NAME = "_FlwMaterialUniforms";
+	/** 实例数据 texel buffer 资源名（RED8I，1 字节/texel，位组装见 BufferTextureInstanceComponent）。 */
+	public static final String INSTANCES_TEXEL_NAME = "_flw_instances";
+	public static final String LIGHT_LUT_TEXEL_NAME = "_flw_lightLut";
+	public static final String LIGHT_SECTIONS_TEXEL_NAME = "_flw_lightSections";
+	/** 材质块大小：uvec2(8) + int(4) + uint(4) + mat4(64) + mat3(48) = 128B。 */
+	public static final int MATERIAL_BLOCK_SIZE = 128;
+
+	private final ShaderCache shaderCache = new ShaderCache();
+	private final FlwShaderSource shaderSource = new FlwShaderSource();
+	private final Compile.ProgramStitcher<PipelineCompiler.PipelineProgramKey> stitcher;
+	private final Map<PipelineCompiler.PipelineProgramKey, RenderPipeline> pipelines = new HashMap<>();
+
+	public FlwPipelines(Pipeline pipeline, List<SourceComponent> vertexComponents, List<SourceComponent> fragmentComponents, Collection<String> extensions) {
+		stitcher = PipelineCompiler.createStitcher(pipeline, vertexComponents, fragmentComponents, extensions);
+	}
+
+	public FlwShaderSource shaderSource() {
+		return shaderSource;
+	}
+
+	/**
+	 * 获取（并按需编译）给定 key 的 RenderPipeline。
+	 *
+	 * @throws UnsupportedOperationException 传入非 OFF 的 OIT 模式（OIT 保持裸 GL，见 C10）
+	 */
+	public RenderPipeline get(InstanceType<?> instanceType, ContextShader contextShader, Material material, PipelineCompiler.OitMode oit) {
+		if (oit != PipelineCompiler.OitMode.OFF) {
+			throw new UnsupportedOperationException("RenderPipeline 委托路径不支持 OIT 变体: " + oit);
+		}
+
+		var key = new PipelineCompiler.PipelineProgramKey(instanceType, contextShader, material.light(), material.shaders(), material.cutout() != CutoutShaders.OFF, FrameUniforms.debugOn(), oit);
+		return pipelines.computeIfAbsent(key, k -> compile(k, material));
+	}
+
+	private RenderPipeline compile(PipelineCompiler.PipelineProgramKey key, Material material) {
+		var sources = stitcher.compileSources(key, shaderCache, FlwPrograms.SOURCES);
+		var vertex = sources.get(ShaderType.VERTEX);
+		var fragment = sources.get(ShaderType.FRAGMENT);
+
+		var vertexId = Identifier.fromNamespaceAndPath("flywheel", vertex.name());
+		var fragmentId = Identifier.fromNamespaceAndPath("flywheel", fragment.name());
+		shaderSource.register(vertexId, vertex.source());
+		shaderSource.register(fragmentId, fragment.source());
+
+		return RenderPipeline.builder()
+				.withLocation(Identifier.fromNamespaceAndPath("flywheel", vertex.name()))
+				.withVertexShader(vertexId)
+				.withFragmentShader(fragmentId)
+				.withVertexFormat(InternalVertex.VERTEX_FORMAT, VertexFormat.Mode.TRIANGLES)
+				.withUniform(Uniforms.FRAME_BLOCK_NAME, UniformType.UNIFORM_BUFFER)
+				.withUniform(Uniforms.FOG_BLOCK_NAME, UniformType.UNIFORM_BUFFER)
+				.withUniform(Uniforms.OPTIONS_BLOCK_NAME, UniformType.UNIFORM_BUFFER)
+				.withUniform(Uniforms.PLAYER_BLOCK_NAME, UniformType.UNIFORM_BUFFER)
+				.withUniform(Uniforms.LEVEL_BLOCK_NAME, UniformType.UNIFORM_BUFFER)
+				.withUniform(MATERIAL_BLOCK_NAME, UniformType.UNIFORM_BUFFER)
+				.withUniform(INSTANCES_TEXEL_NAME, UniformType.TEXEL_BUFFER, TextureFormat.RED8I)
+				.withUniform(LIGHT_LUT_TEXEL_NAME, UniformType.TEXEL_BUFFER, TextureFormat.RED8I)
+				.withUniform(LIGHT_SECTIONS_TEXEL_NAME, UniformType.TEXEL_BUFFER, TextureFormat.RED8I)
+				.withSampler("flw_diffuseTex")
+				.withSampler("flw_overlayTex")
+				.withSampler("flw_lightTex")
+				.withCull(material.backfaceCulling())
+				.withColorTargetState(colorTargetState(material))
+				.withDepthStencilState(depthStencilState(material))
+				.build();
+	}
+
+	private static ColorTargetState colorTargetState(Material material) {
+		var writeMask = material.writeMask()
+				.color() ? ColorTargetState.WRITE_ALL : ColorTargetState.WRITE_NONE;
+
+		return switch (material.transparency()) {
+		case OPAQUE -> new ColorTargetState(Optional.empty(), writeMask);
+		case ADDITIVE -> new ColorTargetState(Optional.of(BlendFunction.ADDITIVE), writeMask);
+		case LIGHTNING -> new ColorTargetState(Optional.of(BlendFunction.LIGHTNING), writeMask);
+		case GLINT -> new ColorTargetState(Optional.of(BlendFunction.GLINT), writeMask);
+		case CRUMBLING -> new ColorTargetState(Optional.of(new BlendFunction(SourceFactor.DST_COLOR, DestFactor.SRC_COLOR, SourceFactor.ONE, DestFactor.ZERO)), writeMask);
+		case TRANSLUCENT -> new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), writeMask);
+		case ORDER_INDEPENDENT -> throw new UnsupportedOperationException("RenderPipeline 委托路径不支持 OIT 材质: " + material.transparency());
+		};
+	}
+
+	private static DepthStencilState depthStencilState(Material material) {
+		var depthTest = switch (material.depthTest()) {
+		case OFF, ALWAYS -> CompareOp.ALWAYS_PASS;
+		case NEVER -> CompareOp.NEVER_PASS;
+		case LESS -> CompareOp.LESS_THAN;
+		case EQUAL -> CompareOp.EQUAL;
+		case LEQUAL -> CompareOp.LESS_THAN_OR_EQUAL;
+		case GREATER -> CompareOp.GREATER_THAN;
+		case NOTEQUAL -> CompareOp.NOT_EQUAL;
+		case GEQUAL -> CompareOp.GREATER_THAN_OR_EQUAL;
+		};
+
+		var writeDepth = material.writeMask()
+				.depth();
+
+		if (material.polygonOffset()) {
+			// 与 MaterialRenderState.setupPolygonOffset 的 glPolygonOffset(-1, -10) 等价
+			return new DepthStencilState(depthTest, writeDepth, -1.0F, -10.0F);
+		}
+
+		return new DepthStencilState(depthTest, writeDepth);
+	}
+}

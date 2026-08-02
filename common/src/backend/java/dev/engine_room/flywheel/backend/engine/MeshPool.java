@@ -8,6 +8,10 @@ import java.util.Map;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL32;
 
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.RenderSystem;
+
 import dev.engine_room.flywheel.api.model.Mesh;
 import dev.engine_room.flywheel.backend.InternalVertex;
 import dev.engine_room.flywheel.backend.gl.GlPrimitive;
@@ -25,6 +29,10 @@ public class MeshPool {
 	private final List<PooledMesh> recentlyAllocated = new ArrayList<>();
 
 	private final GlBuffer vbo;
+	/**
+	 * 26.1.2 C 组: RenderPipeline 委托路径的顶点 buffer（与 vbo 并行上传）。
+	 */
+	private GpuBuffer gpuVbo;
 	private final IndexPool indexPool;
 
 	private boolean dirty;
@@ -64,6 +72,13 @@ public class MeshPool {
 	}
 
 	public void flush() {
+		flush(null);
+	}
+
+	/**
+	 * @param encoder 非 null 时同步维护 GpuBuffer 副本（26.1.2 C 组 RenderPipeline 委托路径）
+	 */
+	public void flush(@Nullable CommandEncoder encoder) {
         if (!dirty) {
             return;
         }
@@ -78,11 +93,11 @@ public class MeshPool {
 			for (PooledMesh mesh : recentlyAllocated) {
 				indexPool.updateCount(mesh.mesh.indexSequence(), mesh.indexCount());
 			}
-			indexPool.flush();
+			indexPool.flush(encoder);
 			recentlyAllocated.clear();
 		}
 
-		uploadAll();
+		uploadAll(encoder);
         dirty = false;
     }
 
@@ -97,7 +112,7 @@ public class MeshPool {
 		});
 	}
 
-	private void uploadAll() {
+	private void uploadAll(@Nullable CommandEncoder encoder) {
 		long neededSize = 0;
 		for (PooledMesh mesh : meshList) {
 			neededSize += mesh.byteSize();
@@ -121,6 +136,18 @@ public class MeshPool {
 
 		vbo.upload(vertexBlock);
 
+		if (encoder != null) {
+			// 26.1.2 C 组: 同步维护 GpuBuffer 副本（RenderPipeline 委托路径）
+			if (gpuVbo == null || gpuVbo.size() < vertexBlock.size()) {
+				if (gpuVbo != null) {
+					gpuVbo.close();
+				}
+				gpuVbo = RenderSystem.getDevice()
+						.createBuffer(() -> "flw_mesh_pool", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE, vertexBlock.size());
+			}
+			encoder.writeToBuffer(gpuVbo.slice(), vertexBlock.asBuffer());
+		}
+
 		vertexBlock.free();
 	}
 
@@ -130,8 +157,23 @@ public class MeshPool {
 		vertexArray.bindAttributes(0, 0, InternalVertex.ATTRIBUTES);
 	}
 
+	/**
+	 * 26.1.2 C 组: RenderPipeline 委托路径的顶点/索引 buffer。
+	 */
+	public GpuBuffer gpuVbo() {
+		return gpuVbo;
+	}
+
+	public GpuBuffer gpuEbo() {
+		return indexPool.gpuEbo();
+	}
+
 	public void delete() {
 		vbo.delete();
+		if (gpuVbo != null) {
+			gpuVbo.close();
+			gpuVbo = null;
+		}
 		indexPool.delete();
 		meshes.clear();
 		meshList.clear();

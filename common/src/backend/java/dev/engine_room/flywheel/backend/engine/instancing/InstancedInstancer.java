@@ -5,13 +5,14 @@ import java.util.List;
 
 import org.jetbrains.annotations.Nullable;
 
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.RenderSystem;
+
 import dev.engine_room.flywheel.api.instance.Instance;
 import dev.engine_room.flywheel.api.instance.InstanceWriter;
 import dev.engine_room.flywheel.backend.engine.BaseInstancer;
 import dev.engine_room.flywheel.backend.engine.InstancerKey;
-import dev.engine_room.flywheel.backend.gl.TextureBuffer;
-import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
-import dev.engine_room.flywheel.backend.gl.buffer.GlBufferUsage;
 import dev.engine_room.flywheel.lib.math.MoreMath;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 
@@ -20,7 +21,7 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 
 	private final InstanceWriter<I> writer;
 	@Nullable
-	private GlBuffer vbo;
+	private GpuBuffer vbo;
 
 	private final List<InstancedDraw> draws = new ArrayList<>();
 
@@ -37,15 +38,10 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 	}
 
 	public void init() {
-		if (vbo != null) {
-			return;
-		}
-
-		vbo = new GlBuffer(GlBufferUsage.DYNAMIC_DRAW);
 	}
 
-	public void updateBuffer() {
-		if (changed.isEmpty() || vbo == null) {
+	public void updateBuffer(CommandEncoder encoder) {
+		if (changed.isEmpty()) {
 			return;
 		}
 
@@ -56,17 +52,28 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 
 			writeAll(temp.ptr());
 
-			vbo.upload(temp);
+			uploadGpu(encoder, temp);
 
 			temp.free();
 		} else {
-			writeChanged();
+			writeChanged(encoder);
 		}
 
 		changed.clear();
 	}
 
-	private void writeChanged() {
+	private void uploadGpu(CommandEncoder encoder, MemoryBlock block) {
+		if (vbo == null || vbo.size() < block.size()) {
+			if (vbo != null) {
+				vbo.close();
+			}
+			vbo = RenderSystem.getDevice()
+					.createBuffer(() -> "flw_instances", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, block.size());
+		}
+		encoder.writeToBuffer(vbo.slice(), block.asBuffer());
+	}
+
+	private void writeChanged(CommandEncoder encoder) {
 		changed.forEachSetSpan((startInclusive, endInclusive) -> {
 			// Generally we're good about ensuring we don't have changed bits set out of bounds, but check just in case
 			if (startInclusive >= instances.size()) {
@@ -80,7 +87,7 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 				ptr += instanceStride;
 			}
 
-			vbo.uploadSpan((long) startInclusive * instanceStride, temp);
+			encoder.writeToBuffer(vbo.slice((long) startInclusive * instanceStride, temp.size()), temp.asBuffer());
 
 			temp.free();
 		});
@@ -106,7 +113,7 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 			return false;
 		}
 
-        return capacity > vbo.size();
+        return vbo == null || capacity > vbo.size();
     }
 
 	public void parallelUpdate() {
@@ -167,7 +174,7 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 		if (vbo == null) {
 			return;
 		}
-		vbo.delete();
+		vbo.close();
 		vbo = null;
 
 		for (InstancedDraw instancedDraw : draws) {
@@ -179,11 +186,8 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 		draws.add(instancedDraw);
 	}
 
-	public void bind(TextureBuffer buffer) {
-		if (vbo == null) {
-			return;
-		}
-
-		buffer.bind(vbo.handle());
+	@Nullable
+	public GpuBuffer vbo() {
+		return vbo;
 	}
 }

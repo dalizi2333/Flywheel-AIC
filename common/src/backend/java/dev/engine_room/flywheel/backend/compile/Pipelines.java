@@ -18,6 +18,20 @@ public final class Pipelines {
 			})
 			.build();
 
+	/**
+	 * 26.1.2 C 组: RenderPipeline 委托路径的 instancing 变体。
+	 * 普通 uniform 已合并进 _FlwMaterialUniforms 块；采样器/texel buffer 由
+	 * RenderPipeline 声明（FlwPipelines），onLink 仅保留空实现兼容 Pipeline API。
+	 */
+	public static final Pipeline INSTANCING_RP = Pipeline.builder()
+			.compilerMarker("instancing_rp")
+			.vertexMain(ResourceUtil.rl("internal/instancing_rp/main.vert"))
+			.fragmentMain(ResourceUtil.rl("internal/instancing_rp/main.frag"))
+			.assembler(BufferTextureInstanceComponent::new)
+			.onLink($ -> {
+			})
+			.build();
+
 	public static final Pipeline INDIRECT = Pipeline.builder()
 			.compilerMarker("indirect")
 			.vertexMain(ResourceUtil.rl("internal/indirect/main.vert"))

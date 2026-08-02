@@ -19,6 +19,11 @@ public final class FlwPrograms {
 
 	public static ShaderSources SOURCES;
 
+	/**
+	 * 26.1.2 C 组: RenderPipeline 委托路径（instancing 换底），随资源重载重建。
+	 */
+	public static FlwPipelines PIPELINES;
+
 	private FlwPrograms() {
 	}
 
@@ -37,5 +42,7 @@ public final class FlwPrograms {
 
 		InstancingPrograms.reload(sources, vertexComponents, fragmentComponents);
 		IndirectPrograms.reload(sources, vertexComponents, fragmentComponents);
+
+		PIPELINES = new FlwPipelines(Pipelines.INSTANCING_RP, vertexComponents, fragmentComponents, InstancingPrograms.EXTENSIONS);
 	}
 }

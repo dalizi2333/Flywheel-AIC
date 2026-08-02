@@ -3,6 +3,11 @@ package dev.engine_room.flywheel.backend.engine.uniform;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL32;
 
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.RenderSystem;
+
 import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
 import dev.engine_room.flywheel.backend.gl.buffer.GlBufferUsage;
 import dev.engine_room.flywheel.lib.math.MoreMath;
@@ -13,6 +18,8 @@ public class UniformBuffer {
 	private final MemoryBlock clientBuffer;
 	@Nullable
 	private GlBuffer buffer;
+	@Nullable
+	private GpuBuffer gpuBuffer;
 	private boolean needsUpload;
 
 	public UniformBuffer(int index, int size) {
@@ -30,6 +37,32 @@ public class UniformBuffer {
 
 	public void markDirty() {
 		needsUpload = true;
+	}
+
+	/**
+	 * 26.1.2 C 组: 上传到 GpuBuffer（RenderPipeline 委托路径），返回整 buffer slice 供 setUniform。
+	 * 与 {@link #bind()}（GL 路径）并行存在，互不影响。
+	 */
+	public GpuBufferSlice uploadGpu(CommandEncoder encoder) {
+		if (gpuBuffer == null) {
+			gpuBuffer = RenderSystem.getDevice()
+					.createBuffer(() -> "flw_uniform_" + index, GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, clientBuffer.size());
+			needsUpload = true;
+		}
+
+		if (needsUpload) {
+			encoder.writeToBuffer(gpuBuffer.slice(), clientBuffer.asBuffer());
+			needsUpload = false;
+		}
+
+		return gpuBuffer.slice();
+	}
+
+	public void deleteGpu() {
+		if (gpuBuffer != null) {
+			gpuBuffer.close();
+			gpuBuffer = null;
+		}
 	}
 
 	public void clear() {

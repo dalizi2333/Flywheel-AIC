@@ -1,41 +1,49 @@
 package dev.engine_room.flywheel.backend.engine.instancing;
 
-import org.lwjgl.opengl.GL32;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.MemoryUtil;
 
-import dev.engine_room.flywheel.backend.Samplers;
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.RenderSystem;
+
 import dev.engine_room.flywheel.backend.engine.LightStorage;
-import dev.engine_room.flywheel.backend.gl.TextureBuffer;
-import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
-import dev.engine_room.flywheel.backend.gl.buffer.GlBufferUsage;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 
+/**
+ * 26.1.2 C 组: 光照数据 texel buffer（RenderPipeline 委托路径）。
+ * lut/sections 均为 RED8I texel buffer（GpuBuffer），经 RenderPass.setUniform 绑定，
+ * shader 侧位组装（见 instancing/light.glsl）。
+ */
 public class InstancedLight {
-	private final GlBuffer lut;
-	private final GlBuffer sections;
-	private final TextureBuffer lutTexture;
-	private final TextureBuffer sectionsTexture;
+	@Nullable
+	private GpuBuffer lut;
+	@Nullable
+	private GpuBuffer sections;
 
 	public InstancedLight() {
-		lut = new GlBuffer(GlBufferUsage.DYNAMIC_DRAW);
-		sections = new GlBuffer(GlBufferUsage.DYNAMIC_DRAW);
-		lutTexture = new TextureBuffer(GL32.GL_R32UI);
-		sectionsTexture = new TextureBuffer(GL32.GL_R32UI);
 	}
 
-	public void bind() {
-		Samplers.LIGHT_LUT.makeActive();
-		lutTexture.bind(lut.handle());
-		Samplers.LIGHT_SECTIONS.makeActive();
-		sectionsTexture.bind(sections.handle());
+	@Nullable
+	public GpuBuffer lut() {
+		return lut;
 	}
 
-	public void flush(LightStorage light) {
+	@Nullable
+	public GpuBuffer sections() {
+		return sections;
+	}
+
+	public void flush(LightStorage light, CommandEncoder encoder) {
 		if (light.capacity() == 0) {
 			return;
 		}
 
-		light.upload(sections);
+		if (sections == null) {
+			sections = RenderSystem.getDevice()
+					.createBuffer(() -> "flw_light_sections", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, light.capacity() * LightStorage.SECTION_SIZE_BYTES);
+		}
+		light.upload(sections, encoder);
 
 		if (light.checkNeedsLutRebuildAndClear()) {
 			var lut = light.createLut();
@@ -48,16 +56,27 @@ public class InstancedLight {
 				MemoryUtil.memPutInt(ptr + (long) Integer.BYTES * i, lut.getInt(i));
 			}
 
-			this.lut.upload(up);
+			if (this.lut == null || this.lut.size() < up.size()) {
+				if (this.lut != null) {
+					this.lut.close();
+				}
+				this.lut = RenderSystem.getDevice()
+						.createBuffer(() -> "flw_light_lut", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, up.size());
+			}
+			encoder.writeToBuffer(this.lut.slice(), up.asBuffer());
 
 			up.free();
 		}
 	}
 
 	public void delete() {
-		lut.delete();
-		sections.delete();
-		lutTexture.delete();
-		sectionsTexture.delete();
+		if (lut != null) {
+			lut.close();
+			lut = null;
+		}
+		if (sections != null) {
+			sections.close();
+			sections = null;
+		}
 	}
 }

@@ -3,17 +3,30 @@ package dev.engine_room.flywheel.backend.engine.instancing;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+
+import org.lwjgl.system.MemoryUtil;
+
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.textures.FilterMode;
+import com.mojang.blaze3d.vertex.VertexFormat;
 
 import dev.engine_room.flywheel.api.backend.Engine;
 import dev.engine_room.flywheel.api.instance.Instance;
 import dev.engine_room.flywheel.api.material.Material;
 import dev.engine_room.flywheel.api.material.Transparency;
-import dev.engine_room.flywheel.backend.Samplers;
-import dev.engine_room.flywheel.backend.compile.ContextShader;
+import dev.engine_room.flywheel.backend.FlwBackend;
+import dev.engine_room.flywheel.backend.compile.FlwPipelines;
+import dev.engine_room.flywheel.backend.compile.FlwPrograms;
 import dev.engine_room.flywheel.backend.compile.InstancingPrograms;
 import dev.engine_room.flywheel.backend.compile.PipelineCompiler;
 import dev.engine_room.flywheel.backend.engine.AbstractInstancer;
-import dev.engine_room.flywheel.backend.engine.CommonCrumbling;
 import dev.engine_room.flywheel.backend.engine.DrawManager;
 import dev.engine_room.flywheel.backend.engine.GroupKey;
 import dev.engine_room.flywheel.backend.engine.InstancerKey;
@@ -21,17 +34,16 @@ import dev.engine_room.flywheel.backend.engine.LightStorage;
 import dev.engine_room.flywheel.backend.engine.MaterialEncoder;
 import dev.engine_room.flywheel.backend.engine.MaterialRenderState;
 import dev.engine_room.flywheel.backend.engine.MeshPool;
-import dev.engine_room.flywheel.backend.engine.TextureBinder;
 import dev.engine_room.flywheel.backend.engine.embed.EnvironmentStorage;
-import dev.engine_room.flywheel.backend.engine.indirect.OitFramebuffer;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
-import dev.engine_room.flywheel.backend.gl.TextureBuffer;
-import dev.engine_room.flywheel.backend.gl.array.GlVertexArray;
-import dev.engine_room.flywheel.backend.gl.shader.GlProgram;
-import dev.engine_room.flywheel.lib.material.SimpleMaterial;
+import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.model.ModelBakery;
 
+/**
+ * 26.1.2 C 组: Instancing 后端已切换 RenderPipeline 委托路径（RenderPass 绘制）。
+ * 实例数据/光照 texel buffer 为 RED8I GpuBuffer；材质参数块（_FlwMaterialUniforms）
+ * 每 draw 上传一个对齐 slice；OIT 与 crumbling 尚未委托（C10 范围），跳过并记日志。
+ */
 public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private static final Comparator<InstancedDraw> DRAW_COMPARATOR = Comparator.comparingInt(InstancedDraw::bias)
 			.thenComparingInt(InstancedDraw::indexOfMeshInModel)
@@ -48,25 +60,16 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 * A map of vertex types to their mesh pools.
 	 */
 	private final MeshPool meshPool;
-	private final GlVertexArray vao;
-	private final TextureBuffer instanceTexture;
 	private final InstancedLight light;
 
-	private final OitFramebuffer oitFramebuffer;
+	private GpuBuffer materialBuffer;
 
 	public InstancedDrawManager(InstancingPrograms programs) {
 		programs.acquire();
 		this.programs = programs;
 
 		meshPool = new MeshPool();
-		vao = GlVertexArray.create();
-		instanceTexture = new TextureBuffer();
 		light = new InstancedLight();
-
-		meshPool.bind(vao);
-
-		oitFramebuffer = new OitFramebuffer(programs.oitPrograms());
-
 	}
 
 	@Override
@@ -79,7 +82,6 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 				instancer.delete();
 				return true;
 			} else {
-				instancer.updateBuffer();
 				return false;
 			}
 		});
@@ -105,94 +107,146 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			needSort = false;
 		}
 
-		meshPool.flush();
-
-		light.flush(lightStorage);
-
 		if (allDraws.isEmpty()) {
 			return;
 		}
 
-		Uniforms.bindAll();
-		vao.bindForDraw();
-		TextureBinder.bindLightAndOverlay();
-		light.bind();
-
-		submitDraws();
-
+		// 26.1.2 C 组: OIT 浮点格式墙（TextureFormat 无 RGBA16F/R32F），OIT 材质尚未委托，跳过
 		if (!oitDraws.isEmpty()) {
-			oitFramebuffer.prepare();
-
-			oitFramebuffer.depthRange();
-
-			submitOitDraws(PipelineCompiler.OitMode.DEPTH_RANGE);
-
-			oitFramebuffer.renderTransmittance();
-
-			submitOitDraws(PipelineCompiler.OitMode.GENERATE_COEFFICIENTS);
-
-			oitFramebuffer.renderDepthFromTransmittance();
-
-			// Need to bind this again because we just drew a full screen quad for OIT.
-			vao.bindForDraw();
-
-			oitFramebuffer.accumulate();
-
-			submitOitDraws(PipelineCompiler.OitMode.EVALUATE);
-
-			oitFramebuffer.composite();
+			FlwBackend.LOGGER.warn("Instancing 后端 OIT 材质未委托 RenderPipeline（C10 范围），跳过 {} 个 draw", oitDraws.size());
 		}
 
-		MaterialRenderState.reset();
-		TextureBinder.resetLightAndOverlay();
+		var device = RenderSystem.getDevice();
+		var encoder = device.createCommandEncoder();
+
+		for (var instancer : instancers.values()) {
+			instancer.updateBuffer(encoder);
+		}
+
+		meshPool.flush(encoder);
+		light.flush(lightStorage, encoder);
+
+		var materialSlices = uploadMaterialBlocks(encoder);
+
+		RenderTarget target;
+		if (Minecraft.useShaderTransparency()) {
+			target = Minecraft.getInstance()
+					.levelRenderer.getItemEntityTarget();
+		} else {
+			target = Minecraft.getInstance()
+					.getMainRenderTarget();
+		}
+
+		try (RenderPass pass = encoder.createRenderPass(
+				() -> "Flywheel instancing",
+				target.getColorTextureView(),
+				OptionalInt.empty(),
+				target.getDepthTextureView(),
+				OptionalDouble.empty())) {
+			RenderSystem.bindDefaultUniforms(pass);
+			Uniforms.bindToPass(pass, encoder);
+
+			var vbo = meshPool.gpuVbo();
+			var ebo = meshPool.gpuEbo();
+			if (vbo == null || ebo == null) {
+				return;
+			}
+			pass.setVertexBuffer(0, vbo);
+			pass.setIndexBuffer(ebo, VertexFormat.IndexType.INT);
+
+			for (int i = 0; i < draws.size(); i++) {
+				submitDraw(pass, draws.get(i), materialSlices[i]);
+			}
+		}
 	}
 
-	private void submitDraws() {
+	private void submitDraw(RenderPass pass, InstancedDraw drawCall, GpuBufferSlice materialSlice) {
+		var material = drawCall.material();
+		var groupKey = drawCall.groupKey;
+		var environment = groupKey.environment();
+
+		var pipeline = FlwPrograms.PIPELINES.get(groupKey.instanceType(), environment.contextShader(), material, PipelineCompiler.OitMode.OFF);
+		pass.setPipeline(pipeline);
+
+		bindTextures(pass, material);
+
+		var instancer = drawCall.instancer();
+		if (instancer.vbo() != null) {
+			pass.setUniform(FlwPipelines.INSTANCES_TEXEL_NAME, instancer.vbo()
+					.slice());
+		}
+		var lut = light.lut();
+		var sections = light.sections();
+		if (lut != null) {
+			pass.setUniform(FlwPipelines.LIGHT_LUT_TEXEL_NAME, lut.slice());
+		}
+		if (sections != null) {
+			pass.setUniform(FlwPipelines.LIGHT_SECTIONS_TEXEL_NAME, sections.slice());
+		}
+		pass.setUniform(FlwPipelines.MATERIAL_BLOCK_NAME, materialSlice);
+
+		var mesh = drawCall.mesh();
+		pass.drawIndexed(mesh.baseVertex(), mesh.firstIndex(), mesh.indexCount(), instancer.instanceCount());
+	}
+
+	private static void bindTextures(RenderPass pass, Material material) {
+		var samplerCache = RenderSystem.getSamplerCache();
+		var gameRenderer = Minecraft.getInstance()
+				.gameRenderer;
+
+		var texture = Minecraft.getInstance()
+				.getTextureManager()
+				.getTexture(material.texture());
+		pass.bindTexture("flw_diffuseTex", texture.getTextureView(), samplerCache.getClampToEdge(material.blur() ? FilterMode.LINEAR : FilterMode.NEAREST, material.mipmap()));
+		pass.bindTexture("flw_overlayTex", gameRenderer.overlayTexture()
+				.getTextureView(), samplerCache.getClampToEdge(FilterMode.LINEAR));
+		pass.bindTexture("flw_lightTex", gameRenderer.lightmap(), samplerCache.getClampToEdge(FilterMode.LINEAR));
+	}
+
+	private GpuBufferSlice[] uploadMaterialBlocks(CommandEncoder encoder) {
+		int count = draws.size();
+		int alignment = RenderSystem.getDevice()
+				.getUniformOffsetAlignment();
+		long alignedSize = alignTo(FlwPipelines.MATERIAL_BLOCK_SIZE, alignment);
+		long total = alignedSize * count;
+
+		if (materialBuffer == null || materialBuffer.size() < total) {
+			if (materialBuffer != null) {
+				materialBuffer.close();
+			}
+			materialBuffer = RenderSystem.getDevice()
+					.createBuffer(() -> "flw_material_blocks", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, total);
+		}
+
+		var block = MemoryBlock.malloc(total);
+		block.clear();
+		var slices = new GpuBufferSlice[count];
+		int i = 0;
 		for (var drawCall : draws) {
-			var material = drawCall.material();
-			var groupKey = drawCall.groupKey;
-			var environment = groupKey.environment();
-
-			var program = programs.get(groupKey.instanceType(), environment.contextShader(), material, PipelineCompiler.OitMode.OFF);
-			program.bind();
-
-			environment.setupDraw(program);
-
-			uploadMaterialUniform(program, material);
-
-			program.setUInt("_flw_baseVertex", drawCall.mesh()
-					.baseVertex());
-
-			MaterialRenderState.setup(material);
-
-			Samplers.INSTANCE_BUFFER.makeActive();
-
-			drawCall.render(instanceTexture);
+			long offset = (long) i * alignedSize;
+			writeMaterialBlock(block.ptr() + offset, drawCall);
+			slices[i] = materialBuffer.slice(offset, FlwPipelines.MATERIAL_BLOCK_SIZE);
+			i++;
 		}
+
+		encoder.writeToBuffer(materialBuffer.slice(0, total), block.asBuffer());
+		block.free();
+		return slices;
 	}
 
-	private void submitOitDraws(PipelineCompiler.OitMode mode) {
-		for (var drawCall : oitDraws) {
-			var material = drawCall.material();
-			var groupKey = drawCall.groupKey;
-			var environment = groupKey.environment();
+	private static void writeMaterialBlock(long ptr, InstancedDraw drawCall) {
+		int packedFogAndCutout = MaterialEncoder.packUberShader(drawCall.material());
+		int packedMaterialProperties = MaterialEncoder.packProperties(drawCall.material());
+		MemoryUtil.memPutInt(ptr, packedFogAndCutout);
+		MemoryUtil.memPutInt(ptr + 4, packedMaterialProperties);
+		MemoryUtil.memPutInt(ptr + 8, 0); // _flw_baseInstance（每 instancer 独立 buffer，恒 0）
+		MemoryUtil.memPutInt(ptr + 12, drawCall.mesh()
+				.baseVertex()); // _flw_baseVertex
+		// embedded 矩阵（mat4/mat3 @16）：C9 阶段不写（FLW_EMBEDDED 未验证，保持 0）
+	}
 
-			var program = programs.get(groupKey.instanceType(), environment.contextShader(), material, mode);
-			program.bind();
-
-			environment.setupDraw(program);
-
-			uploadMaterialUniform(program, material);
-
-			program.setUInt("_flw_baseVertex", drawCall.mesh()
-					.baseVertex());
-
-			MaterialRenderState.setupOit(material);
-
-			Samplers.INSTANCE_BUFFER.makeActive();
-
-			drawCall.render(instanceTexture);
-		}
+	private static long alignTo(long size, int alignment) {
+		return (size + alignment - 1) / alignment * alignment;
 	}
 
 	@Override
@@ -206,13 +260,13 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		oitDraws.clear();
 
 		meshPool.delete();
-		instanceTexture.delete();
 		programs.release();
-		vao.delete();
-
 		light.delete();
 
-		oitFramebuffer.delete();
+		if (materialBuffer != null) {
+			materialBuffer.close();
+			materialBuffer = null;
+		}
 
 		super.delete();
 	}
@@ -243,75 +297,23 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 	@Override
 	public void renderCrumbling(List<Engine.CrumblingBlock> crumblingBlocks) {
-		// Sort draw calls into buckets, so we don't have to do as many shader binds.
-		var byType = doCrumblingSort(crumblingBlocks, handle -> {
-			// AbstractInstancer directly implement HandleState, so this check is valid.
-			if (handle instanceof InstancedInstancer<?> instancer) {
-				return instancer;
-			}
-			// This rejects instances that were created by a different engine,
-			// and also instances that are hidden or deleted.
-			return null;
-		});
-
-		if (byType.isEmpty()) {
+		if (crumblingBlocks.isEmpty()) {
 			return;
 		}
 
-		var crumblingMaterial = SimpleMaterial.builder();
-
-		Uniforms.bindAll();
-		vao.bindForDraw();
-		TextureBinder.bindLightAndOverlay();
-
-		for (var groupEntry : byType.entrySet()) {
-			var byProgress = groupEntry.getValue();
-
-			GroupKey<?> shader = groupEntry.getKey();
-
-			for (var progressEntry : byProgress.int2ObjectEntrySet()) {
-				Samplers.CRUMBLING.makeActive();
-				TextureBinder.bind(ModelBakery.BREAKING_LOCATIONS.get(progressEntry.getIntKey()));
-
-				for (var instanceHandlePair : progressEntry.getValue()) {
-					InstancedInstancer<?> instancer = instanceHandlePair.getFirst();
-					var index = instanceHandlePair.getSecond().index;
-
-					for (InstancedDraw draw : instancer.draws()) {
-						CommonCrumbling.applyCrumblingProperties(crumblingMaterial, draw.material());
-						var program = programs.get(shader.instanceType(), ContextShader.CRUMBLING, crumblingMaterial, PipelineCompiler.OitMode.OFF);
-						program.bind();
-						program.setInt("_flw_baseInstance", index);
-						uploadMaterialUniform(program, crumblingMaterial);
-
-						MaterialRenderState.setup(crumblingMaterial);
-
-						Samplers.INSTANCE_BUFFER.makeActive();
-
-						draw.renderOne(instanceTexture);
-					}
-				}
-			}
-		}
-
-		MaterialRenderState.reset();
-		TextureBinder.resetLightAndOverlay();
+		// 26.1.2 C 组: crumbling 未委托 RenderPipeline（C9 范围外），跳过
+		FlwBackend.LOGGER.warn("Instancing 后端 crumbling 未委托 RenderPipeline（C9 范围外），跳过 {} 个方块", crumblingBlocks.size());
 	}
 
 	@Override
 	public void triggerFallback() {
 		InstancingPrograms.kill();
-		Minecraft.getInstance().levelRenderer.allChanged();
+		Minecraft.getInstance()
+				.levelRenderer.allChanged();
 	}
 
 	@Override
 	public MeshPool meshPool() {
 		return meshPool;
-	}
-
-	public static void uploadMaterialUniform(GlProgram program, Material material) {
-		int packedFogAndCutout = MaterialEncoder.packUberShader(material);
-		int packedMaterialProperties = MaterialEncoder.packProperties(material);
-		program.setUVec2("_flw_packedMaterial", packedFogAndCutout, packedMaterialProperties);
 	}
 }

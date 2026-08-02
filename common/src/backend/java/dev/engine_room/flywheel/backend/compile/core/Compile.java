@@ -138,6 +138,30 @@ public class Compile<K> {
 
 			return out;
 		}
+
+		/**
+		 * 26.1.2 (C 组): 只拼装源码、不执行 GL 编译的变体，供 RenderPipeline 委托路径使用。
+		 */
+		public String compileSource(K key, ShaderCache cache, ShaderSources loader) {
+			var components = new ArrayList<SourceComponent>();
+			for (var fetcher : fetchers) {
+				components.add(fetcher.apply(key, loader));
+			}
+
+			Consumer<Compilation> cb = ctx -> compilationCallbacks.accept(key, ctx);
+			var name = nameMapper.apply(key);
+			return cache.getSource(glslVersion, shaderType, name, cb, components);
+		}
+
+		/**
+		 * 26.1.2 (C 组): 源码模式下 shader 的唯一资源名（nameMapper 产物）。
+		 */
+		public String sourceName(K key) {
+			return nameMapper.apply(key);
+		}
+	}
+
+	public record CompiledSource(String name, String source) {
 	}
 
 	public static class ProgramStitcher<K> implements CompilationHarness.KeyCompiler<K> {
@@ -167,6 +191,21 @@ public class Compile<K> {
 		public ProgramStitcher<K> preLink(BiConsumer<K, GlProgram> preLink) {
 			this.preLink = preLink;
 			return this;
+		}
+
+		/**
+		 * 26.1.2 (C 组): 按 key 产出各阶段源码（不执行 GL 编译），供 RenderPipeline 委托路径使用。
+		 */
+		public Map<ShaderType, CompiledSource> compileSources(K key, ShaderCache shaderCache, ShaderSources loader) {
+			if (compilers.isEmpty()) {
+				throw new IllegalStateException("No shader compilers were added!");
+			}
+
+			EnumMap<ShaderType, CompiledSource> out = new EnumMap<>(ShaderType.class);
+			for (var compiler : compilers.values()) {
+				out.put(compiler.shaderType, new CompiledSource(compiler.sourceName(key), compiler.compileSource(key, shaderCache, loader)));
+			}
+			return out;
 		}
 
 		@Override

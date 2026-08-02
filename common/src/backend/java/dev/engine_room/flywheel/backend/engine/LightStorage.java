@@ -5,6 +5,9 @@ import java.util.BitSet;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.MemoryUtil;
 
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.systems.CommandEncoder;
+
 import dev.engine_room.flywheel.api.task.Plan;
 import dev.engine_room.flywheel.api.visual.Effect;
 import dev.engine_room.flywheel.api.visual.EffectVisual;
@@ -249,6 +252,18 @@ public class LightStorage implements Effect {
 		}
 
 		buffer.upload(arena.indexToPointer(0), arena.capacity() * SECTION_SIZE_BYTES);
+		changed.clear();
+	}
+
+	/**
+	 * 26.1.2 C 组: 上传变更的 sections 到 GpuBuffer（RenderPipeline 委托路径）。
+	 */
+	public void upload(GpuBuffer buffer, CommandEncoder encoder) {
+		if (changed.isEmpty()) {
+			return;
+		}
+
+		encoder.writeToBuffer(buffer.slice(), MemoryUtil.memByteBuffer(arena.indexToPointer(0), arena.capacity() * SECTION_SIZE_BYTES));
 		changed.clear();
 	}
 

@@ -1,5 +1,8 @@
 package dev.engine_room.flywheel.backend.engine.uniform;
 
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.RenderPass;
+
 import dev.engine_room.flywheel.api.backend.RenderContext;
 import dev.engine_room.flywheel.backend.gl.shader.GlProgram;
 
@@ -36,9 +39,21 @@ public final class Uniforms {
 		FogUniforms.update();
 	}
 
+	/**
+	 * 26.1.2 C 组: RenderPipeline 委托路径的 UBO 绑定（上传 + setUniform）。
+	 * fog 由 RenderSystem.bindDefaultUniforms 的 Fog 块覆盖（同名同布局）。
+	 */
+	public static void bindToPass(RenderPass pass, CommandEncoder encoder) {
+		pass.setUniform(FRAME_BLOCK_NAME, FrameUniforms.BUFFER.uploadGpu(encoder));
+		pass.setUniform(OPTIONS_BLOCK_NAME, OptionsUniforms.BUFFER.uploadGpu(encoder));
+		pass.setUniform(PLAYER_BLOCK_NAME, PlayerUniforms.BUFFER.uploadGpu(encoder));
+		pass.setUniform(LEVEL_BLOCK_NAME, LevelUniforms.BUFFER.uploadGpu(encoder));
+	}
+
 	private static void deleteAll() {
 		for (UniformBuffer buffer : ALL_BUFFERS) {
 			buffer.delete();
+			buffer.deleteGpu();
 		}
 	}
 

@@ -31,6 +31,14 @@ public class Compilation {
 	private final StringBuilder fullSource = new StringBuilder();
 	private int generatedLines = 0;
 
+	/**
+	 * 26.1.2 (C 组): 只拼装源码、不执行 GL 编译。供 RenderPipeline 委托路径
+	 * （precompilePipeline + ShaderSource）在任意线程取最终 GLSL 文本。
+	 */
+	public String source() {
+		return fullSource.toString();
+	}
+
 	public ShaderResult compile(ShaderType shaderType, String name) {
 		int handle = GL20.glCreateShader(shaderType.glEnum);
 		var source = fullSource.toString();
