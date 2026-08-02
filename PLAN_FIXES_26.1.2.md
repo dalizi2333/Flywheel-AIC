@@ -27,8 +27,19 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 4 | D2 divisor VAO 评估 | ✅ 已完成（确认死代码并删除） | 827fcc49 |
 | 5 | testModelMod runClient 渲染验证接线 | ✅ 已接线；C10 修复后 engine 创建不再崩 | 3864cbd1、6294a2b4、c29cb331 |
 | 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ✅ 已落地（待进世界验证） | 24e5bae2 |
+| 7 | testMod 审计触发点修复（runTest 挂起） | ✅ 已完成 | 52f7d81c |
 
 验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载，indirect backend 激活）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）；C9 管线编译链路（ShaderSource/precompilePipeline）的运行时验证待 runClient 进世界（用户交互）。
+
+### 7. testMod 审计触发点修复（runTest/runTestCompat 挂起）✅ 已完成
+
+**症状**：双审计黑屏挂起（窗口在、Gradle 不返回），需手动关窗口。
+
+**根因（26.1.2 源码实证 + 探针验证）**：`fireClientTickPost` 有 `gameLoadFinished` 守卫（Minecraft.tick 尾部）；而 `ShaderManager` 管线编译偶发失败 → `triggerResourcePackRecovery` → `abortResourcePackRecovery`（setScreen(TitleScreen) + toast）会绕过 `onResourceLoadFinished` → `gameLoadFinished` 永为 false → `ClientTickEvent.Post` 永不发布 → 审计永不触发。探针实证：`gameLoadFinished=false` + `screen=TitleScreen`。另发现 `pendingReload` 机制（重载期间 reloadResourcePacks 被 defer）导致二次重载的 LoadingOverlay(fadeIn=true) 在渲染/tick 异常时序下永不移除。
+
+**修复**：审计触发改为 `RenderFrameEvent.Post` 首个帧后 8s 延迟——mixin 注入在类加载阶段即完成，审计与资源加载链解耦（不依赖 gameLoadFinished/tick）。验证：runTest + runTestCompat 均完整退出（audit → Stopping → 进程结束，Sodium/Iris 同载通过）。
+
+**遗留观察点**：双审计环境 Active backend 为 `flywheel:off`（backend 选择未激活，与退出问题无关，需在 runClient 环境确认是否既有状态）。
 
 ### 5. testModelMod runClient 渲染验证接线 ⚠️ 26.1.2 进世界崩溃（预期内，待 C 组）
 
