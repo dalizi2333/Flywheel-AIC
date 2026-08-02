@@ -1,7 +1,7 @@
 # Flywheel 26.1.2 功能缺失修复与委托边界计划
 
 > 生成背景：对照 MIGRATION_26.1.2.md 原始设计审计代码落地状态，并经 MC 26.1.2/NeoForge 源码三视角调研（简洁/性能/最小改动）核实委托可行性后产出。本文件是实施计划，状态随代码落地更新。
-> 计划日期：2026-08-02
+> 计划日期：2026-08-02（2026-08-02 二次更新：testModelMod 接线 + C 组决策变更）
 
 ## 调研总结论（委托可行性依据）
 
@@ -25,8 +25,15 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 2 | A7 实体渲染拦截 + 生命周期重挂 | ✅ 已完成 | 7b372be6 |
 | 3 | B1 ModelUtil 材质映射重写 | ✅ 已完成 | dc5b77ef |
 | 4 | D2 divisor VAO 评估 | ✅ 已完成（确认死代码并删除） | 827fcc49 |
+| 5 | testModelMod runClient 渲染验证接线 | ⚠️ 已接线，26.1.2 进世界崩溃（C10，预期内） | 3864cbd1、6294a2b4、c29cb331 |
 
 验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载，indirect backend 激活）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。
+
+### 5. testModelMod runClient 渲染验证接线 ⚠️ 26.1.2 进世界崩溃（预期内，待 C 组）
+
+**现状**：`neoforge/src/testModelMod` 物品驱动渲染验证 mod（右键生成盔甲架 → `TestModelVisual` 以 `InstanceTypes.TRANSFORMED` 渲染旋转齿轮 PartialModel，每 100 tick 输出 fps/visualCount 诊断日志）；runClient 已接线（compatMain sourceSet + `flywheel.testmodelmod.render=true`，Sodium/Iris 同载）。**1.21.1（1.21.1/dev-testModel 分支）验证渲染功能基本正常**；26.1.2 进世界即崩，属 C 组未完成的预期状态（见“C 组委托”节）。
+
+**崩溃根因（已源码坐实，C10 范畴）**：26.1.2 将 `GpuDevice` 从接口改为 wrapper 具体类——`RenderSystem.getDevice()` 返回 wrapper，`private final GpuDeviceBackend backend` 字段持有真正的 `GlDevice`（package-private，`GpuDeviceBackend` 接口本身无 `directStateAccess`）。[OitFramebuffer.java](common/src/backend/java/dev/engine_room/flywheel/backend/engine/indirect/OitFramebuffer.java) 的反射 `RenderSystem.getDevice().getClass().getDeclaredMethod("directStateAccess")` 在 wrapper 类上查找 → `NoSuchMethodException: com.mojang.blaze3d.systems.GpuDevice.directStateAccess()`。`IndirectDrawManager.<init>` `new OitFramebuffer(...)` 触发 `<clinit>`，engine 创建即崩（进世界首个 light update 经 `VisualizationManagerImpl.lateInit` 创建 engine），与世界内容无关。崩溃报告：`neoforge/run/crash-reports/crash-2026-08-02_20.07.30-client.txt`、`crash-2026-08-02_20.23.33-client.txt`。其余 blaze3d 内部接触点（`GlTextureView` 强转）在 26.1.2 仍成立（public 具体类），此反射假设是唯一已爆点。
 
 ### 1. C14 LevelUniforms 光照 bug（必修，最高优先级）✅ 已完成
 
@@ -71,35 +78,70 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **评估**：确认 Flywheel 实际渲染路径是否用 divisor VAO——调研证实 Flywheel instancing 走 texel buffer（`BufferTextureInstanceComponent`，`setBindingDivisor` 无业务调用方），divisor VAO 可能已是死代码。若确认无调用方，标注为死代码或删除（与 00e8570f 死代码清理一致）；若有调用方，需经 C9 部分委托后的 texel 路径替代。
 
-## C 组委托延后（理由）
+## C 组委托：runClient 解锁前置（2026-08-02 决策更新）
 
+**决策**：C 组完成前 runClient 进世界崩溃是**默认接受的预期状态**；不做单点补丁（如 C10 两步反射最小修复），解锁 runClient 的正确路径就是 C 组委托落地本身。验证闭环在此期间收缩为 `:common:test` + runTest/runTestCompat 双审计（不进世界、不创建 engine，不受 C10 崩溃影响）。
+
+- 26.1.2 适配期累积的 blaze3d 内部结构反射假设（OitFramebuffer C10 已爆，见第 5 节）随 C 组"实现换底"整体消除；单点补丁只增加临时分支上的适配碎屑，官方迁移完成后同样废弃
 - C3/C6 挂 RenderPass，在 C9 前物理上无法落地（半委托死代码风险）
 - C9 是 C4+C8+C6+C3 的汇合点，重写面 ≈2000+ 行，OIT 四阶段拆 pass 是最大雷区（依赖 NeoForge NonExhaustiveEnum 扩展，未原型验证）
-- 当前自研已适配 26.1.2 且稳定，C 组是"实现换底 API 不变"，不影响 Create 调用
-- **前置条件**：C9 原型验证（OIT pass 拆分 + RenderPipeline 实例驻留）通过前，不启动 C 组委托
-- **文档同步**：MIGRATION_26.1.2.md C 组状态标注需从"确认"修正为"延后/待 C9 原型"，避免文档与代码事实不符
+- **实施起点**：C10 DSA 修复先行（runClient 解锁前置，OIT 因浮点格式墙无法 RenderPass 化，C10 最终形态=裸 GL + 两级反射修 DSA 获取，见下节硬墙）；随后 C9 原型垂直切片（RenderPipeline 实例驻留 + 实例 texel buffer + RenderPass 绘制）
+- **文档同步**：MIGRATION_26.1.2.md C 组状态标注需从"确认"修正为"待 C9 原型，runClient 阻断中"，避免文档与代码事实不符
+
+## C9 原型垂直切片方案（2026-08-02 调研产出，实施中）
+
+### 委托链路已验证（MC 26.1.2 源码实证，无不确定项）
+
+1. **RenderPass 完整 API**：`device.createCommandEncoder().createRenderPass(label, colorView, clearColor, depthView, clearDepth)` + `setPipeline` + `bindTexture(name, view, sampler)` + `setUniform(name, GpuBuffer/Slice)` + `setVertexBuffer(0)` + `setIndexBuffer` + `drawIndexed(baseVertex, firstIndex, indexCount, instanceCount)` + `drawMultipleIndexed`；MC 区块渲染 `ChunkSectionsToRender.renderGroup`（L30-66）是批量实例化绘制的黄金参考（pre-recorded draw 列表 + `Draw` record 的 uniformUploaderConsumer 按 draw 上传 UBO slice）
+2. **TEXEL_BUFFER 官方先例**：`RenderPipelines.CLOUDS_SNIPPET`（L102，RED8I texel buffer + `DefaultVertexFormat.EMPTY`）；GlCommandEncoder L514-523 校验（整 buffer、必须 TextureFormat）；`UniformType` 是 `@NonExhaustiveEnum`（reason 注明 SSBO/StorageTexelBuffer may be added）
+3. **precompilePipeline(pipeline, shaderSource)**：GpuDevice 公共 API（L182）；`ShaderSource` 是函数式接口 `String get(Identifier, ShaderType)`——可拦截任意 shader id 返回自定义 GLSL，Flywheel 的 PipelineCompiler DSL 产物无缝接入（A6/C8 链路成立）
+4. **FrameGraphSetupEvent**：NeoForge 事件提供 `builder` + `LevelTargetBundle`（main/translucent/itemEntity/particles/weather/clouds/entityOutline 的 `ResourceHandle<RenderTarget>`）+ `renderTargetDescriptor`（C12 入口；A7 已用 AfterOpaqueFeatures，原型阶段复用该事件点创建 RenderPass）
+5. **RenderPipeline.Builder 完整**：location/vertexShader/fragmentShader/ShaderDefines/samplers/uniforms(UNIFORM_BUFFER|TEXEL_BUFFER+TextureFormat)/ColorTargetState/DepthStencilState/PolygonMode/cull/VertexFormat+Mode/stencilTest(Neo)；VertexFormat 元素可 `register`（POSITION FLOAT3/COLOR UBYTE norm4/UV0 FLOAT2/UV1 SHORT2/UV2 SHORT2/NORMAL BYTE norm3），InternalVertex 布局可表达
+
+### 硬墙（决定 C10 边界，已坐实）
+
+- **TextureFormat 仅 6 种**（RGBA8/RED8/RED8I/DEPTH32/DEPTH24_STENCIL8/DEPTH32_STENCIL8；后两个是 Neo patch 直加，非运行时扩展机制——`NonExhaustiveEnum` 只是标注注解）；**无 RGBA32UI/R32F/RGBA16F**
+- 实例 texel buffer：现用 GL_RGBA32UI（16B/texel，`BufferTextureInstanceComponent` 每实例按 16B texel fetch + `u{idx}.xyzw` 取 uint32）→ 委托后改用 **RGBA8（4B/texel，每 uint32 拆 4×8bit 通道，shader 位组装）**，拆包生成器改造（texels 数 ×4、`access()` 改为位拼接）；InstancedLight 的 R32UI lut/sections 同改
+- **OIT 浮点纹理（RGBA16F/R32F）TextureFormat 无法表达 → OIT 四阶段无法 RenderPass 化，C10 最终形态 = OitFramebuffer 保持裸 GL 手搓 + 修 DirectStateAccess 获取（两级反射：`GpuDevice.backend` 字段 → `GlDevice.directStateAccess()`，惰性缓存）**——C 组计划内项，同时是 runClient 解锁前置
+
+### 垂直切片改动面（按依赖序）
+
+1. **C10 DSA 修复**（先做，解锁 runClient 验证通道，~30 行）
+2. **VertexFormat 映射**：InternalVertex → MC VertexFormat（元素 register）
+3. **管线定义层**：PipelineProgramKey → MC RenderPipeline（MaterialRenderState 状态映射 + uniforms/samplers 声明）
+4. **编译层**：PipelineCompiler 产物经 ShaderSource 喂 precompilePipeline；CompiledRenderPipeline 驻留缓存（IdentityHashMap）
+5. **实例数据**：TextureBuffer → GpuBuffer + RGBA8 TEXEL_BUFFER；BufferTextureInstanceComponent RGBA8 拆包；InstancedLight 同改
+6. **顶点/索引**：MeshPool vbo/IndexPool → GpuBuffer（setVertexBuffer/setIndexBuffer）
+7. **绘制**：InstancedDrawManager.render → RenderPass（solid 路径；OIT 裸 GL 分支保留至 C10 完成）
+8. **UBO**：Uniforms → DynamicUniforms slice + setUniform（C3 先手）
+
+### 原型验收
+
+runClient + testModelMod 齿轮 solid 渲染正确；`:common:test` 全绿；runTest/runTestCompat 双审计通过。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端维持 D1 手搓（SSBO/cull compute 无等价物），仅 OitFramebuffer 受益于 C10。
 
 ## 测试影响与放宽授权（2026-08-02 确认）
 
 - **common/src/test 单测系列**（17 测试类，`./gradlew :common:test`）：四个修复项与被测对象（MaterialRenderState/LightLut/DrawManager/LightStorage/ReferenceCounted/CpuArena/TransferList/ScatterList/MaterialEncoder/CommonCrumbling）零交集，不会导致失败，**无需放宽**；每步改完跑 `:common:test` 自检（秒级反馈）
-- **runTest/runTestCompat mixin 审计**（CI test job）：仅 A7 涉及一个新注入点（extractVisibleEntities 内 entitiesForRendering 过滤，锚点已源码坐实），仍按约定 `require = 0` 保底——注入失败也不会让 audit 崩，功能正确性留给 runClient 进世界验证；**不动 CI 工作流与 testMod 审计逻辑本身**
+- **runTest/runTestCompat mixin 审计**（CI test job）：仅 A7 涉及一个新注入点（extractVisibleEntities 内 entitiesForRendering 过滤，锚点已源码坐实），仍按约定 `require = 0` 保底——注入失败也不会让 audit 崩；**不动 CI 工作流与 testMod 审计逻辑本身**
+- **runClient 进世界验证**：C 组完成前不纳入验证闭环（进世界即崩为预期，见 C 组决策节）；A7 实体跳过与生命周期重挂的运行时验证、testModelMod 渲染验证均待 C 组落地后一并恢复
 - **japicmp API 棘轮**（CI build job）：四项修复均不改 api 包签名，不影响白名单，棘轮原样保留
 
 ## 实施顺序与依赖
 
-1. **C14 光照 bug**（独立，立即，~15 行）
-2. **D2 divisor VAO 评估**（独立，调研确认死代码与否）
-3. **B1 ModelUtil 材质映射**（独立，需理解 ChunkSectionLayer 链路）
-4. **A7 实体渲染拦截 + 生命周期重挂**（SubmitNodeStorage 调研已完成、锚点坐实，按第 2 节确定性方案落地；独立于 1-3）
+1-4 已完成（见落地状态表）。后续按 C 组依赖链推进：
+
+5. **C9 原型验证**（OIT pass 拆分 + RenderPipeline 实例驻留）——C 组总前置，通过后启动委托
+6. **C9 → C4+C8+C13 → C3/C6**（按依赖链：C3/C6 → C9 → C4+C8 → C13）；C10 随 C9 的 RenderPass 化一并解决
+7. C 组落地后恢复 runClient 闭环：testModelMod 进世界渲染验证 + A7 实体跳过/生命周期运行时验证（含 Sodium/Iris 同载）
 
 每步独立提交（AGENTS.md 工作流规则：迁移/改动按模块分批，每步独立提交）；改动渲染路径或 mixin 后必须跑 `:neoforge:runTest` + `:neoforge:runTestCompat` 双审计。
 
 ## 风险与缓解
 
 - **C14 常量选择**：Nether 变体与 `cardinalLightType` 分支错配会导致下界光照异常——修复后双审计 + 进世界验证下界光照
-- **A7 事件点渲染时序**：拦截锚点已坐实（extract 阶段过滤 + AfterOpaqueFeatures 事件），剩余风险仅为 Iris 包装 main pass 下的 GL 状态交互与引擎在事件点渲染的实际表现——双审计 + runClient 进世界（含 Sodium/Iris 同载）验证
+- **A7 事件点渲染时序**：拦截锚点已坐实（extract 阶段过滤 + AfterOpaqueFeatures 事件），剩余风险仅为 Iris 包装 main pass 下的 GL 状态交互与引擎在事件点渲染的实际表现——双审计已过；进世界运行时验证（含 Sodium/Iris 同载）受 C10 阻断，待 C 组落地后与 testModelMod 验证一并恢复
 - **B1 映射语义漂移**：ChunkSectionLayer 三层（SOLID/CUTOUT/TRANSLUCENT）与 RenderType 多类型非一一对应——对照 MC `renderer.rendertype` 与 Create 实际使用的图层，避免材质错配
-- **委托延后的文档同步**：MIGRATION_26.1.2.md C 组状态标注需从"确认"修正为"延后/待 C9 原型"
+- **C 组决策的文档同步**：MIGRATION_26.1.2.md C 组状态标注需从"确认"修正为"待 C9 原型，runClient 阻断中"
 
 ## Rejected Alternatives
 
@@ -109,3 +151,4 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 - **委托 Lighting UBO（C14）**：Flywheel 是裸 GL 路径，读 GPU 侧 GpuBufferSlice 反读更重，常量复制更简且零风险
 - **A7 实体跳过走 submit/存储层或 NeoForge 声明式钩子**：`EntityRenderState` 无 Entity 回指，submitEntities/SubmitNodeStorage/`ExtractLevelRenderStateEvent` 均无法按 `skipVanillaRender(entity)` 谓词过滤；`SubmitCustomGeometryEvent` 是 VertexConsumer 顶点流接口接不了裸 GL 引擎——extract 阶段过滤 `entitiesForRendering()` 是唯一干净锚点
 - **A7 注入 main pass lambda（`lambda$addMainPass$1`）重挂生命周期**：AGENTS.md 警示的 lambda 序号漂移雷区；NeoForge stage 事件是稳定 API 且语义与 1.21.1 锚点精确对应
+- **C10 两步反射最小补丁（`GpuDevice.backend` 字段 + `GlDevice.directStateAccess()`，~25 行即可解锁 runClient）**：技术上成立，但属于在临时分支上累积适配碎屑——C 组落地后该补丁同样废弃，且单点修复不消除 C 组其余 blaze3d 内部假设的运行时风险；决策为 C 组完成前接受 runClient 崩溃（2026-08-02）

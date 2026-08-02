@@ -1,5 +1,6 @@
 package dev.engine_room.flywheel.backend.engine.indirect;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 import org.lwjgl.opengl.GL11;
@@ -13,6 +14,7 @@ import com.mojang.blaze3d.opengl.GlTexture;
 import com.mojang.blaze3d.opengl.GlTextureView;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
 
 import dev.engine_room.flywheel.backend.NoiseTextures;
@@ -218,28 +220,32 @@ public class OitFramebuffer {
 	}
 
 	/**
-	 * 26.1.2: RenderTarget 不再暴露 FBO id。通过 GlTextureView.getFbo 获取，
-	 * DirectStateAccess 需从 GlDevice（package-private）反射获取（静态缓存 Method + setAccessible）。
+	 * 26.1.2: RenderTarget 不再暴露 FBO id，通过 GlTextureView.getFbo 获取。
+	 * 26.1.2 的 GpuDevice 是 wrapper 类（持有 GpuDeviceBackend backend），DirectStateAccess
+	 * 在 backend 实现 GlDevice（package-private）上，需两级反射（惰性缓存 Field/Method + setAccessible）。
 	 */
-	private static final Method DIRECT_STATE_ACCESS = loadDirectStateAccess();
+	private static Field backendField;
+	private static Method directStateAccess;
 
-	private static Method loadDirectStateAccess() {
+	private static DirectStateAccess directStateAccess() {
 		try {
-			var method = RenderSystem.getDevice().getClass().getDeclaredMethod("directStateAccess");
-			method.setAccessible(true);
-			return method;
+			if (backendField == null) {
+				backendField = GpuDevice.class.getDeclaredField("backend");
+				backendField.setAccessible(true);
+
+				var backend = backendField.get(RenderSystem.getDevice());
+				directStateAccess = backend.getClass()
+						.getDeclaredMethod("directStateAccess");
+				directStateAccess.setAccessible(true);
+			}
+			return (DirectStateAccess) directStateAccess.invoke(backendField.get(RenderSystem.getDevice()));
 		} catch (ReflectiveOperationException e) {
 			throw new RuntimeException("Failed to access DirectStateAccess", e);
 		}
 	}
 
 	private static int targetFbo(RenderTarget target) {
-		try {
-			var dsa = DIRECT_STATE_ACCESS.invoke(RenderSystem.getDevice());
-			return ((GlTextureView) target.getColorTextureView()).getFbo((DirectStateAccess) dsa, target.getDepthTexture());
-		} catch (ReflectiveOperationException e) {
-			throw new RuntimeException("Failed to get target framebuffer", e);
-		}
+		return ((GlTextureView) target.getColorTextureView()).getFbo(directStateAccess(), target.getDepthTexture());
 	}
 
 	public void delete() {
