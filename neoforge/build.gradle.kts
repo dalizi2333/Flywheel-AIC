@@ -79,6 +79,10 @@ transitiveSourceSets {
 
         bundleOutput(api, lib, backend)
     }
+    // testMod 审计监听 EndClientResourceReloadEvent（api 包），需编译依赖 api sourceSet
+    sourceSet(testMod) {
+        implementation(api)
+    }
 
     createCompileConfigurations()
 }
