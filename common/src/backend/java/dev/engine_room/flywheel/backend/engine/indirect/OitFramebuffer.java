@@ -78,7 +78,8 @@ public class OitFramebuffer {
 		GlStateManager._bindTexture(depthBounds);
 
 		Samplers.NOISE.makeActive();
-		GlStateManager._bindTexture(((GlTexture) NoiseTextures.BLUE_NOISE.getTexture()).glId());
+		GlStateManager._bindTexture(((GlTexture) NoiseTextures.getBlueNoise()
+				.getTexture()).glId());
 
 		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, fbo);
 		GL32.glFramebufferTexture(GL32.GL_FRAMEBUFFER, GL32.GL_DEPTH_ATTACHMENT, ((GlTextureView) renderTarget.getDepthTextureView()).texture().glId(), 0);

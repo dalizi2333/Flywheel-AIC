@@ -94,6 +94,16 @@ public final class BackendManagerImpl {
 		VisualizationManagerImpl.resetAll();
 	}
 
+	/**
+	 * 26.1.2 黑屏修复：程序按需重建完成后调用（渲染帧内），
+	 * 若此前因程序未加载而回退到 off，则重新选择 backend。
+	 */
+	public static void onProgramsReady() {
+		if (backend == OFF_BACKEND) {
+			chooseBackend();
+		}
+	}
+
 	public static void onReloadLevelRenderer(ClientLevel level) {
 		chooseBackend();
 		VisualizationManagerImpl.reset(level);

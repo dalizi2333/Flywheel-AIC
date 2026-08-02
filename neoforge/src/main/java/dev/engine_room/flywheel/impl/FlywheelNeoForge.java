@@ -9,6 +9,7 @@ import dev.engine_room.flywheel.api.Flywheel;
 import dev.engine_room.flywheel.api.event.EndClientResourceReloadEvent;
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererEvent;
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
+import dev.engine_room.flywheel.backend.compile.FlwPrograms;
 import dev.engine_room.flywheel.backend.compile.FlwProgramsReloader;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.impl.LevelRendererDuck;
@@ -35,6 +36,7 @@ import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.ClientResourceLoadFinishedEvent;
 import net.neoforged.neoforge.client.event.RegisterDebugEntriesEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
@@ -76,6 +78,13 @@ public final class FlywheelNeoForge {
 		gameEventBus.addListener((EntityJoinLevelEvent e) -> VisualizationEventHandler.onEntityJoinLevel(e.getLevel(), e.getEntity()));
 		gameEventBus.addListener((EntityLeaveLevelEvent e) -> VisualizationEventHandler.onEntityLeaveLevel(e.getLevel(), e.getEntity()));
 
+		// 26.1.2 黑屏修复：程序重建延迟到渲染帧内执行（LoadingOverlay 完成瞬间
+		// 执行 FlwPrograms.reload 与 MC 过渡竞争，概率性黑屏：主渲染目标全黑）。
+		gameEventBus.addListener((RenderFrameEvent.Post e) -> {
+			FlwPrograms.reloadIfNeeded();
+			BackendManagerImpl.onProgramsReady();
+		});
+		
 		// 26.1.2: renderLevel 重构后 popPush "blockentities"/"destroyProgress" 锚点消失，
 		// afterEntities/beforeCrumbling 经官方 RenderLevelStageEvent.AfterOpaqueFeatures 重挂
 		// （main pass 内 opaque features 绘制完成后、translucent 批次前，语义对应 1.21.1 锚点）

@@ -12,7 +12,9 @@ public final class FlwProgramsReloader implements ResourceManagerReloadListener 
 
 	@Override
 	public void onResourceManagerReload(ResourceManager manager) {
-		FlwPrograms.reload(manager);
+		// 26.1.2 黑屏修复：只标记，不在重载 apply 阶段执行程序重建/纹理重建
+		// （与 MC 同期资源加载存在 GL 状态竞态，概率性黑屏）。
+		FlwPrograms.markForReload();
 		NoiseTextures.reload(manager);
 	}
 }

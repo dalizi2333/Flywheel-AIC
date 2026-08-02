@@ -34,6 +34,7 @@ public final class InternalVertex {
 	 * attribute 名沿用 _flw_a*（GlProgram.link 按元素名绑 attrib location，元素顺序即位置 0-5）。
 	 * 注意：UV1/UV2（overlay/light）非归一化整数，MC 的 VertexArrayCache 强制走
 	 * glVertexAttribIPointer，shader 侧须声明 ivec2（见 {@link #INSTANCING_LAYOUT_SHADER}）。
+	 * padding(1)：元素字节和 35 非 4 倍数（MC 26.1.2 校验拒绝），补齐到 36 与 LAYOUT.byteSize() 一致。
 	 */
 	public static final VertexFormat VERTEX_FORMAT = VertexFormat.builder()
 			.add("_flw_aPos", VertexFormatElement.POSITION)
@@ -42,6 +43,7 @@ public final class InternalVertex {
 			.add("_flw_aOverlay", VertexFormatElement.UV1)
 			.add("_flw_aLight", VertexFormatElement.UV2)
 			.add("_flw_aNormal", VertexFormatElement.NORMAL)
+			.padding(1)
 			.build();
 
 	/**

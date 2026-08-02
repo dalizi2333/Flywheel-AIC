@@ -17,6 +17,8 @@ public final class FlwPrograms {
 
 	private static final Identifier COMPONENTS_HEADER_FRAG = ResourceUtil.rl("internal/components_header.frag");
 
+	private static boolean needsReload = true;
+
 	public static ShaderSources SOURCES;
 
 	/**
@@ -25,6 +27,26 @@ public final class FlwPrograms {
 	public static FlwPipelines PIPELINES;
 
 	private FlwPrograms() {
+	}
+
+	/**
+	 * 26.1.2 黑屏修复：资源重载回调只标记需要重建，不在重载 apply 阶段执行
+	 * 程序重建（与 MC 同期资源加载存在 GL 状态竞态，概率性黑屏：主渲染目标全黑）。
+	 * 实际重建推迟到首次使用（backend 选择/引擎创建，渲染线程受控上下文）。
+	 */
+	static void markForReload() {
+		needsReload = true;
+	}
+
+	/**
+	 * 首次使用时按需重建。必须在渲染线程调用。
+	 */
+	public static void reloadIfNeeded() {
+		if (needsReload) {
+			reload(net.minecraft.client.Minecraft.getInstance()
+					.getResourceManager());
+			needsReload = false;
+		}
 	}
 
 	static void reload(ResourceManager resourceManager) {
