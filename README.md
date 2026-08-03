@@ -36,6 +36,19 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
   - `./gradlew :neoforge:runTest` + `./gradlew :neoforge:runTestCompat` —— mixin 审计（无/有 Sodium/Iris）
   - `./gradlew :common:japicmpApi` —— 相对官方 1.21.1 基线的 API 兼容性检查
 
+### 渲染配置选项
+
+客户端配置文件 `neoforge/run/config/flywheel-client.toml` 的 `[flw_backends]` 段提供两个 26.1.2 迁移
+新增的渲染性能开关（默认均为性能优先，改后重启游戏生效）：
+
+| 配置项 | 默认值 | 可选值 | 说明 |
+|---|---|---|---|
+| `materialUploadMode` | `BUFFER` | `BUFFER` / `RING_BUFFER` | 每 draw 材质块上传方式。`BUFFER`=单个持久 GpuBuffer + mapBuffer（无 GPU fence 同步，low 帧更稳）；`RING_BUFFER`=MC `DynamicUniformStorage` 环形 UBO（复用 MC 原生机制，但每帧有 fence 同步点，实测会拉低 low 帧） |
+| `uniformWriterMode` | `RAW` | `RAW` / `STD140` | 全局 UBO（frame/options/player/level）写入方式。`RAW`=raw 指针直写（无分配、无对齐算术，low 帧更稳）；`STD140`=MC `Std140Builder`（复用 MC 原生 std140 机制，实测有轻微 low 帧劣化） |
+
+> 说明：`STD140` / `RING_BUFFER` 为"复用 MC 原生能力"的可选路径，默认关闭以换取更稳的 low 帧；
+> 需要对比或追求 MC 原生兼容性时可手动开启。
+
 ### 使用 Qoder 打开项目
 
 本仓库附带 **Repo Wiki**（`.qoder/repowiki/`，含迁移目标、架构决策、API 变更速查等文档）。
