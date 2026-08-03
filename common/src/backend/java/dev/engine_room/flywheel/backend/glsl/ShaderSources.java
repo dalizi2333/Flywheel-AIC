@@ -3,10 +3,7 @@ package dev.engine_room.flywheel.backend.glsl;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 import org.jetbrains.annotations.VisibleForTesting;
@@ -27,7 +24,7 @@ public class ShaderSources {
 	protected final Map<Identifier, LoadResult> cache;
 
 	public ShaderSources(ResourceManager manager) {
-		var sourceFinder = new SourceFinder(manager);
+		var sourceFinder = new SourceFinder(manager, new FlywheelGlslPreprocessor(manager));
 
 		long loadStart = System.nanoTime();
 		manager.listResources("flywheel", ShaderSources::isShader)
@@ -59,12 +56,13 @@ public class ShaderSources {
 	}
 
 	private static class SourceFinder {
-		private final Deque<Identifier> findStack = new ArrayDeque<>();
 		private final Map<Identifier, LoadResult> results = new HashMap<>();
 		private final ResourceManager manager;
+		private final FlywheelGlslPreprocessor preprocessor;
 
-		public SourceFinder(ResourceManager manager) {
+		public SourceFinder(ResourceManager manager, FlywheelGlslPreprocessor preprocessor) {
 			this.manager = manager;
+			this.preprocessor = preprocessor;
 		}
 
 		public void rootLoad(Identifier loc, Resource resource) {
@@ -78,42 +76,10 @@ public class ShaderSources {
 			this.results.put(strippedLoc, readResource(strippedLoc, resource));
 		}
 
-		public LoadResult recursiveLoad(Identifier location) {
-			if (findStack.contains(location)) {
-				// Make a copy of the find stack with the offending location added on top to show the full path.
-				findStack.addLast(location);
-				var copy = List.copyOf(findStack);
-				findStack.removeLast();
-				return new LoadResult.Failure(new LoadError.CircularDependency(location, copy));
-			}
-			findStack.addLast(location);
-
-			LoadResult out = _find(location);
-
-			findStack.removeLast();
-			return out;
-		}
-
-		private LoadResult _find(Identifier location) {
-			// Can't use computeIfAbsent because mutual recursion causes ConcurrentModificationExceptions
-			var out = results.get(location);
-			if (out == null) {
-				out = load(location);
-				results.put(location, out);
-			}
-			return out;
-		}
-
-		private LoadResult load(Identifier loc) {
-			return manager.getResource(loc.withPrefix(SHADER_DIR))
-					.map(resource -> readResource(loc, resource))
-					.orElseGet(() -> new LoadResult.Failure(new LoadError.ResourceError(loc)));
-		}
-
 		private LoadResult readResource(Identifier loc, Resource resource) {
 			try (InputStream stream = resource.open()) {
 				String sourceString = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-				return SourceFile.parse(this::recursiveLoad, loc, sourceString);
+				return SourceFile.parse(preprocessor, loc, sourceString);
 			} catch (IOException e) {
 				return new LoadResult.Failure(new LoadError.IOError(loc, e));
 			}

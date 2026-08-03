@@ -1,29 +1,19 @@
 package dev.engine_room.flywheel.backend.glsl;
 
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.function.Function;
 
 import org.jetbrains.annotations.Nullable;
 
-import com.google.common.collect.ImmutableList;
-import com.mojang.datafixers.util.Pair;
-
 import dev.engine_room.flywheel.backend.glsl.span.Span;
 import dev.engine_room.flywheel.backend.glsl.span.StringSpan;
-import dev.engine_room.flywheel.lib.util.ResourceUtil;
-import net.minecraft.IdentifierException;
 import net.minecraft.resources.Identifier;
 
 /**
- * Immutable class representing a shader file.
- *
- * <p>
- * This class parses shader files and generates what is effectively a high level AST of the source.
- * </p>
+ * 26.1.2 C7: 单个 shader 文件的 {@link SourceComponent}。
+ * <p>import（{@code #moj_import}）由 {@link FlywheelGlslPreprocessor} 展开为扁平源，
+ * 不再维护 {@code #include} 树（{@code included()} 恒空）。{@code source} 保留原始文本
+ * 供错误定位（{@link #getLineSpanNoWhitespace(int)} / {@link #getLineSpanMatching(int, String)}）。
  */
 public class SourceFile implements SourceComponent {
 	public final Identifier name;
@@ -31,69 +21,32 @@ public class SourceFile implements SourceComponent {
 	public final SourceLines source;
 
 	/**
-	 * Includes ordered as defined in the source.
+	 * 经 {@link FlywheelGlslPreprocessor} 展开后的扁平源码（import 已内联，含 #line 指令）。
 	 */
-	public final ImmutableList<Import> imports;
-
-	public final List<SourceFile> included;
-
 	public final String finalSource;
 
-	private SourceFile(Identifier name, SourceLines source, ImmutableList<Import> imports, List<SourceFile> included, String finalSource) {
+	private SourceFile(Identifier name, SourceLines source, String finalSource) {
 		this.name = name;
 		this.source = source;
-		this.imports = imports;
-		this.included = included;
 		this.finalSource = finalSource;
 	}
 
 	public static LoadResult empty(Identifier name) {
-		return new LoadResult.Success(new SourceFile(name, new SourceLines(name, ""), ImmutableList.of(), ImmutableList.of(), ""));
+		return new LoadResult.Success(new SourceFile(name, new SourceLines(name, ""), ""));
 	}
 
-	public static LoadResult parse(Function<Identifier, LoadResult> sourceFinder, Identifier name, String stringSource) {
+	public static LoadResult parse(FlywheelGlslPreprocessor preprocessor, Identifier name, String stringSource) {
 		var source = new SourceLines(name, stringSource);
 
-		var imports = Import.parseImports(source);
+		// import 解析错误由 applyImport 内部处理（返回 null 则 #moj_import 被注释掉），process 通常不抛
+		String flat = String.join("", preprocessor.process(stringSource));
 
-		List<SourceFile> included = new ArrayList<>();
-		List<Pair<Span, LoadError>> failures = new ArrayList<>();
-
-		Set<String> seen = new HashSet<>();
-		for (Import i : imports) {
-			var fileSpan = i.file();
-			String string = fileSpan.toString();
-			if (!seen.add(string)) {
-				continue;
-			}
-
-			Identifier location;
-			try {
-				location = ResourceUtil.parseFlywheelDefault(string);
-			} catch (IdentifierException e) {
-				failures.add(Pair.of(fileSpan, new LoadError.MalformedInclude(e)));
-				continue;
-			}
-
-			var result = sourceFinder.apply(location);
-
-			if (result instanceof LoadResult.Success s) {
-				included.add(s.unwrap());
-			} else if (result instanceof LoadResult.Failure e) {
-				failures.add(Pair.of(fileSpan, e.error()));
-			}
-		}
-		if (!failures.isEmpty()) {
-			return new LoadResult.Failure(new LoadError.IncludeError(name, failures));
-		}
-
-		var finalSource = generateFinalSource(imports, source);
-		return new LoadResult.Success(new SourceFile(name, source, imports, included, finalSource));
+		return new LoadResult.Success(new SourceFile(name, source, flat));
 	}
 
 	@Override
 	public Collection<? extends SourceComponent> included() {
-		return included;
+		return List.of();
 	}
 
 	@Override
@@ -150,23 +103,5 @@ public class SourceFile implements SourceComponent {
 	@Override
 	public int hashCode() {
 		return System.identityHashCode(this);
-	}
-
-	private static String generateFinalSource(ImmutableList<Import> imports, SourceLines source) {
-		var out = new StringBuilder();
-
-		int lastEnd = 0;
-
-		for (var include : imports) {
-			var loc = include.self();
-
-			out.append(source, lastEnd, loc.startIndex());
-
-			lastEnd = loc.endIndex();
-		}
-
-		out.append(source, lastEnd, source.length());
-
-		return out.toString();
 	}
 }
