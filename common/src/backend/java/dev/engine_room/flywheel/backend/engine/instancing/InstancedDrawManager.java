@@ -6,8 +6,13 @@ import java.util.List;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.system.MemoryUtil;
+
+import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
@@ -17,6 +22,7 @@ import dev.engine_room.flywheel.api.backend.Engine;
 import dev.engine_room.flywheel.api.instance.Instance;
 import dev.engine_room.flywheel.api.material.Material;
 import dev.engine_room.flywheel.api.material.Transparency;
+import dev.engine_room.flywheel.backend.BackendConfig;
 import dev.engine_room.flywheel.backend.FlwBackend;
 import dev.engine_room.flywheel.backend.compile.FlwPipelines;
 import dev.engine_room.flywheel.backend.compile.FlwPrograms;
@@ -33,6 +39,7 @@ import dev.engine_room.flywheel.backend.engine.MeshPool;
 import dev.engine_room.flywheel.backend.engine.embed.EnvironmentStorage;
 import dev.engine_room.flywheel.backend.engine.uniform.MaterialBlock;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
+import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.DynamicUniformStorage;
 
@@ -60,9 +67,16 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private final InstancedLight light;
 
 	/**
-	 * 26.1.2 C3: per-draw 材质块经环形 UBO（DynamicUniformStorage）写入。
+	 * 26.1.2 C3: BUFFER 模式（默认）的材质块持久 buffer（单个 GpuBuffer + mapBuffer，无 fence 同步）。
 	 */
-	private final DynamicUniformStorage<MaterialBlock> materialStorage = new DynamicUniformStorage<>("Flywheel Material Blocks", FlwPipelines.MATERIAL_BLOCK_SIZE, 16);
+	@Nullable
+	private GpuBuffer materialBuffer;
+
+	/**
+	 * 26.1.2 C3: RING_BUFFER 模式（可选）的环形 UBO 存储，按需懒创建。
+	 */
+	@Nullable
+	private DynamicUniformStorage<MaterialBlock> materialStorage;
 
 	public InstancedDrawManager(InstancingPrograms programs) {
 		programs.acquire();
@@ -126,18 +140,13 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		meshPool.flush(encoder);
 		light.flush(lightStorage, encoder);
 
-		// 26.1.2 C3: 环形 UBO 轮转到下一帧条目，再写入本帧全部材质块（mapBuffer 直写，须在 createRenderPass 之前）
-		materialStorage.endFrame();
-		var materialBlocks = new MaterialBlock[draws.size()];
-		for (int i = 0; i < draws.size(); i++) {
-			var drawCall = draws.get(i);
-			materialBlocks[i] = new MaterialBlock(
-					MaterialEncoder.packUberShader(drawCall.material()),
-					MaterialEncoder.packProperties(drawCall.material()),
-					0, // _flw_baseInstance（每 instancer 独立 buffer，恒 0）
-					drawCall.mesh().baseVertex()); // _flw_baseVertex
+		// 26.1.2 C3: 材质块上传方式由配置决定（BUFFER=单 buffer 无 fence，RING_BUFFER=环形 UBO）
+		GpuBufferSlice[] materialSlices;
+		if (BackendConfig.INSTANCE.materialUploadMode() == BackendConfig.MaterialUploadMode.BUFFER) {
+			materialSlices = uploadMaterialBlocks(encoder);
+		} else {
+			materialSlices = uploadMaterialBlocksRing(encoder);
 		}
-		var materialSlices = materialStorage.writeUniforms(materialBlocks);
 
 		// UBO 上传必须在 createRenderPass 之前（MC 禁止 pass 内 writeToBuffer）
 		var uboSlices = Uniforms.uploadAll(encoder);
@@ -203,6 +212,80 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		pass.drawIndexed(mesh.baseVertex(), mesh.firstIndex(), mesh.indexCount(), instancer.instanceCount());
 	}
 
+	/**
+	 * 26.1.2 C3: BUFFER 模式材质块上传——单个持久 GpuBuffer + mapBuffer（无 fence 同步，low 帧更稳）。
+	 */
+	private GpuBufferSlice[] uploadMaterialBlocks(CommandEncoder encoder) {
+		int count = draws.size();
+		int alignment = RenderSystem.getDevice()
+				.getUniformOffsetAlignment();
+		long alignedSize = alignTo(FlwPipelines.MATERIAL_BLOCK_SIZE, alignment);
+		long total = alignedSize * count;
+
+		if (materialBuffer == null || materialBuffer.size() < total) {
+			if (materialBuffer != null) {
+				materialBuffer.close();
+			}
+			materialBuffer = RenderSystem.getDevice()
+					.createBuffer(() -> "flw_material_blocks", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, total);
+		}
+
+		var block = MemoryBlock.malloc(total);
+		block.clear();
+		var slices = new GpuBufferSlice[count];
+		int i = 0;
+		for (var drawCall : draws) {
+			long offset = (long) i * alignedSize;
+			writeMaterialBlock(block.ptr() + offset, drawCall);
+			slices[i] = materialBuffer.slice(offset, FlwPipelines.MATERIAL_BLOCK_SIZE);
+			i++;
+		}
+
+		// 26.1.2 C4: mapBuffer 持久映射直写，零拷贝。
+		try (var mapped = encoder.mapBuffer(materialBuffer, false, true)) {
+			MemoryUtil.memCopy(block.ptr(), MemoryUtil.memAddress(mapped.data()), total);
+		}
+		block.free();
+		return slices;
+	}
+
+	/**
+	 * 26.1.2 C3: RING_BUFFER 模式材质块上传——MC DynamicUniformStorage 环形 UBO（复用 MC 原生机制，但每帧有 fence 同步点）。
+	 */
+	private GpuBufferSlice[] uploadMaterialBlocksRing(CommandEncoder encoder) {
+		if (materialStorage == null) {
+			materialStorage = new DynamicUniformStorage<>("Flywheel Material Blocks", FlwPipelines.MATERIAL_BLOCK_SIZE, 16);
+		}
+
+		// 环形 UBO 轮转到下一帧条目，再写入本帧全部材质块（mapBuffer 直写，须在 createRenderPass 之前）
+		materialStorage.endFrame();
+		var materialBlocks = new MaterialBlock[draws.size()];
+		for (int i = 0; i < draws.size(); i++) {
+			var drawCall = draws.get(i);
+			materialBlocks[i] = new MaterialBlock(
+					MaterialEncoder.packUberShader(drawCall.material()),
+					MaterialEncoder.packProperties(drawCall.material()),
+					0, // _flw_baseInstance（每 instancer 独立 buffer，恒 0）
+					drawCall.mesh().baseVertex()); // _flw_baseVertex
+		}
+		return materialStorage.writeUniforms(materialBlocks);
+	}
+
+	private static void writeMaterialBlock(long ptr, InstancedDraw drawCall) {
+		int packedFogAndCutout = MaterialEncoder.packUberShader(drawCall.material());
+		int packedMaterialProperties = MaterialEncoder.packProperties(drawCall.material());
+		MemoryUtil.memPutInt(ptr, packedFogAndCutout);
+		MemoryUtil.memPutInt(ptr + 4, packedMaterialProperties);
+		MemoryUtil.memPutInt(ptr + 8, 0); // _flw_baseInstance（每 instancer 独立 buffer，恒 0）
+		MemoryUtil.memPutInt(ptr + 12, drawCall.mesh()
+				.baseVertex()); // _flw_baseVertex
+		// embedded 矩阵（mat4/mat3 @16）：FLW_EMBEDDED 未用，保持 0（block.clear() 已清零）
+	}
+
+	private static long alignTo(long size, int alignment) {
+		return (size + alignment - 1) / alignment * alignment;
+	}
+
 	private static void bindTextures(RenderPass pass, Material material) {
 		var samplerCache = RenderSystem.getSamplerCache();
 		var gameRenderer = Minecraft.getInstance()
@@ -231,7 +314,14 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		programs.release();
 		light.delete();
 
-		materialStorage.close();
+		if (materialBuffer != null) {
+			materialBuffer.close();
+			materialBuffer = null;
+		}
+		if (materialStorage != null) {
+			materialStorage.close();
+			materialStorage = null;
+		}
 
 		super.delete();
 	}

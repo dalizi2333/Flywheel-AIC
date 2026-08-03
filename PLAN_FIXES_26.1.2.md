@@ -31,7 +31,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 8 | runClient 黑屏修复（主渲染目标全黑）+ InternalVertex 崩溃 | ✅ 已完成 | 2b79c9a8 |
 | 9 | C13 + C4 实例/存储层 mapBuffer 零拷贝上传 | ✅ 已完成（全库上传点统一 mapBuffer 零拷贝；C13 现成 TODO 关闭） | 待提交 |
 | 10 | C8 程序编译委托 | ✅ 已完成（随 C9：FlwPipelines 用 precompilePipeline；GL 程序路径仅 OIT/indirect，D1 保留） | 随 C9 |
-| 11 | C3 uniform 体系委托（std140 + 材质块环形 UBO） | ✅ 已完成（全局 UBO 改用 Std140Builder/Std140SizeCalculator；per-draw 材质块迁 DynamicUniformStorage） | 待提交 |
+| 11 | C3 uniform 体系委托（std140 + 材质块上传配置项） | ✅ 已完成（全局 UBO 改用 Std140Builder/Std140SizeCalculator；材质块上传做成配置项 `materialUploadMode`，默认 BUFFER 无 fence，可选 RING_BUFFER 环形 UBO） | 待提交 |
 | 12 | C6 采样器委托 | ✅ 已完成（随 C9：instancing 路径 SamplerCache + bindTexture；TextureBinder 仅 indirect/D1 保留） | 随 C9 |
 
 验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证：绘制链路已通**（2026-08-03 runClient 实证：draws=1、instances=12、零编译错误、零 fallback，齿轮 visual 可渲染并旋转）；**光照质量缺陷已修复**（b8a6c8ef：26.1.2 BLOCK 顶点格式移除 NORMAL 导致法线读成垃圾，MeshEmitter 补自定义含 NORMAL 格式；57f28eb1：视角摇晃/传送门/晕眩乘进 GameRenderer 局部投影不再传参，捕获最终投影）——runClient 实测（Sodium/Iris 同载）`/flywheel debug shader diffuse/normals` 世界固定、视角摇晃无相对位移，“渲染正确”验收达成，见第 9 节。
@@ -181,7 +181,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 1-4 已完成（见落地状态表）。后续按 C 组依赖链推进：
 
 5. **C9 原型验证**（OIT pass 拆分 + RenderPipeline 实例驻留）——C 组总前置 ✅ 已完成（b8a6c8ef 光照 + 57f28eb1 视角矩阵后验收达成）
-6. **C9 → C4+C8+C13 → C3/C6**（按依赖链：C3/C6 → C9 → C4+C8 → C13）——**C4/C8/C13 已完成**（2026-08-03）：C4/C8 委托主体随 C9 落地，本批补上 C13 与 C4 的 **mapBuffer 持久映射零拷贝**（全库上传点统一 mapBuffer 直写，C13 现成 TODO 关闭）；C8 用 precompilePipeline 确认完成，GL 程序路径仅 OIT/indirect（D1 保留）。**C3/C6 已完成**（2026-08-03）：C3 全局 UBO（frame/options/player/level）改用 **Std140Builder/Std140SizeCalculator**（顺带修复手算 SIZE 低估：LevelUniforms 112→116 潜在越界），per-draw 材质块 `_FlwMaterialUniforms` 迁 **DynamicUniformStorage** 环形 UBO（移除手动对齐）；C6 确认 instancing 路径已用 SamplerCache + bindTexture（随 C9），TextureBinder 仅 indirect/D1 保留。**下一批：C10/C12**（C10 OIT 保持裸 GL，DSA 已修复 e5f11cf7；C12 EngineImpl 渲染调度 FrameGraph pass 化）
+6. **C9 → C4+C8+C13 → C3/C6**（按依赖链：C3/C6 → C9 → C4+C8 → C13）——**C4/C8/C13 已完成**（2026-08-03）：C4/C8 委托主体随 C9 落地，本批补上 C13 与 C4 的 **mapBuffer 持久映射零拷贝**（全库上传点统一 mapBuffer 直写，C13 现成 TODO 关闭）；C8 用 precompilePipeline 确认完成，GL 程序路径仅 OIT/indirect（D1 保留）。**C3/C6 已完成**（2026-08-03）：C3 全局 UBO（frame/options/player/level）改用 **Std140Builder/Std140SizeCalculator**（顺带修复手算 SIZE 低估：LevelUniforms 112→116 潜在越界）；材质块上传改用 **配置项 `materialUploadMode`**（默认 BUFFER=单 buffer mapBuffer 无 fence，low 帧更稳；可选 RING_BUFFER=DynamicUniformStorage 环形 UBO，复用 MC 原生机制但每帧有 fence 同步点——实测默认 RING_BUFFER 会拉低 low 帧，故默认改回 BUFFER 并保留 RING_BUFFER 选项）；C6 确认 instancing 路径已用 SamplerCache + bindTexture（随 C9），TextureBinder 仅 indirect/D1 保留。**下一批：C10/C12**（C10 OIT 保持裸 GL，DSA 已修复 e5f11cf7；C12 EngineImpl 渲染调度 FrameGraph pass 化）
 7. C 组落地后恢复 runClient 闭环：testModelMod 进世界渲染验证 + A7 实体跳过/生命周期运行时验证（含 Sodium/Iris 同载）✅ 已恢复（C9 验收达成后齿轮渲染实测通过，A7 的 afterEntities 事件随齿轮绘制隐式验证）
 
 每步独立提交（AGENTS.md 工作流规则：迁移/改动按模块分批，每步独立提交）；改动渲染路径或 mixin 后必须跑 `:neoforge:runTest` + `:neoforge:runTestCompat` 双审计。

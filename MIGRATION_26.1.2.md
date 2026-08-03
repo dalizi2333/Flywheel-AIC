@@ -109,7 +109,7 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 |---|---|---|---|
 | C1 | RecyclingPoseStack | `PoseStack` 空壳化（内置 Pose 复用） | 确认 |
 | C2 | TransformStack | `PoseTransformStack` 已包装 PoseStack | 已委托 |
-| C3 | uniform/*（Uniforms/UniformWriter/UniformBuffer/FrameUniforms/LevelUniforms/FogUniforms/PlayerUniforms） | `DynamicUniforms`+`DynamicUniformStorage`（环形 UBO）+`Std140Builder`+`Std140SizeCalculator` | ✅ 已完成（2026-08-03：全局 UBO 改用 Std140Builder/Std140SizeCalculator；per-draw 材质块迁 DynamicUniformStorage 环形 UBO；全局单块 UBO 保留 UniformBuffer 架构，环形缓冲仅用于 per-draw） |
+| C3 | uniform/*（Uniforms/UniformWriter/UniformBuffer/FrameUniforms/LevelUniforms/FogUniforms/PlayerUniforms） | `DynamicUniforms`+`DynamicUniformStorage`（环形 UBO）+`Std140Builder`+`Std140SizeCalculator` | ✅ 已完成（2026-08-03：全局 UBO 改用 Std140Builder/Std140SizeCalculator；材质块上传做成配置项 `materialUploadMode`，默认 BUFFER=单 buffer 无 fence，可选 RING_BUFFER=DynamicUniformStorage 环形 UBO） |
 | C4 | GlBuffer/GlBufferType（存储层） | `GpuDevice.createBuffer`（persistent mapping）+`CommandEncoder.mapBuffer/writeToBuffer` | ✅ 已完成（2026-08-03：存储层上传统一 mapBuffer 持久映射零拷贝；GlBuffer 仅 indirect/D1 保留） |
 | C5 | GlTexture | `GpuDevice.createTexture` + `CommandEncoder.writeToTexture` | 确认 |
 | C6 | Samplers（Pipeline 路径）/TextureBinder | `SamplerCache` + `RenderPass.bindTexture(name, view, sampler)` 命名绑定 | ✅ 已完成（随 C9：instancing 路径用 SamplerCache + bindTexture；GL 路径 TextureBinder/Samplers 仅 indirect/D1 保留） |

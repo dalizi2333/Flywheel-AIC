@@ -112,15 +112,24 @@ public class NeoForgeFlwConfig implements FlwConfig {
 
 	public static class NeoForgeBackendConfig implements BackendConfig {
 		public final ModConfigSpec.EnumValue<LightSmoothness> lightSmoothness;
+		public final ModConfigSpec.EnumValue<BackendConfig.MaterialUploadMode> materialUploadMode;
 
 		public NeoForgeBackendConfig(ModConfigSpec.Builder builder) {
 			lightSmoothness = builder.comment("How smooth Flywheel's shader-based lighting should be. May have a large performance impact.")
 					.defineEnum("lightSmoothness", LightSmoothness.SMOOTH);
+
+			materialUploadMode = builder.comment("How per-draw material blocks are uploaded. BUFFER = single persistent buffer + mapBuffer (no fence sync, better low-frame time, default). RING_BUFFER = MC DynamicUniformStorage ring UBO (reuses MC native mechanism, but has a per-frame GPU fence sync point).")
+					.defineEnum("materialUploadMode", BackendConfig.MaterialUploadMode.BUFFER);
 		}
 
 		@Override
 		public LightSmoothness lightSmoothness() {
 			return lightSmoothness.get();
+		}
+
+		@Override
+		public BackendConfig.MaterialUploadMode materialUploadMode() {
+			return materialUploadMode.get();
 		}
 	}
 }
