@@ -36,6 +36,7 @@ import dev.engine_room.flywheel.impl.visual.TickableVisualContextImpl;
 import dev.engine_room.flywheel.impl.visualization.storage.BlockEntityStorage;
 import dev.engine_room.flywheel.impl.visualization.storage.EffectStorage;
 import dev.engine_room.flywheel.impl.visualization.storage.EntityStorage;
+import dev.engine_room.flywheel.lib.util.LevelAttached;
 import dev.engine_room.flywheel.lib.task.IfElsePlan;
 import dev.engine_room.flywheel.lib.task.MapContextPlan;
 import dev.engine_room.flywheel.lib.task.NestedPlan;
@@ -60,6 +61,9 @@ import net.neoforged.neoforge.attachment.AttachmentType;
 public class VisualizationManagerImpl implements VisualizationManager {
 	/** C11: level 上存储 manager 的附件类型（NeoForge AttachmentHolder）。 */
 	private static final AttachmentType<VisualizationManagerImpl> ATTACHMENT = FlwImplXplat.INSTANCE.visualizationManagerAttachment();
+
+	/** R5B: 非 Level 自定义 level 的 manager 兜底存储（Level 走上方 attachment）。 */
+	private static final LevelAttached<VisualizationManagerImpl> MANAGERS = new LevelAttached<>(VisualizationManagerImpl::new, VisualizationManagerImpl::delete);
 
 	private final TaskExecutorImpl taskExecutor;
 	private final DistanceUpdateLimiterImpl frameLimiter;
@@ -191,7 +195,10 @@ public class VisualizationManagerImpl implements VisualizationManager {
 			return null;
 		}
 
-		return ((Level) level).getData(ATTACHMENT);
+		if (level instanceof Level l) {
+			return l.getData(ATTACHMENT);
+		}
+		return MANAGERS.get(level);
 	}
 
 	public static VisualizationManagerImpl getOrThrow(@Nullable LevelAccessor level) {
@@ -199,7 +206,10 @@ public class VisualizationManagerImpl implements VisualizationManager {
 			throw new IllegalStateException("Cannot retrieve visualization manager when visualization is not supported by level '" + level + "'!");
 		}
 
-		return ((Level) level).getData(ATTACHMENT);
+		if (level instanceof Level l) {
+			return l.getData(ATTACHMENT);
+		}
+		return MANAGERS.get(level);
 	}
 
 	/**
@@ -218,6 +228,9 @@ public class VisualizationManagerImpl implements VisualizationManager {
 			if (old != null) {
 				old.delete();
 			}
+		} else {
+			// R5B: 非 Level 走自研兜底 map，removalListener 触发 delete()
+			MANAGERS.remove(level);
 		}
 	}
 
@@ -230,6 +243,8 @@ public class VisualizationManagerImpl implements VisualizationManager {
 				old.delete();
 			}
 		}
+		// R5B: 非 Level 兜底 map 全量清（removalListener 逐个触发 delete）
+		MANAGERS.reset();
 	}
 
 	@Override
