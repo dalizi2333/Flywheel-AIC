@@ -1,7 +1,7 @@
 // uniforms.glsl - Includes common uniforms.
 
-#include "flywheel:internal/uniforms/frame.glsl"
-#include "flywheel:internal/uniforms/fog.glsl"
-#include "flywheel:internal/uniforms/options.glsl"
-#include "flywheel:internal/uniforms/player.glsl"
-#include "flywheel:internal/uniforms/level.glsl"
+#moj_import <flywheel:internal/uniforms/frame.glsl>
+#moj_import <flywheel:internal/uniforms/fog.glsl>
+#moj_import <flywheel:internal/uniforms/options.glsl>
+#moj_import <flywheel:internal/uniforms/player.glsl>
+#moj_import <flywheel:internal/uniforms/level.glsl>

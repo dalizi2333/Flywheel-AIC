@@ -1,5 +1,5 @@
-#include "flywheel:api/material.glsl"
-#include "flywheel:api/common.glsl"
+#moj_import <flywheel:api/material.glsl>
+#moj_import <flywheel:api/common.glsl>
 
 /*const*/ vec4 flw_vertexPos;
 /*const*/ vec4 flw_vertexColor;

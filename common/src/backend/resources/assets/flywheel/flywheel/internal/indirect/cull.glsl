@@ -1,8 +1,8 @@
-#include "flywheel:internal/indirect/buffer_bindings.glsl"
-#include "flywheel:internal/indirect/model_descriptor.glsl"
-#include "flywheel:internal/uniforms/uniforms.glsl"
-#include "flywheel:util/matrix.glsl"
-#include "flywheel:internal/indirect/matrices.glsl"
+#moj_import <flywheel:internal/indirect/buffer_bindings.glsl>
+#moj_import <flywheel:internal/indirect/model_descriptor.glsl>
+#moj_import <flywheel:internal/uniforms/uniforms.glsl>
+#moj_import <flywheel:util/matrix.glsl>
+#moj_import <flywheel:internal/indirect/matrices.glsl>
 
 layout(local_size_x = 32) in;
 

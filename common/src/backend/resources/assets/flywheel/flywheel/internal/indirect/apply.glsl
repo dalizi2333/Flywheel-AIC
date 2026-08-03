@@ -1,6 +1,6 @@
-#include "flywheel:internal/indirect/buffer_bindings.glsl"
-#include "flywheel:internal/indirect/draw_command.glsl"
-#include "flywheel:internal/indirect/model_descriptor.glsl"
+#moj_import <flywheel:internal/indirect/buffer_bindings.glsl>
+#moj_import <flywheel:internal/indirect/draw_command.glsl>
+#moj_import <flywheel:internal/indirect/model_descriptor.glsl>
 
 layout(local_size_x = _FLW_SUBGROUP_SIZE) in;
 

@@ -1,4 +1,4 @@
-#include "flywheel:internal/light_lut.glsl"
+#moj_import <flywheel:internal/light_lut.glsl>
 
 // 26.1.2 C 组: 光照 texel buffer 统一 R8I（1 字节/texel），每个 uint32 由 4 个
 // 8bit 分量位组装（掩码去符号位后移位拼接）。
