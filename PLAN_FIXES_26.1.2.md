@@ -70,11 +70,44 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验证**：runClient 进世界 `draws=1 instancers=1 totalInstances=12`，零编译错误、零 fallback；盔甲架被齿轮 visual 替换并正常旋转（testModelMod 设计：`SimpleEntityVisualizer` 默认 `skipVanillaRender=true`，接管所有盔甲架为齿轮，属预期）；`:common:test` + 双审计全过。
 
-**遗留**：① ~~齿轮光照质量缺陷~~ **已修复**（b8a6c8ef：根因为 26.1.2 `DefaultVertexFormat.BLOCK` 移除 NORMAL 元素且 BufferBuilder 仅在 ENTITY 格式下写法线，`blockVerticesToMesh` 复制 31 字节把下一顶点 Position 读成法线——MeshEmitter 改用含 NORMAL 的自定义格式，布局与 NoOverlayVertexView 31B 前缀一致；顺带修复视角摇晃位移 57f28eb1：26.1.2 相机后处理乘进 GameRenderer 局部投影不再传参，捕获最终投影）。runClient 实测光照世界固定、无相对位移，C9“渲染正确”验收达成，交接文档已移除；② indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用）；③ OIT/crumbling 未委托（C10 范围）。
+**遗留**：① ~~齿轮光照质量缺陷~~ **已修复**（b8a6c8ef：根因为 26.1.2 `DefaultVertexFormat.BLOCK` 移除 NORMAL 元素且 BufferBuilder 仅在 ENTITY 格式下写法线，`blockVerticesToMesh` 复制 31 字节把下一顶点 Position 读成法线——MeshEmitter 改用含 NORMAL 的自定义格式，布局与 NoOverlayVertexView 31B 前缀一致；顺带修复视角摇晃位移 57f28eb1：26.1.2 相机后处理乘进 GameRenderer 局部投影不再传参，捕获最终投影）。runClient 实测光照世界固定、无相对位移，C9“渲染正确”验收达成，交接文档已移除；② indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用，性能动机见第 11 节）；③ OIT/crumbling 未委托（C10 范围）。
 
-### 5. testModelMod runClient 渲染验证接线 ⚠️ 26.1.2 进世界崩溃（预期内，待 C 组）
+### 10. 齿轮/测试模型昼夜全亮修复（bufferModel 烘焙光照恒全亮）✅ 已完成
 
-**现状**：`neoforge/src/testModelMod` 物品驱动渲染验证 mod（右键生成盔甲架 → `TestModelVisual` 以 `InstanceTypes.TRANSFORMED` 渲染旋转齿轮 PartialModel，每 100 tick 输出 fps/visualCount 诊断日志）；runClient 已接线（compatMain sourceSet + `flywheel.testmodelmod.render=true`，Sodium/Iris 同载）。**1.21.1（1.21.1/dev-testModel 分支）验证渲染功能基本正常**；26.1.2 进世界即崩，属 C 组未完成的预期状态（见“C 组委托”节）。
+**症状**：testModelMod 齿轮渲染光照恒全亮，昼夜无变化。问题在 C7 分支拉出前（dev-aic 基线）即存在，此前未按昼夜场景测过。1.21.1 基线分支（1.21.1/dev-testModel）实测光照正常，确认为迁移侧缺陷。
+
+**诊断证据**（`/flywheel debug shader`）：LIGHT_LEVEL 恒黄（flw_fragLight 恒 (15,15)）、LIGHT_COLOR 纯白、`lightSections on` 无盒子（TRANSFORMED 实例不走 smooth light LUT，属预期）。
+
+**根因**：26.1.2 删除 `BakedModel`，`BakedModelBufferer.bufferModel` 改为从 `QuadCollection` 直接提取 quad 并以 `new QuadInstance()` 输出——MC 的 `QuadInstance.lightCoords0..3` 默认值为 15728880（FULL_BRIGHT），迁移时未显式设置光照（1.21.1 该路径经 `ModelBlockRenderer.tesselateBlock` 从 level getter 烘焙光照，无 level 时为 FULL_DARK 虚拟 getter → 0）。全亮光照被烘焙进 mesh 顶点 UV2，shader 侧 `flw_vertexLight = max(实例光照, 顶点光照)` 恒为全亮，实例每帧经 `computePackedLight` 设置的动态光照被覆盖。
+
+**修复**：[BakedModelBufferer.bufferModel](neoforge/src/lib/java/dev/engine_room/flywheel/lib/model/baked/BakedModelBufferer.java) 输出 quad 前显式 `instance.setLightCoords(LightCoordsUtil.pack(getBrightness(BLOCK), getBrightness(SKY)))`，从 level getter 取值（无 level → FULL_DARK → 0，与 1.21.1 语义一致）。
+
+**验证**：runClient（Sodium/Iris 同载）进世界，`/time set day` → `/time set midnight` 齿轮光照随昼夜正常变化（用户实测确认，2026-08-03）。
+
+### 11. 已知性能劣化：instancing 路径实例 texel 字节解码 ⏸️ 暂缓（待 C12/indirect 迁移）
+
+**症状**：26.1.2 测试场景（testModelMod 齿轮）渲染性能较 1.21.1 基线可感知偏低（2026-08-03 用户反馈）。第 10 节光照修复本身不引入逐帧开销（仅烘焙期一次性数据变化），劣化在 dev-aic 基线即存在。
+
+**结构性原因（两层叠加）**：
+
+1. **后端切换（主因）**：1.21.1 DEFAULT 选中 indirect 后端（实例数据 SSBO 直读，shader 按 uint 数组每分量一条 load）；26.1.2 indirect 未迁移 RenderPipeline（`supported=false`，见第 9 节根因链 2），DEFAULT 回退 instancing。
+2. **texel buffer 字节级解码（叠加）**：[BufferTextureInstanceComponent](common/src/backend/java/dev/engine_room/flywheel/backend/compile/component/BufferTextureInstanceComponent.java) 把实例数据打包为 RED8I（1 字节/texel），vertex shader 每实例逐字节 `texelFetch`（TRANSFORMED 76 字节 = 76 次 fetch + 19 次位组装）；1.21.1 同名组件用 RGBA32UI，16 字节一次 fetch（76 字节 = 5 次）——shader 指令量约 15 倍差距。
+
+**优化空间排查（全部撞墙，2026-08-03）**：
+
+| 方案 | 结论 |
+|---|---|
+| 更宽 texel 格式（RGBA32I/RGBA16I） | MC 26.1.2 `TextureFormat` 枚举仅 6 种（RGBA8/RED8/RED8I/depth 系），无宽整数格式 |
+| RGBA8 归一化采样器读整数 | 归一化格式配整数采样器为 GLSL 未定义行为 |
+| SSBO 直读 | `UniformType` 仅 UNIFORM_BUFFER/TEXEL_BUFFER（源码注解：SSBO may be added，MC 自身未加） |
+| 绑定时绕过声明格式 | `GlCommandEncoder` 每帧按声明格式 `glTexBuffer` 重绑，无稳定注入点 |
+| UBO 装实例数据 | 受 UBO 尺寸上限约束（千实例级），需自研分配管理，工作量≈小半个 C12 |
+
+**结论**：暂缓。解法依赖已排期两项：C12（EngineImpl 渲染调度 FrameGraph pass 化）与 indirect 后端迁移 RenderPipeline（第 9 节遗留②），后者 SSBO 直读结构才是 1.21.1 性能水位。量化方法：同场景 `/flywheel backend` 切 INSTANCING vs OFF 对比（OFF = 纯 vanilla/Sodium 渲染基线）。
+
+### 5. testModelMod runClient 渲染验证接线 ✅ 已完成
+
+**现状**：`neoforge/src/testModelMod` 物品驱动渲染验证 mod（右键生成盔甲架 → `TestModelVisual` 以 `InstanceTypes.TRANSFORMED` 渲染旋转齿轮 PartialModel，每 100 tick 输出 fps/visualCount 诊断日志）；runClient 已接线（compatMain sourceSet + `flywheel.testmodelmod.render=true`，Sodium/Iris 同载）。**1.21.1（1.21.1/dev-testModel 分支）与 26.1.2 均已进世界验证渲染正常**（26.1.2 进世界崩溃随 C 组落地解除：OitFramebuffer DSA 反射修复 e5f11cf7；昼夜光照修复见第 10 节）。历史崩溃根因记录如下（C10 范畴，已修复）。
 
 **崩溃根因（已源码坐实，C10 范畴）**：26.1.2 将 `GpuDevice` 从接口改为 wrapper 具体类——`RenderSystem.getDevice()` 返回 wrapper，`private final GpuDeviceBackend backend` 字段持有真正的 `GlDevice`（package-private，`GpuDeviceBackend` 接口本身无 `directStateAccess`）。[OitFramebuffer.java](common/src/backend/java/dev/engine_room/flywheel/backend/engine/indirect/OitFramebuffer.java) 的反射 `RenderSystem.getDevice().getClass().getDeclaredMethod("directStateAccess")` 在 wrapper 类上查找 → `NoSuchMethodException: com.mojang.blaze3d.systems.GpuDevice.directStateAccess()`。`IndirectDrawManager.<init>` `new OitFramebuffer(...)` 触发 `<clinit>`，engine 创建即崩（进世界首个 light update 经 `VisualizationManagerImpl.lateInit` 创建 engine），与世界内容无关。崩溃报告：`neoforge/run/crash-reports/crash-2026-08-02_20.07.30-client.txt`、`crash-2026-08-02_20.23.33-client.txt`。其余 blaze3d 内部接触点（`GlTextureView` 强转）在 26.1.2 仍成立（public 具体类），此反射假设是唯一已爆点。
 

@@ -18,7 +18,9 @@ import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.resources.model.geometry.QuadCollection;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -40,10 +42,19 @@ final class BakedModelBufferer {
 
 		emitters.prepare(blockMaterialFunction);
 
+		// 26.1.2: QuadInstance 光照默认全亮（15728880），须显式从 level getter 取值，
+		// 对齐 1.21.1 的 tesselateBlock 语义（无 level 时为 FULL_DARK 的 0）。
+		// 否则全亮光照被烘焙进 mesh 顶点，shader 侧 max(实例光照, 顶点光照) 恒为全亮，
+		// 实例每帧设置的动态光照被覆盖（昼夜不变化）。
+		QuadInstance instance = new QuadInstance();
+		instance.setLightCoords(LightCoordsUtil.pack(
+				level.getBrightness(LightLayer.BLOCK, pos),
+				level.getBrightness(LightLayer.SKY, pos)));
+
 		for (BakedQuad quad : quads.getAll()) {
 			NeoforgeMeshEmitter emitter = emitters.getEmitter(quad.materialInfo().layer());
 			emitter.prepareForModelLayer(true);
-			emitter.put(0, 0, 0, quad, new QuadInstance());
+			emitter.put(0, 0, 0, quad, instance);
 		}
 
 		return emitters.end();
