@@ -34,13 +34,13 @@ versionRange = "${neoforge_version_range}"
 side = "CLIENT"
 
 [[dependencies.${ flywheel_id }]]
-modId = "embeddium"
+modId = "sodium"
 type = "optional"
-versionRange = "[0.3.25,)"
+versionRange = "[0.9.1,)"
 side = "CLIENT"
 
 [[dependencies.${ flywheel_id }]]
-modId = "sodium"
+modId = "iris"
 type = "optional"
-versionRange = "[0.6.0-beta.2,)"
+versionRange = "[1.11.0,)"
 side = "CLIENT"
