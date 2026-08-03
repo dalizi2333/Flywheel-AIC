@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.systems.CommandEncoder;
@@ -13,7 +14,6 @@ import dev.engine_room.flywheel.api.instance.Instance;
 import dev.engine_room.flywheel.api.instance.InstanceWriter;
 import dev.engine_room.flywheel.backend.engine.BaseInstancer;
 import dev.engine_room.flywheel.backend.engine.InstancerKey;
-import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 
 public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 	private final int instanceStride;
@@ -47,30 +47,23 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 
 		int byteSize = instanceStride * instances.size();
 		if (needsToGrow(byteSize)) {
-			// TODO: Should this memory block be persistent?
-			var temp = MemoryBlock.malloc(increaseSize(byteSize));
+			// 26.1.2 C13: 利用 MC 持久映射，mapBuffer 直接写入 GPU 内存（零拷贝），无需临时 malloc。
+			if (vbo == null || vbo.size() < byteSize) {
+				if (vbo != null) {
+					vbo.close();
+				}
+				vbo = RenderSystem.getDevice()
+						.createBuffer(() -> "flw_instances", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, increaseSize(byteSize));
+			}
 
-			writeAll(temp.ptr());
-
-			uploadGpu(encoder, temp);
-
-			temp.free();
+			try (var mapped = encoder.mapBuffer(vbo, false, true)) {
+				writeAll(MemoryUtil.memAddress(mapped.data()));
+			}
 		} else {
 			writeChanged(encoder);
 		}
 
 		changed.clear();
-	}
-
-	private void uploadGpu(CommandEncoder encoder, MemoryBlock block) {
-		if (vbo == null || vbo.size() < block.size()) {
-			if (vbo != null) {
-				vbo.close();
-			}
-			vbo = RenderSystem.getDevice()
-					.createBuffer(() -> "flw_instances", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, block.size());
-		}
-		encoder.writeToBuffer(vbo.slice(), block.asBuffer());
 	}
 
 	private void writeChanged(CommandEncoder encoder) {
@@ -80,16 +73,14 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 				return;
 			}
 			int actualEnd = Math.min(endInclusive, instances.size() - 1);
-			var temp = MemoryBlock.malloc((long) instanceStride * (actualEnd - startInclusive + 1));
-			long ptr = temp.ptr();
-			for (int i = startInclusive; i <= actualEnd; i++) {
-				writer.write(ptr, instances.get(i));
-				ptr += instanceStride;
+			long spanSize = (long) instanceStride * (actualEnd - startInclusive + 1);
+			try (var mapped = encoder.mapBuffer(vbo.slice((long) startInclusive * instanceStride, spanSize), false, true)) {
+				long ptr = MemoryUtil.memAddress(mapped.data());
+				for (int i = startInclusive; i <= actualEnd; i++) {
+					writer.write(ptr, instances.get(i));
+					ptr += instanceStride;
+				}
 			}
-
-			encoder.writeToBuffer(vbo.slice((long) startInclusive * instanceStride, temp.size()), temp.asBuffer());
-
-			temp.free();
 		});
 	}
 

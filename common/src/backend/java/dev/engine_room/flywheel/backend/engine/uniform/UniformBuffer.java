@@ -2,6 +2,7 @@ package dev.engine_room.flywheel.backend.engine.uniform;
 
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
@@ -51,7 +52,10 @@ public class UniformBuffer {
 		}
 
 		if (needsUpload) {
-			encoder.writeToBuffer(gpuBuffer.slice(), clientBuffer.asBuffer());
+			// 26.1.2 C4: mapBuffer 持久映射直写，零拷贝。
+			try (var mapped = encoder.mapBuffer(gpuBuffer, false, true)) {
+				MemoryUtil.memCopy(clientBuffer.ptr(), MemoryUtil.memAddress(mapped.data()), clientBuffer.size());
+			}
 			needsUpload = false;
 		}
 

@@ -232,7 +232,10 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			i++;
 		}
 
-		encoder.writeToBuffer(materialBuffer.slice(0, total), block.asBuffer());
+		// 26.1.2 C4: mapBuffer 持久映射直写，零拷贝。
+		try (var mapped = encoder.mapBuffer(materialBuffer, false, true)) {
+			MemoryUtil.memCopy(block.ptr(), MemoryUtil.memAddress(mapped.data()), total);
+		}
 		block.free();
 		return slices;
 	}

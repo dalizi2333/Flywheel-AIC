@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.systems.CommandEncoder;
@@ -137,7 +138,7 @@ public class MeshPool {
 		vbo.upload(vertexBlock);
 
 		if (encoder != null) {
-			// 26.1.2 C 组: 同步维护 GpuBuffer 副本（RenderPipeline 委托路径）
+			// 26.1.2 C4: 同步维护 GpuBuffer 副本（RenderPipeline 委托路径），mapBuffer 持久映射直写零拷贝
 			if (gpuVbo == null || gpuVbo.size() < vertexBlock.size()) {
 				if (gpuVbo != null) {
 					gpuVbo.close();
@@ -145,7 +146,9 @@ public class MeshPool {
 				gpuVbo = RenderSystem.getDevice()
 						.createBuffer(() -> "flw_mesh_pool", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, vertexBlock.size());
 			}
-			encoder.writeToBuffer(gpuVbo.slice(), vertexBlock.asBuffer());
+			try (var mapped = encoder.mapBuffer(gpuVbo, false, true)) {
+				MemoryUtil.memCopy(vertexBlock.ptr(), MemoryUtil.memAddress(mapped.data()), vertexBlock.size());
+			}
 		}
 
 		vertexBlock.free();

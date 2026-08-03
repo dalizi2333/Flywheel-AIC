@@ -1,6 +1,7 @@
 package dev.engine_room.flywheel.backend.engine;
 
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.systems.CommandEncoder;
@@ -91,7 +92,7 @@ public class IndexPool {
 		ebo.upload(indexBlock);
 
 		if (encoder != null) {
-			// 26.1.2 C 组: 同步维护 GpuBuffer 副本（RenderPipeline 委托路径）
+			// 26.1.2 C4: 同步维护 GpuBuffer 副本（RenderPipeline 委托路径），mapBuffer 持久映射直写零拷贝
 			if (gpuEbo == null || gpuEbo.size() < indexBlock.size()) {
 				if (gpuEbo != null) {
 					gpuEbo.close();
@@ -99,7 +100,9 @@ public class IndexPool {
 				gpuEbo = RenderSystem.getDevice()
 						.createBuffer(() -> "flw_index_pool", GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, indexBlock.size());
 			}
-			encoder.writeToBuffer(gpuEbo.slice(), indexBlock.asBuffer());
+			try (var mapped = encoder.mapBuffer(gpuEbo, false, true)) {
+				MemoryUtil.memCopy(indexBlock.ptr(), MemoryUtil.memAddress(mapped.data()), indexBlock.size());
+			}
 		}
 
 		indexBlock.free();

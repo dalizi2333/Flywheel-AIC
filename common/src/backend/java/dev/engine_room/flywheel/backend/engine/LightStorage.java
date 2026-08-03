@@ -256,14 +256,17 @@ public class LightStorage implements Effect {
 	}
 
 	/**
-	 * 26.1.2 C 组: 上传变更的 sections 到 GpuBuffer（RenderPipeline 委托路径）。
+	 * 26.1.2 C4: 上传变更的 sections 到 GpuBuffer（RenderPipeline 委托路径），mapBuffer 持久映射直写零拷贝。
 	 */
 	public void upload(GpuBuffer buffer, CommandEncoder encoder) {
 		if (changed.isEmpty()) {
 			return;
 		}
 
-		encoder.writeToBuffer(buffer.slice(), MemoryUtil.memByteBuffer(arena.indexToPointer(0), arena.capacity() * SECTION_SIZE_BYTES));
+		long size = (long) arena.capacity() * SECTION_SIZE_BYTES;
+		try (var mapped = encoder.mapBuffer(buffer, false, true)) {
+			MemoryUtil.memCopy(arena.indexToPointer(0), MemoryUtil.memAddress(mapped.data()), size);
+		}
 		changed.clear();
 	}
 

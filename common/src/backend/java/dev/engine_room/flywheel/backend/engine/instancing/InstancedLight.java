@@ -72,7 +72,10 @@ public class InstancedLight {
 				this.lut = RenderSystem.getDevice()
 						.createBuffer(() -> "flw_light_lut", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, up.size());
 			}
-			encoder.writeToBuffer(this.lut.slice(), up.asBuffer());
+			// 26.1.2 C4: mapBuffer 持久映射直写，零拷贝。
+			try (var mapped = encoder.mapBuffer(this.lut, false, true)) {
+				MemoryUtil.memCopy(up.ptr(), MemoryUtil.memAddress(mapped.data()), up.size());
+			}
 
 			up.free();
 		}
@@ -84,10 +87,10 @@ public class InstancedLight {
 	private static GpuBuffer createZeroBuffer(CommandEncoder encoder, String label) {
 		var buffer = RenderSystem.getDevice()
 				.createBuffer(() -> label, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, Integer.BYTES);
-		var zero = MemoryBlock.malloc(Integer.BYTES);
-		zero.clear();
-		encoder.writeToBuffer(buffer.slice(), zero.asBuffer());
-		zero.free();
+		// 26.1.2 C4: mapBuffer 持久映射直写，零拷贝。
+		try (var mapped = encoder.mapBuffer(buffer, false, true)) {
+			MemoryUtil.memSet(MemoryUtil.memAddress(mapped.data()), 0, Integer.BYTES);
+		}
 		return buffer;
 	}
 

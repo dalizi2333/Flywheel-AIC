@@ -110,16 +110,16 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 | C1 | RecyclingPoseStack | `PoseStack` 空壳化（内置 Pose 复用） | 确认 |
 | C2 | TransformStack | `PoseTransformStack` 已包装 PoseStack | 已委托 |
 | C3 | uniform/*（Uniforms/UniformWriter/UniformBuffer/FrameUniforms/LevelUniforms/FogUniforms/PlayerUniforms） | `DynamicUniforms`+`DynamicUniformStorage`（环形 UBO）+`Std140Builder`+`Std140SizeCalculator` | 确认 |
-| C4 | GlBuffer/GlBufferType（存储层） | `GpuDevice.createBuffer`（persistent mapping）+`CommandEncoder.mapBuffer/writeToBuffer` | 确认 |
+| C4 | GlBuffer/GlBufferType（存储层） | `GpuDevice.createBuffer`（persistent mapping）+`CommandEncoder.mapBuffer/writeToBuffer` | ✅ 已完成（2026-08-03：存储层上传统一 mapBuffer 持久映射零拷贝；GlBuffer 仅 indirect/D1 保留） |
 | C5 | GlTexture | `GpuDevice.createTexture` + `CommandEncoder.writeToTexture` | 确认 |
 | C6 | Samplers（Pipeline 路径）/TextureBinder | `SamplerCache` + `RenderPass.bindTexture(name, view, sampler)` 命名绑定 | 确认 |
 | C7 | ShaderSources（加载/import/循环检测） | `GlslPreprocessor`（moj_import/#version/defines/#line） | 确认（保留 SourceComponent DSL） |
-| C8 | ProgramLinker/ShaderCache | `GlDevice` 的 shaderCache/pipelineCache + `precompilePipeline` | 确认 |
+| C8 | ProgramLinker/ShaderCache | `GlDevice` 的 shaderCache/pipelineCache + `precompilePipeline` | ✅ 已完成（随 C9：FlwPipelines 用 precompilePipeline；GL 程序路径仅 OIT/indirect，D1 保留） |
 | C9 | **Instancing 后端**（InstancedDrawManager/InstancedInstancer/MeshPool 绘制） | `RenderPass`：顶点→`setVertexBuffer(0)`+VertexArrayCache；实例数据→texel buffer uniform（`USAGE_UNIFORM_TEXEL_BUFFER`+`setUniform`）；绘制→`drawIndexed(instanceCount, baseVertex)`；texture buffer 纹理对象自建 | ✅ 垂直切片已落地（24e5bae2、ac335ea2、b8a6c8ef、57f28eb1；齿轮 solid 渲染正确验收达成） |
 | C10 | OitFramebuffer（部分） | `GpuTexture` 纹理 + `DirectStateAccess`（MRT/blend MAX 手搓） | 部分委托 |
 | C11 | LevelAttached | NeoForge `AttachmentHolder`（`Level extends AttachmentHolder`，`level.getData(attachmentType)`） | 确认 |
 | C12 | EngineImpl 渲染调度 | `FrameGraphBuilder.addPass` + `fireFrameGraphSetup` 注入 | 确认 |
-| C13 | 实例数据上传（InstancedInstancer.updateBuffer） | `CommandEncoder.mapBuffer`（持久映射零拷贝） | 确认 |
+| C13 | 实例数据上传（InstancedInstancer.updateBuffer） | `CommandEncoder.mapBuffer`（持久映射零拷贝） | ✅ 已完成（2026-08-03：updateBuffer 增长/局部更新路径改 mapBuffer 零拷贝，现成 TODO 关闭） |
 | C14 | Lighting 方向（LevelUniforms） | `Lighting` UBO + `RenderSystem.setShaderLights/getShaderLights` | 确认 |
 
 ### D. 必须保留（MC 无等价物，9 项）+ 26.1.2 落地路径
