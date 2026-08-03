@@ -7,6 +7,8 @@ import org.jetbrains.annotations.UnknownNullability;
 import com.google.common.collect.ImmutableList;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormatElement;
 
 import dev.engine_room.flywheel.api.material.Material;
 import dev.engine_room.flywheel.api.model.Mesh;
@@ -15,6 +17,23 @@ import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 
 class MeshEmitter {
 	private static final int INITIAL_CAPACITY = 1;
+
+	/**
+	 * 26.1.2: MC 的 {@link net.minecraft.client.renderer.chunk.ChunkSectionLayer#vertexFormat()}
+	 * （= {@code DefaultVertexFormat.BLOCK}）已移除 NORMAL 元素（仅 Position/Color/UV0/UV2，28B），
+	 * 且 BufferBuilder 的 fastFormat 分支只在 ENTITY 格式下写法线——直接复用会导致顶点缓冲无法线，
+	 * {@link MeshHelper#blockVerticesToMesh} 复制 31 字节时把下一顶点的 Position 读成法线。
+	 * 自定义格式补齐 NORMAL（3×BYTE 归一化），字节布局与 NoOverlayVertexView 的 31B 前缀一致；
+	 * 走 BufferBuilder 通用写入路径，setOverlay 对缺失的 UV1 元素安全跳过。
+	 */
+	private static final VertexFormat BLOCK_VERTEX_FORMAT = VertexFormat.builder()
+			.add("Position", VertexFormatElement.POSITION)
+			.add("Color", VertexFormatElement.COLOR)
+			.add("UV0", VertexFormatElement.UV0)
+			.add("UV2", VertexFormatElement.UV2)
+			.add("Normal", VertexFormatElement.NORMAL)
+			.padding(1) // 31B + 1B padding = 32B，满足 MC 26.1.2 的 4 字节对齐校验
+			.build();
 
 	private final ByteBufferBuilderStack byteBufferBuilderStack;
 	private final ChunkSectionLayer layer;
@@ -89,8 +108,8 @@ class MeshEmitter {
 
 		ByteBufferBuilder byteBufferBuilder = byteBufferBuilderStack.nextOrCreate();
 
-		// 26.1.2: 顶点格式/模式从 ChunkSectionLayer 关联的 RenderPipeline 获取
-		BufferBuilder bufferBuilder = new BufferBuilder(byteBufferBuilder, layer.pipeline().getVertexFormatMode(), layer.vertexFormat());
+		// 26.1.2: 用含 NORMAL 的自定义格式（layer.vertexFormat() 的 BLOCK 格式已无法线）
+		BufferBuilder bufferBuilder = new BufferBuilder(byteBufferBuilder, layer.pipeline().getVertexFormatMode(), BLOCK_VERTEX_FORMAT);
 
 		// currentIndex == numBufferBuildersPopulated here.
 		materials[currentIndex] = material;
