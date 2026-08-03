@@ -36,7 +36,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 13 | C11 LevelAttached → AttachmentHolder | ✅ 已完成（2026-08-04：注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；getData 热路径 dev 校验经模拟确认无劣化；卸载 LevelEvent.Unload 显式 delete+removeData；删除 LevelAttached） | 待提交 |
 | 14 | C5 + indirect 后端清理 | ✅ 已完成（2026-08-04：instancing 纹理已 MC 原生；INDIRECT 指向 INSTANCING 保留 API 兼容；移除 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码；DepthPyramid 保留静态方法。决策依据：官方实验性（配置仅 OFF/BATCHING/INSTANCING）+ 26.1.2 framegraph 下非功能性 + MC 自带优化使 INDIRECT 反而可能劣化，见第 14 行下注记） | 待提交 |
 
-验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证：绘制链路已通**（2026-08-03 runClient 实证：draws=1、instances=12、零编译错误、零 fallback，齿轮 visual 可渲染并旋转）；**光照质量缺陷已修复**（b8a6c8ef：26.1.2 BLOCK 顶点格式移除 NORMAL 导致法线读成垃圾，MeshEmitter 补自定义含 NORMAL 格式；57f28eb1：视角摇晃/传送门/晕眩乘进 GameRenderer 局部投影不再传参，捕获最终投影）——runClient 实测（Sodium/Iris 同载）`/flywheel debug shader diffuse/normals` 世界固定、视角摇晃无相对位移，“渲染正确”验收达成，见第 9 节。
+验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。2026-08-04 对 76a1621..b75afcf8（C3/C6/C7/C11/C5 + 光照修复批次）做三视角代码评审，发现 #11/#13/#14 等交付项存在残留问题，见第 12 节，处理分支 `26.1.2/review-fixes`。**C9 进世界验证：绘制链路已通**（2026-08-03 runClient 实证：draws=1、instances=12、零编译错误、零 fallback，齿轮 visual 可渲染并旋转）；**光照质量缺陷已修复**（b8a6c8ef：26.1.2 BLOCK 顶点格式移除 NORMAL 导致法线读成垃圾，MeshEmitter 补自定义含 NORMAL 格式；57f28eb1：视角摇晃/传送门/晕眩乘进 GameRenderer 局部投影不再传参，捕获最终投影）——runClient 实测（Sodium/Iris 同载）`/flywheel debug shader diffuse/normals` 世界固定、视角摇晃无相对位移，“渲染正确”验收达成，见第 9 节。
 
 ### 7. testMod 审计触发点修复（runTest/runTestCompat 挂起）✅ 已完成
 
@@ -106,6 +106,23 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | UBO 装实例数据 | 受 UBO 尺寸上限约束（千实例级），需自研分配管理，工作量≈小半个 C12 |
 
 **结论**：暂缓。原解法的"indirect 后端迁移 RenderPipeline（SSBO 直读结构）"路径已随 indirect 后端移除（2026-08-04，见落地表 #14）取消——INDIRECT 是官方实验性后端，26.1.2 下迁移成本高且 MC 自带优化使 INDIRECT 反而可能劣化，不再作为性能水位目标；解法收敛为 C12（EngineImpl 渲染调度 FrameGraph pass 化）或接受 texel 字节解码现状。量化方法：同场景 `/flywheel backend` 切 INSTANCING vs OFF 对比（OFF = 纯 vanilla/Sodium 渲染基线）。
+
+### 12. 代码评审发现项（76a1621..b75afcf8）🔧 处理中（分支 26.1.2/review-fixes）
+
+2026-08-04 对 C3/C6（uniform 委托 + 配置项）、C7（GlslPreprocessor 委托）、光照修复、C11（AttachmentHolder）、C5（indirect 清理）批次做三视角评审（完整性/正确性/影响面），发现如下：
+
+| # | 发现 | 级别 | 状态 |
+|---|---|---|---|
+| R1 | STD140 `UniformWriter.writeInFluidAndBlock` 缺 else 分支：流体非空且视角高于液面时少写 4 字节，`FrameUniforms`/`PlayerUniforms` 后续字段整体错位（仅 `uniformWriterMode=STD140` 触发，默认 RAW 免疫） | 严重 | 待修复 |
+| R2 | C11 后 `VisualizationManagerImpl.reset/resetAll` 只 `removeData` 不再 `delete()`（NeoForge `AttachmentHolder.removeData` 无回调），每次资源重载（F3+T）/渲染器重载泄漏整套 engine GPU 资源；旧 `LevelAttached` 的 `removalListener` finalizer 语义丢失 | 严重 | 待修复 |
+| R3 | shader 编译错误 `#line` fileId 双重错位：MC preprocessor 编号 0=顶层文件/1..N=import，Flywheel 编号 0=generated source/1 起=文件，`FailedCompilation` 反查错位——import 之后的自身代码错误被谎报为 "bug in Flywheel"，import 内部错误越界被吞 | 警告 | 待修复 |
+| R4 | import 失败处理契约漂移：循环 import 递归无深度限制（坏资源包可致 StackOverflowError，旧实现 `LoadError.CircularDependency` 优雅报错）；缺失 import 被静默注释推迟到编译期；相对路径/无命名空间语法失效且无日志 | 警告 | 待修复 |
+| R5 | C11 将 `VisualizationLevel` 公开 API 契约收窄为仅 `Level`：非 `Level` 自定义 level 从 1.21.1 可用变为 `get()/getOrThrow()` ClassCastException、`reset()` 静默 no-op | 警告 | ⏸️ 待处理（实现方案待定，见下） |
+| R6 | C5 清理遗漏：`Uniforms.bindAll()` 已无调用者，`UniformBuffer.bind()/delete()`（GlBuffer 路径）成死代码 | 建议 | 待清理 |
+| R7 | MIGRATION_26.1.2.md C4/C6/C8 行"仅 indirect/D1 保留"表述与 indirect 已删除现状矛盾 | 建议 | 待文档同步 |
+| R8 | `Backends.INDIRECT` 别名静默语义漂移：显式配置 indirect 无提示得到 instancing 行为，建议一次性 WARN | 建议 | 待评估 |
+
+**R5 待处理详情（2026-08-04 调研结论）**：1.21.1 该接口真实可用——存储层为自研 `LevelAttached`（Guava `LoadingCache` 以任意 `LevelAccessor` 为 key + `removalListener` finalizer + `Cleaner` 兜底 + `invalidateLevel` 统一清理），非 `Level` 的自定义 `VisualizationLevel`（预览/虚拟场景）全链路可用；C11 迁到 NeoForge `AttachmentHolder`（仅 `Level` 可挂）后契约收窄。候选方案二选一：A 承认收窄（`supportsVisualization` 加 `level instanceof Level`，javadoc/迁移文档声明，非 Level 走"不支持"分支而非 CCE）；B 维持旧契约（`Level` 走 attachment、非 `Level` 走辅助 map 兜底，可直接复用 1.21.1 `LevelAttached` 实现）。AIC 侧曾有自定义 level 接入需求，倾向 B，但需先确认 AIC 实际用法（是否存在非 `Level` 子类实现 `VisualizationLevel`）再定。暂缓，实现方案以后定。
 
 ### 5. testModelMod runClient 渲染验证接线 ✅ 已完成
 
