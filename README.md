@@ -49,6 +49,15 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 > 说明：`STD140` / `RING_BUFFER` 为"复用 MC 原生能力"的可选路径，默认关闭以换取更稳的 low 帧；
 > 需要对比或追求 MC 原生兼容性时可手动开启。
 
+### C7 实验分支（shader 加载委托 GlslPreprocessor）
+
+- 分支：`26.1.2/c7-glsl-preprocessor`（独立可选项，与主分支并行，便于回退）。
+- 内容：把 shader 的 `#include` 改成 MC 的 `#moj_import <flywheel:X>`，`ShaderSources` 委托
+  `GlslPreprocessor` 做 import 展开为扁平源（移除自定义 recursion/循环检测，`SourceComponent` DSL 保留用于程序化组件）。
+- **基线（C7 前，`26.1.2/dev-aic`）**：CaChyOS / RTX3060 12G / i7 13900HX，AFK 30fps 恢复后
+  **Low 帧稳定 710+，平均 1220+**。C7 是加载期改动（资源重载时执行，非每帧），预计不影响帧率；
+  在 C7 分支复测确认无劣化即可。
+
 ### 使用 Qoder 打开项目
 
 本仓库附带 **Repo Wiki**（`.qoder/repowiki/`，含迁移目标、架构决策、API 变更速查等文档）。
