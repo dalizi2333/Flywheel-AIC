@@ -176,9 +176,9 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 1-4 已完成（见落地状态表）。后续按 C 组依赖链推进：
 
-5. **C9 原型验证**（OIT pass 拆分 + RenderPipeline 实例驻留）——C 组总前置，通过后启动委托
-6. **C9 → C4+C8+C13 → C3/C6**（按依赖链：C3/C6 → C9 → C4+C8 → C13）；C10 随 C9 的 RenderPass 化一并解决
-7. C 组落地后恢复 runClient 闭环：testModelMod 进世界渲染验证 + A7 实体跳过/生命周期运行时验证（含 Sodium/Iris 同载）
+5. **C9 原型验证**（OIT pass 拆分 + RenderPipeline 实例驻留）——C 组总前置 ✅ 已完成（b8a6c8ef 光照 + 57f28eb1 视角矩阵后验收达成）
+6. **C9 → C4+C8+C13 → C3/C6**（按依赖链：C3/C6 → C9 → C4+C8 → C13）——**下一批：C4/C8/C13**（存储/编译/上传换底；C13 实例上传有现成 TODO）；C10 随 C9 的 RenderPass 化一并解决
+7. C 组落地后恢复 runClient 闭环：testModelMod 进世界渲染验证 + A7 实体跳过/生命周期运行时验证（含 Sodium/Iris 同载）✅ 已恢复（C9 验收达成后齿轮渲染实测通过，A7 的 afterEntities 事件随齿轮绘制隐式验证）
 
 每步独立提交（AGENTS.md 工作流规则：迁移/改动按模块分批，每步独立提交）；改动渲染路径或 mixin 后必须跑 `:neoforge:runTest` + `:neoforge:runTestCompat` 双审计。
 

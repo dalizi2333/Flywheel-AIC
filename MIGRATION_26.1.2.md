@@ -72,7 +72,8 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 
 > 性质：迁移规划阶段的原始全量清单（2026-07-31 产出），覆盖 api/ 58 接口 + lib/ 107 类的全部链路。
 > 执行状态：A 组硬阻断已随提交 `2c4ad40b`（工程全量编译通过）与 `18cb8aeb`（审查修复）落地；
-> B 组 PartialModel 等已部分落地（`get()` 现返回 `QuadCollection`）；C/D/E 组为方向规划，实际进度以代码为准。
+> **B1 PartialModel 运行时落地**（`get()` 现返回 `QuadCollection`，光照/视角修复后渲染正确——b8a6c8ef 修 26.1.2 BLOCK 格式丢 NORMAL、57f28eb1 修视角矩阵，齿轮 solid 实测通过）；
+> **C9 垂直切片验收达成**（齿轮渲染正确，Sodium/Iris 同载实测，见 PLAN_FIXES 落地状态表）；其余 C/D/E 组为方向规划，实际进度以代码为准。
 > 文件链接已由绝对路径转为仓库相对路径。
 
 ### A. 编译硬阻断（不修则编译不过，第一优先级，共 10 处）
@@ -114,7 +115,7 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 | C6 | Samplers（Pipeline 路径）/TextureBinder | `SamplerCache` + `RenderPass.bindTexture(name, view, sampler)` 命名绑定 | 确认 |
 | C7 | ShaderSources（加载/import/循环检测） | `GlslPreprocessor`（moj_import/#version/defines/#line） | 确认（保留 SourceComponent DSL） |
 | C8 | ProgramLinker/ShaderCache | `GlDevice` 的 shaderCache/pipelineCache + `precompilePipeline` | 确认 |
-| C9 | **Instancing 后端**（InstancedDrawManager/InstancedInstancer/MeshPool 绘制） | `RenderPass`：顶点→`setVertexBuffer(0)`+VertexArrayCache；实例数据→texel buffer uniform（`USAGE_UNIFORM_TEXEL_BUFFER`+`setUniform`）；绘制→`drawIndexed(instanceCount, baseVertex)`；texture buffer 纹理对象自建 | **整体重构** |
+| C9 | **Instancing 后端**（InstancedDrawManager/InstancedInstancer/MeshPool 绘制） | `RenderPass`：顶点→`setVertexBuffer(0)`+VertexArrayCache；实例数据→texel buffer uniform（`USAGE_UNIFORM_TEXEL_BUFFER`+`setUniform`）；绘制→`drawIndexed(instanceCount, baseVertex)`；texture buffer 纹理对象自建 | ✅ 垂直切片已落地（24e5bae2、ac335ea2、b8a6c8ef、57f28eb1；齿轮 solid 渲染正确验收达成） |
 | C10 | OitFramebuffer（部分） | `GpuTexture` 纹理 + `DirectStateAccess`（MRT/blend MAX 手搓） | 部分委托 |
 | C11 | LevelAttached | NeoForge `AttachmentHolder`（`Level extends AttachmentHolder`，`level.getData(attachmentType)`） | 确认 |
 | C12 | EngineImpl 渲染调度 | `FrameGraphBuilder.addPass` + `fireFrameGraphSetup` 注入 | 确认 |
