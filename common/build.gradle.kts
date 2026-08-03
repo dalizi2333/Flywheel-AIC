@@ -1,3 +1,5 @@
+import org.gradle.external.javadoc.StandardJavadocDocletOptions
+
 plugins {
     idea
     java
@@ -85,6 +87,13 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // Java 25 FFM：允许 lwjgl 原生库加载，消除 restricted method 警告
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
+
+// @apiNote 是标准 JavaDoc 标签，但 JDK javadoc 默认未注册，需显式声明才能格式化输出（消除 unknown tag 警告）
+tasks.withType<Javadoc>().configureEach {
+    (options as StandardJavadocDocletOptions).tags("apiNote:a:API Note:")
 }
 
 // --- API 兼容性检查（japicmp） ---

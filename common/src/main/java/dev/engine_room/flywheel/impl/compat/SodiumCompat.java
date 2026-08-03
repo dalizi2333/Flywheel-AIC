@@ -53,6 +53,7 @@ public final class SodiumCompat {
 			return predicate;
 		}
 
+		@SuppressWarnings("unchecked") // Object 引用跨模块存储，类型由 addPredicate 保证
 		static <T extends BlockEntity> void removePredicate(BlockEntityType<T> type, Object predicate) {
 			BlockEntityRenderHandler.instance().removeRenderPredicate(type, (BlockEntityRenderPredicate<T>) predicate);
 		}

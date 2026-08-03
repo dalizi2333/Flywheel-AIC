@@ -75,3 +75,16 @@ Flywheel 是 Minecraft NeoForge 渲染引擎 mod（GPU instancing 渲染 API）�
 - fogShape 无数据源，保持 SPHERE；constantAmbientLight 需按维度恢复 End 语义
 - 实体跳过渲染在 `extractVisibleEntities` 阶段拦截（`renderEntity` 已删）
 - **不要重复实现 MC 26.1.2 已内置**：PoseStack Pose 复用、LightCoordsUtil、samplerCache、DynamicUniforms、GraphicsResourceAllocator
+
+## 构建/运行噪声（无害，勿当 bug 排查）
+
+以下警告/报错均为预期噪声，不影响构建与运行，首次遇到勿当作回归排查：
+
+- **rubygrapefruit restricted method**：`System::load` FFM 警告，来自 Gradle 客户端 JVM（native-platform 库），非项目代码；`org.gradle.jvmargs` 管不到客户端进程，无需处理
+- **Mixin reference map 读不到**（`flywheel.refmap.json`）：dev 环境预期，官方提示可忽略
+- **GLSL 4.60 is not supported**：CI 无头环境为 llvmpipe（GL 4.5/GLSL 4.50 上限）；shader 编译失败走 fallback，不影响 mixin 审计
+- **minecraft Commands ambiguity**（teleport/time 等）：原版命令注册警告，每次启动都有
+- **libflite.so 无法打开**：Linux 无 TTS 库时 GameNarrator 初始化失败，打印 stack trace 但游戏正常
+- **Sodium MemorySegment::reinterpret restricted**：Sodium 自身的 FFM 警告，第三方 mod 噪音
+- **Iris Update Check Failed（连接超时）**：无外网环境下的更新检查失败，无害
+- **`shader program does not use utb _flw_lightLut/_flw_lightSections`**：Flywheel 管线声明了当前材质路径未使用的 TEXEL_BUFFER uniform（声明冗余，功能正常；后续可清理 `FlwPipelines.compile` 的 uniform 声明）

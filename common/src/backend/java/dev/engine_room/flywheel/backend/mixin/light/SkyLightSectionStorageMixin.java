@@ -12,6 +12,7 @@ import net.minecraft.world.level.lighting.SkyLightSectionStorage;
 
 @Mixin(SkyLightSectionStorage.class)
 public abstract class SkyLightSectionStorageMixin extends LayerLightSectionStorage implements SkyLightSectionStorageExtension {
+	@SuppressWarnings("unchecked") // 原始类型父类构造调用，mixin 继承链泛型无法精确表达
 	protected SkyLightSectionStorageMixin() {
 		super(null, null, null);
 	}

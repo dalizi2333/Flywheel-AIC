@@ -163,7 +163,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验收条件**：runClient + testModelMod 齿轮 solid 渲染正确；`:common:test` 全绿；runTest/runTestCompat 双审计通过（已跑）。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端维持 D1 手搓（SSBO/cull compute 无等价物），仅 OitFramebuffer 受益于 C10。
 
-**⚠️ 部分通过（2026-08-03）**：ac335ea2 修复上方 5 处阻断 + testModelMod 物品模型适配后，进世界仍无齿轮输出（visualCount>0）；进一步排查定位到另外三处根因（配置解析、indirect 默认选中、GLSL 采样器类型 + 光照 uniform 缺绑），全部修复后齿轮可渲染并旋转（draws=1、instances=12、零编译错误、零 fallback）。**但“渲染正确”未完全达成**：光照存在质量缺陷（阴影随旋转体转、非世界固定，疑似模型空间烘焙着色），需坐实根因并修复后重新验收。根因链见第 9 节。
+**⚠️ 部分通过（2026-08-03）**：ac335ea2 修复上方 5 处阻断 + testModelMod 物品模型适配后，进世界仍无齿轮输出（visualCount>0）；进一步排查定位到另外三处根因（配置解析、indirect 默认选中、GLSL 采样器类型 + 光照 uniform 缺绑），全部修复后齿轮可渲染并旋转（draws=1、instances=12、零编译错误、零 fallback）。**但“渲染正确”未完全达成**：光照存在质量缺陷（阴影随旋转体转、非世界固定，疑似模型空间烘焙着色），需坐实根因并修复后重新验收。根因链见第 9 节。**后续已修复（b8a6c8ef/57f28eb1，2026-08-03）**：光照缺陷根因为 26.1.2 `DefaultVertexFormat.BLOCK` 移除 NORMAL 元素导致法线读成垃圾（MeshEmitter 补自定义含 NORMAL 格式）；视角摇晃位移为相机后处理投影不再传参（捕获最终投影）。runClient 实测（Sodium/Iris 同载）光照世界固定、无相对位移，**“渲染正确”验收达成**。
 
 ## 测试影响与放宽授权（2026-08-02 确认）
 

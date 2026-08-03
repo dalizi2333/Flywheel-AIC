@@ -148,3 +148,11 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 **执行顺序建议**：A（硬阻断，先让工程编译过）→ B（适配，恢复功能正确性）→ C（委托重构，按收益排序 C9 instancing 重构最大）→ D/E（保留项确认与风险隔离）。
 
 这四张表覆盖了 api/ 58 接口 + lib/ 107 类的全部链路，无遗漏。
+
+## 八、API 兼容性检查（japicmp）基线已知差异
+
+`:common:japicmpApi` 相对官方 1.21.1 正式版基线（`api_baseline_*` = 1.0.6-42）比对 api sourceSet，以下差异为**预期且被棘轮机制容忍**，不属新增不兼容：
+
+1. **`--ignore-missing-classes` WARNING**：japicmp 标准选项——基线/当前 classpath 上缺失的类不参与比较（避免外部依赖差异干扰），非错误。
+2. **`CLASS FILE FORMAT VERSION: 69.0 <- 65.0`**：基线 1.21.1 由 Java 21 编译（class 65），当前 26.1.2 由 Java 25 编译（class 69）。japicmp 将每个类报为 MODIFIED，但不在 `knownApiBreakages` 清单内，棘轮按清单双向比对忽略；含义：**本分支产物需 Java 25 运行**（下游 AIC 已对齐）。
+3. **14 处剩余不兼容**（`📊 x/14`）：全部为 `ResourceLocation`→`Identifier` 改名波及的 API 签名（InstanceType/Material/MaterialShaders/IdRegistry 等），是 26.1.2 官方改名导致的**永久性基线差异**，修复方向见 PLAN_FIXES_26.1.2.md 的 B1 清单；`0/14 已修复`表示无新增不兼容，属预期输出。

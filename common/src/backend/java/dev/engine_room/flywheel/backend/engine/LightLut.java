@@ -59,6 +59,7 @@ public final class LightLut {
 		boolean prune(T t);
 	}
 
+	@SuppressWarnings("unchecked") // Object[] 内部存储，转换由调用方保证类型安全
 	public static final class Layer<T> {
 		private boolean hasBase = false;
 		private int base = 0;
