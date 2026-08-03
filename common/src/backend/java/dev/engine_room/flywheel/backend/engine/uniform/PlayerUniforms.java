@@ -2,7 +2,6 @@ package dev.engine_room.flywheel.backend.engine.uniform;
 
 import org.jetbrains.annotations.Nullable;
 
-import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.buffers.Std140SizeCalculator;
 
 import dev.engine_room.flywheel.api.backend.RenderContext;
@@ -48,34 +47,34 @@ public final class PlayerUniforms extends UniformWriter {
 			return;
 		}
 
-		Std140Builder b = BUFFER.builder();
+		UniformWriterCursor c = UniformWriter.cursor(BUFFER);
 
 		PlayerInfo info = ((AbstractClientPlayerAccessor) player).flywheel$getPlayerInfo();
 
 		Vec3 eyePos = player.getEyePosition(context.partialTick());
-		b = writeVec3(b, (float) eyePos.x, (float) eyePos.y, (float) eyePos.z);
+		c.putVec3((float) eyePos.x, (float) eyePos.y, (float) eyePos.z);
 
-		b = writeTeamColor(b, info == null ? null : info.getTeam());
+		writeTeamColor(c, info == null ? null : info.getTeam());
 
-		b = writeEyeBrightness(b, player);
+		writeEyeBrightness(c, player);
 
-		b = writeHeldLight(b, player);
-		b = writeEyeIn(b, player);
+		writeHeldLight(c, player);
+		writeEyeIn(c, player);
 
-		b = writeInt(b, player.isCrouching() ? 1 : 0);
-		b = writeInt(b, player.isSleeping() ? 1 : 0);
-		b = writeInt(b, player.isSwimming() ? 1 : 0);
-		b = writeInt(b, player.isFallFlying() ? 1 : 0);
+		c.putInt(player.isCrouching() ? 1 : 0);
+		c.putInt(player.isSleeping() ? 1 : 0);
+		c.putInt(player.isSwimming() ? 1 : 0);
+		c.putInt(player.isFallFlying() ? 1 : 0);
 
-		b = writeInt(b, player.isShiftKeyDown() ? 1 : 0);
+		c.putInt(player.isShiftKeyDown() ? 1 : 0);
 
-		b = writeInt(b, info == null ? 0 : info.getGameMode()
+		c.putInt(info == null ? 0 : info.getGameMode()
 				.getId());
 
 		BUFFER.markDirty();
 	}
 
-	private static Std140Builder writeTeamColor(Std140Builder b, @Nullable PlayerTeam team) {
+	private static void writeTeamColor(UniformWriterCursor c, @Nullable PlayerTeam team) {
 		if (team != null) {
 			Integer color = team.getColor().getColor();
 
@@ -83,27 +82,27 @@ public final class PlayerUniforms extends UniformWriter {
 				int red = ARGB.red(color);
 				int green = ARGB.green(color);
 				int blue = ARGB.blue(color);
-				return writeVec4(b, red / 255f, green / 255f, blue / 255f, 1f);
+				c.putVec4(red / 255f, green / 255f, blue / 255f, 1f);
 			} else {
-				return writeVec4(b, 1f, 1f, 1f, 1f);
+				c.putVec4(1f, 1f, 1f, 1f);
 			}
 		} else {
-			return writeVec4(b, 1f, 1f, 1f, 0f);
+			c.putVec4(1f, 1f, 1f, 0f);
 		}
 	}
 
-	private static Std140Builder writeEyeBrightness(Std140Builder b, LocalPlayer player) {
+	private static void writeEyeBrightness(UniformWriterCursor c, LocalPlayer player) {
 		ClientLevel level = (ClientLevel) player.level();
 		int blockBrightness = level.getBrightness(LightLayer.BLOCK, player.blockPosition());
 		int skyBrightness = level.getBrightness(LightLayer.SKY, player.blockPosition());
 		// 26.1.2: getMaxLightLevel 已删除，光照最大值为 15
 		int maxBrightness = 15;
 
-		return writeVec2(b, (float) blockBrightness / (float) maxBrightness,
+		c.putVec2((float) blockBrightness / (float) maxBrightness,
 				(float) skyBrightness / (float) maxBrightness);
 	}
 
-	private static Std140Builder writeHeldLight(Std140Builder b, LocalPlayer player) {
+	private static void writeHeldLight(UniformWriterCursor c, LocalPlayer player) {
 		int heldLight = 0;
 
 		for (InteractionHand hand : InteractionHand.values()) {
@@ -118,13 +117,13 @@ public final class PlayerUniforms extends UniformWriter {
 			}
 		}
 
-		return writeFloat(b, (float) heldLight / 15);
+		c.putFloat((float) heldLight / 15);
 	}
 
-	private static Std140Builder writeEyeIn(Std140Builder b, LocalPlayer player) {
+	private static void writeEyeIn(UniformWriterCursor c, LocalPlayer player) {
 		ClientLevel level = (ClientLevel) player.level();
 		Vec3 eyePos = player.getEyePosition();
 		BlockPos blockPos = BlockPos.containing(eyePos);
-		return writeInFluidAndBlock(b, level, blockPos, eyePos);
+		c.putInFluidAndBlock(level, blockPos, eyePos);
 	}
 }

@@ -113,6 +113,7 @@ public class NeoForgeFlwConfig implements FlwConfig {
 	public static class NeoForgeBackendConfig implements BackendConfig {
 		public final ModConfigSpec.EnumValue<LightSmoothness> lightSmoothness;
 		public final ModConfigSpec.EnumValue<BackendConfig.MaterialUploadMode> materialUploadMode;
+		public final ModConfigSpec.EnumValue<BackendConfig.UniformWriterMode> uniformWriterMode;
 
 		public NeoForgeBackendConfig(ModConfigSpec.Builder builder) {
 			lightSmoothness = builder.comment("How smooth Flywheel's shader-based lighting should be. May have a large performance impact.")
@@ -120,6 +121,9 @@ public class NeoForgeFlwConfig implements FlwConfig {
 
 			materialUploadMode = builder.comment("How per-draw material blocks are uploaded. BUFFER = single persistent buffer + mapBuffer (no fence sync, better low-frame time, default). RING_BUFFER = MC DynamicUniformStorage ring UBO (reuses MC native mechanism, but has a per-frame GPU fence sync point).")
 					.defineEnum("materialUploadMode", BackendConfig.MaterialUploadMode.BUFFER);
+
+			uniformWriterMode = builder.comment("How global UBOs are written. RAW = raw pointer writes (no allocation, no alignment arithmetic, better low-frame time, default). STD140 = MC Std140Builder (reuses MC native std140 mechanism, small per-frame overhead).")
+					.defineEnum("uniformWriterMode", BackendConfig.UniformWriterMode.RAW);
 		}
 
 		@Override
@@ -130,6 +134,11 @@ public class NeoForgeFlwConfig implements FlwConfig {
 		@Override
 		public BackendConfig.MaterialUploadMode materialUploadMode() {
 			return materialUploadMode.get();
+		}
+
+		@Override
+		public BackendConfig.UniformWriterMode uniformWriterMode() {
+			return uniformWriterMode.get();
 		}
 	}
 }

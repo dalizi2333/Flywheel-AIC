@@ -1,6 +1,5 @@
 package dev.engine_room.flywheel.backend.engine.uniform;
 
-import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.buffers.Std140SizeCalculator;
 
 import net.minecraft.client.Options;
@@ -25,22 +24,22 @@ public final class OptionsUniforms extends UniformWriter {
 	static final UniformBuffer BUFFER = new UniformBuffer(Uniforms.OPTIONS_INDEX, SIZE);
 
 	public static void update(Options options) {
-		Std140Builder b = BUFFER.builder();
+		UniformWriterCursor c = UniformWriter.cursor(BUFFER);
 
-		b = writeFloat(b, options.gamma().get().floatValue());
-		b = writeInt(b, options.fov().get());
-		b = writeFloat(b, options.screenEffectScale().get().floatValue());
-		b = writeFloat(b, options.glintSpeed().get().floatValue());
-		b = writeFloat(b, options.glintStrength().get().floatValue());
-		b = writeInt(b, options.biomeBlendRadius().get());
-		b = writeInt(b, options.ambientOcclusion().get() ? 1 : 0);
-		b = writeInt(b, options.bobView().get() ? 1 : 0);
-		b = writeInt(b, options.highContrast().get() ? 1 : 0);
-		b = writeFloat(b, options.textBackgroundOpacity().get().floatValue());
-		b = writeInt(b, options.backgroundForChatOnly().get() ? 1 : 0);
-		b = writeFloat(b, options.darknessEffectScale().get().floatValue());
-		b = writeFloat(b, options.damageTiltStrength().get().floatValue());
-		b = writeInt(b, options.hideLightningFlash().get() ? 1 : 0);
+		c.putFloat(options.gamma().get().floatValue());
+		c.putInt(options.fov().get());
+		c.putFloat(options.screenEffectScale().get().floatValue());
+		c.putFloat(options.glintSpeed().get().floatValue());
+		c.putFloat(options.glintStrength().get().floatValue());
+		c.putInt(options.biomeBlendRadius().get());
+		c.putInt(options.ambientOcclusion().get() ? 1 : 0);
+		c.putInt(options.bobView().get() ? 1 : 0);
+		c.putInt(options.highContrast().get() ? 1 : 0);
+		c.putFloat(options.textBackgroundOpacity().get().floatValue());
+		c.putInt(options.backgroundForChatOnly().get() ? 1 : 0);
+		c.putFloat(options.darknessEffectScale().get().floatValue());
+		c.putFloat(options.damageTiltStrength().get().floatValue());
+		c.putInt(options.hideLightningFlash().get() ? 1 : 0);
 
 		BUFFER.markDirty();
 	}

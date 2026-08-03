@@ -5,7 +5,6 @@ import org.joml.Matrix4f;
 import org.joml.Vector2f;
 import org.joml.Vector3f;
 
-import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.buffers.Std140SizeCalculator;
 
 import dev.engine_room.flywheel.api.backend.RenderContext;
@@ -15,7 +14,6 @@ import dev.engine_room.flywheel.backend.mixin.LevelRendererAccessor;
 import net.minecraft.util.Util;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.world.level.Level;
@@ -130,7 +128,7 @@ public final class FrameUniforms extends UniformWriter {
 	}
 
 	public static void update(RenderContext context) {
-		Std140Builder b = BUFFER.builder();
+		UniformWriterCursor c = UniformWriter.cursor(BUFFER);
 		setPrev();
 
 		Vec3i renderOrigin = VisualizationManager.getOrThrow(context.level())
@@ -160,39 +158,39 @@ public final class FrameUniforms extends UniformWriter {
 			computeFrustumPlanes(VIEW_PROJECTION);
 			frustumCapture = false;
 		}
-		writeFrustumPlanes(b);
+		writeFrustumPlanes(c);
 
-		b = writeCullData(b);
+		writeCullData(c);
 
-		b = writeMatrices(b);
+		writeMatrices(c);
 
-		b = writeRenderOrigin(b, renderOrigin);
+		writeRenderOrigin(c, renderOrigin);
 
-		b = writeCamera(b);
+		writeCamera(c);
 
 		var window = Minecraft.getInstance()
 				.getWindow();
-		b = writeVec2(b, window.getWidth(), window.getHeight());
-		b = writeFloat(b, (float) window.getWidth() / (float) window.getHeight());
+		c.putVec2(window.getWidth(), window.getHeight());
+		c.putFloat((float) window.getWidth() / (float) window.getHeight());
 		// default line width: net.minecraft.client.renderer.RenderStateShard.LineStateShard
-		b = writeFloat(b, Math.max(2.5F, (float) window.getWidth() / 1920.0F * 2.5F));
-		b = writeFloat(b, Minecraft.getInstance().gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar);
+		c.putFloat(Math.max(2.5F, (float) window.getWidth() / 1920.0F * 2.5F));
+		c.putFloat(Minecraft.getInstance().gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar);
 
-		b = writeTime(b, context);
+		writeTime(c, context);
 
-		b = writeCameraIn(b, camera);
+		writeCameraIn(c, camera);
 
-		b = writeInt(b, debugMode);
+		c.putInt(debugMode);
 
 		// OIT noise factor
-		b = writeFloat(b, 0.07f);
+		c.putFloat(0.07f);
 
 		firstWrite = false;
 		BUFFER.markDirty();
 	}
 
-	private static Std140Builder writeRenderOrigin(Std140Builder b, Vec3i renderOrigin) {
-		return writeIVec3(b, renderOrigin.getX(), renderOrigin.getY(), renderOrigin.getZ());
+	private static void writeRenderOrigin(UniformWriterCursor c, Vec3i renderOrigin) {
+		c.putIVec3(renderOrigin.getX(), renderOrigin.getY(), renderOrigin.getZ());
 	}
 
 	private static void setPrev() {
@@ -204,30 +202,28 @@ public final class FrameUniforms extends UniformWriter {
 		CAMERA_ROT_PREV.set(CAMERA_ROT);
 	}
 
-	private static Std140Builder writeMatrices(Std140Builder b) {
-		b = writeMat4(b, VIEW);
-		b = writeMat4(b, VIEW.invert(VIEW_INVERSE));
-		b = writeMat4(b, VIEW_PREV);
-		b = writeMat4(b, PROJECTION);
-		b = writeMat4(b, PROJECTION.invert(PROJECTION_INVERSE));
-		b = writeMat4(b, PROJECTION_PREV);
-		b = writeMat4(b, VIEW_PROJECTION);
-		b = writeMat4(b, VIEW_PROJECTION.invert(VIEW_PROJECTION_INVERSE));
-		b = writeMat4(b, VIEW_PROJECTION_PREV);
-		return b;
+	private static void writeMatrices(UniformWriterCursor c) {
+		c.putMat4(VIEW);
+		c.putMat4(VIEW.invert(VIEW_INVERSE));
+		c.putMat4(VIEW_PREV);
+		c.putMat4(PROJECTION);
+		c.putMat4(PROJECTION.invert(PROJECTION_INVERSE));
+		c.putMat4(PROJECTION_PREV);
+		c.putMat4(VIEW_PROJECTION);
+		c.putMat4(VIEW_PROJECTION.invert(VIEW_PROJECTION_INVERSE));
+		c.putMat4(VIEW_PROJECTION_PREV);
 	}
 
-	private static Std140Builder writeCamera(Std140Builder b) {
-		b = writeVec3(b, CAMERA_POS.x, CAMERA_POS.y, CAMERA_POS.z);
-		b = writeVec3(b, CAMERA_POS_PREV.x, CAMERA_POS_PREV.y, CAMERA_POS_PREV.z);
-		b = writeVec3(b, CAMERA_LOOK.x, CAMERA_LOOK.y, CAMERA_LOOK.z);
-		b = writeVec3(b, CAMERA_LOOK_PREV.x, CAMERA_LOOK_PREV.y, CAMERA_LOOK_PREV.z);
-		b = writeVec2(b, CAMERA_ROT.x, CAMERA_ROT.y);
-		b = writeVec2(b, CAMERA_ROT_PREV.x, CAMERA_ROT_PREV.y);
-		return b;
+	private static void writeCamera(UniformWriterCursor c) {
+		c.putVec3(CAMERA_POS.x, CAMERA_POS.y, CAMERA_POS.z);
+		c.putVec3(CAMERA_POS_PREV.x, CAMERA_POS_PREV.y, CAMERA_POS_PREV.z);
+		c.putVec3(CAMERA_LOOK.x, CAMERA_LOOK.y, CAMERA_LOOK.z);
+		c.putVec3(CAMERA_LOOK_PREV.x, CAMERA_LOOK_PREV.y, CAMERA_LOOK_PREV.z);
+		c.putVec2(CAMERA_ROT.x, CAMERA_ROT.y);
+		c.putVec2(CAMERA_ROT_PREV.x, CAMERA_ROT_PREV.y);
 	}
 
-	private static Std140Builder writeTime(Std140Builder b, RenderContext context) {
+	private static void writeTime(UniformWriterCursor c, RenderContext context) {
 		int ticks = ((LevelRendererAccessor) context.renderer()).flywheel$getTicks();
 		float partialTick = context.partialTick();
 		float renderTicks = ticks + partialTick;
@@ -235,29 +231,28 @@ public final class FrameUniforms extends UniformWriter {
 		float systemSeconds = Util.getMillis() / 1000f;
 		int systemMillis = (int) (Util.getMillis() % Integer.MAX_VALUE);
 
-		b = writeInt(b, ticks);
-		b = writeFloat(b, partialTick);
-		b = writeFloat(b, renderTicks);
-		b = writeFloat(b, renderSeconds);
-		b = writeFloat(b, systemSeconds);
-		b = writeInt(b, systemMillis);
-		return b;
+		c.putInt(ticks);
+		c.putFloat(partialTick);
+		c.putFloat(renderTicks);
+		c.putFloat(renderSeconds);
+		c.putFloat(systemSeconds);
+		c.putInt(systemMillis);
 	}
 
-	private static Std140Builder writeCameraIn(Std140Builder b, Camera camera) {
+	private static void writeCameraIn(UniformWriterCursor c, Camera camera) {
 		if (!camera.isInitialized()) {
-			b = writeInt(b, 0);
-			b = writeInt(b, 0);
-			return b;
+			c.putInt(0);
+			c.putInt(0);
+			return;
 		}
 
 		Level level = Minecraft.getInstance().level;
 		BlockPos blockPos = camera.blockPosition();
 		Vec3 cameraPos = camera.position();
-		return writeInFluidAndBlock(b, level, blockPos, cameraPos);
+		c.putInFluidAndBlock(level, blockPos, cameraPos);
 	}
 
-	private static Std140Builder writeCullData(Std140Builder b) {
+	private static void writeCullData(UniformWriterCursor c) {
 		var mc = Minecraft.getInstance();
 		var mainRenderTarget = mc.getMainRenderTarget();
 
@@ -265,16 +260,14 @@ public final class FrameUniforms extends UniformWriter {
 		int pyramidHeight = DepthPyramid.mip0Size(mainRenderTarget.height);
 		int pyramidDepth = DepthPyramid.getImageMipLevels(pyramidWidth, pyramidHeight);
 
-		b = writeFloat(b, Camera.PROJECTION_Z_NEAR); // zNear
-		b = writeFloat(b, mc.gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar); // zFar
-		b = writeFloat(b, PROJECTION.m00()); // P00
-		b = writeFloat(b, PROJECTION.m11()); // P11
-		b = writeFloat(b, pyramidWidth); // pyramidWidth
-		b = writeFloat(b, pyramidHeight); // pyramidHeight
-		b = writeInt(b, pyramidDepth - 1); // pyramidLevels
-		b = writeInt(b, 0); // useMin
-
-		return b;
+		c.putFloat(Camera.PROJECTION_Z_NEAR); // zNear
+		c.putFloat(mc.gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar); // zFar
+		c.putFloat(PROJECTION.m00()); // P00
+		c.putFloat(PROJECTION.m11()); // P11
+		c.putFloat(pyramidWidth); // pyramidWidth
+		c.putFloat(pyramidHeight); // pyramidHeight
+		c.putInt(pyramidDepth - 1); // pyramidLevels
+		c.putInt(0); // useMin
 	}
 
 	/**
@@ -377,9 +370,9 @@ public final class FrameUniforms extends UniformWriter {
 		FRUSTUM_PLANES[23] = pzW;
 	}
 
-	private static void writeFrustumPlanes(Std140Builder b) {
+	private static void writeFrustumPlanes(UniformWriterCursor c) {
 		for (float f : FRUSTUM_PLANES) {
-			b.putFloat(f);
+			c.putFloat(f);
 		}
 	}
 
