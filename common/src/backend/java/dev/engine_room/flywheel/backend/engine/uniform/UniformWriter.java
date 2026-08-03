@@ -112,6 +112,9 @@ class UniformWriter {
 			} else {
 				MemoryUtil.memPutInt(ptr, -1);
 			}
+		} else {
+			// 流体非空但视角在液面之上：显式写 0，避免残留上一帧的 stale 值
+			MemoryUtil.memPutInt(ptr, 0);
 		}
 
 		if (blockState.isAir()) {
@@ -146,6 +149,9 @@ class UniformWriter {
 			} else {
 				b.putInt(-1);
 			}
+		} else {
+			// 流体非空但视角在液面之上：仍须占位写 4 字节，否则后续字段整体错位 4 字节（与 raw 版固定 8 字节布局保持一致）
+			b.putInt(0);
 		}
 
 		if (blockState.isAir()) {
