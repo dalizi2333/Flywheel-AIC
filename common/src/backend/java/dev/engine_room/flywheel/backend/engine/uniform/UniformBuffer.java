@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.backend.engine.uniform;
 
+import java.nio.ByteBuffer;
+
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.system.MemoryUtil;
@@ -18,6 +20,8 @@ import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 public class UniformBuffer {
 	private final int index;
 	private final MemoryBlock clientBuffer;
+	/** 持久复用的 ByteBuffer 视图（C3a：避免每帧 memByteBuffer 分配）。 */
+	private final ByteBuffer clientView;
 	@Nullable
 	private GlBuffer buffer;
 	@Nullable
@@ -31,6 +35,7 @@ public class UniformBuffer {
 		// though things work fine on my machine if we're short a few bytes
 		clientBuffer = MemoryBlock.malloc(MoreMath.align16(size));
 		clientBuffer.clear();
+		clientView = MemoryUtil.memByteBuffer(clientBuffer.ptr(), (int) clientBuffer.size());
 	}
 
 	public long ptr() {
@@ -38,11 +43,12 @@ public class UniformBuffer {
 	}
 
 	/**
-	 * 26.1.2 C3: 返回写完 CPU 缓冲的 {@link Std140Builder}（每帧新建 ByteBuffer 视图，position 归零）。
+	 * 26.1.2 C3: 返回写完 CPU 缓冲的 {@link Std140Builder}（复用持久 ByteBuffer 视图，position 归零，无每帧分配）。
 	 * 写入后调用 {@link #markDirty()} 触发上传。
 	 */
 	public Std140Builder builder() {
-		return Std140Builder.intoBuffer(MemoryUtil.memByteBuffer(clientBuffer.ptr(), (int) clientBuffer.size()));
+		clientView.clear();
+		return Std140Builder.intoBuffer(clientView);
 	}
 
 	public void markDirty() {
