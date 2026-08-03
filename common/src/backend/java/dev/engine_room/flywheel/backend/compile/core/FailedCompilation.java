@@ -111,7 +111,11 @@ public class FailedCompilation {
 	}
 
 	private ErrorBuilder interpretSourceError(int fileId, int lineNo, String msg) {
-		var sourceFile = files.get(fileId - 1);
+		var sourceFile = fileById(fileId);
+		if (sourceFile == null) {
+			return untrackedError(msg, fileId, lineNo);
+		}
+
 		Span span = sourceFile.getLineSpanNoWhitespace(lineNo);
 
 		return ErrorBuilder.create()
@@ -121,7 +125,10 @@ public class FailedCompilation {
 	}
 
 	private ErrorBuilder interpretWithSpan(ErrorLevel errorLevel, int fileId, int lineNo, @Nullable String span, String msg) {
-		var sourceFile = files.get(fileId - 1);
+		var sourceFile = fileById(fileId);
+		if (sourceFile == null) {
+			return untrackedError(msg, fileId, lineNo);
+		}
 
 		Span errorSpan = sourceFile.getLineSpanMatching(lineNo, span);
 
@@ -129,6 +136,23 @@ public class FailedCompilation {
 				.header(errorLevel, msg)
 				.pointAtFile(sourceFile)
 				.pointAt(errorSpan, 1);
+	}
+
+	/**
+	 * C7: fileId 越界（如 import 登记与 #line 编号失配）时退化为原始信息，而非吞掉或崩溃。
+	 */
+	private ErrorBuilder untrackedError(String msg, int fileId, int lineNo) {
+		return ErrorBuilder.create()
+				.error(msg)
+				.note("at file id " + fileId + ", line " + lineNo + " (source file not tracked)");
+	}
+
+	private @Nullable SourceFile fileById(int fileId) {
+		if (fileId < 1 || fileId > files.size()) {
+			return null;
+		}
+
+		return files.get(fileId - 1);
 	}
 
 	private ErrorBuilder interpretGeneratedError(ErrorLevel errorLevel, int lineNo, String msg) {

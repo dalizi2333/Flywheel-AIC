@@ -30,4 +30,13 @@ sealed public interface LoadError {
 					.error("\"" + location + "\" was not found");
 		}
 	}
+
+	record PreprocessError(Identifier location, RuntimeException exception) implements LoadError {
+		@Override
+		public ErrorBuilder generateMessage() {
+			return ErrorBuilder.create()
+					.error("could not preprocess \"" + location + "\"")
+					.note(exception.getMessage());
+		}
+	}
 }
