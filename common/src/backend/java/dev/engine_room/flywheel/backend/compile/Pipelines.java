@@ -2,7 +2,6 @@ package dev.engine_room.flywheel.backend.compile;
 
 import dev.engine_room.flywheel.backend.Samplers;
 import dev.engine_room.flywheel.backend.compile.component.BufferTextureInstanceComponent;
-import dev.engine_room.flywheel.backend.compile.component.SsboInstanceComponent;
 import dev.engine_room.flywheel.lib.util.ResourceUtil;
 
 public final class Pipelines {
@@ -28,15 +27,6 @@ public final class Pipelines {
 			.vertexMain(ResourceUtil.rl("internal/instancing_rp/main.vert"))
 			.fragmentMain(ResourceUtil.rl("internal/instancing_rp/main.frag"))
 			.assembler(BufferTextureInstanceComponent::new)
-			.onLink($ -> {
-			})
-			.build();
-
-	public static final Pipeline INDIRECT = Pipeline.builder()
-			.compilerMarker("indirect")
-			.vertexMain(ResourceUtil.rl("internal/indirect/main.vert"))
-			.fragmentMain(ResourceUtil.rl("internal/indirect/main.frag"))
-			.assembler(SsboInstanceComponent::new)
 			.onLink($ -> {
 			})
 			.build();

@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.opengl.GL32;
 import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
@@ -15,10 +14,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 
 import dev.engine_room.flywheel.api.model.Mesh;
 import dev.engine_room.flywheel.backend.InternalVertex;
-import dev.engine_room.flywheel.backend.gl.GlPrimitive;
-import dev.engine_room.flywheel.backend.gl.array.GlVertexArray;
-import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
-import dev.engine_room.flywheel.backend.gl.buffer.GlBufferUsage;
 import dev.engine_room.flywheel.backend.util.ReferenceCounted;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import dev.engine_room.flywheel.lib.vertex.VertexView;
@@ -29,9 +24,8 @@ public class MeshPool {
 	private final List<PooledMesh> meshList = new ArrayList<>();
 	private final List<PooledMesh> recentlyAllocated = new ArrayList<>();
 
-	private final GlBuffer vbo;
 	/**
-	 * 26.1.2 C 组: RenderPipeline 委托路径的顶点 buffer（与 vbo 并行上传）。
+	 * 26.1.2 C 组: RenderPipeline 委托路径的顶点 buffer。
 	 */
 	private GpuBuffer gpuVbo;
 	private final IndexPool indexPool;
@@ -44,7 +38,6 @@ public class MeshPool {
 	 */
 	public MeshPool() {
 		vertexView = InternalVertex.createVertexView();
-		vbo = new GlBuffer(GlBufferUsage.DYNAMIC_DRAW);
 		indexPool = new IndexPool();
 	}
 
@@ -135,8 +128,6 @@ public class MeshPool {
 			baseVertex += mesh.vertexCount();
 		}
 
-		vbo.upload(vertexBlock);
-
 		if (encoder != null) {
 			// 26.1.2 C4: 同步维护 GpuBuffer 副本（RenderPipeline 委托路径），mapBuffer 持久映射直写零拷贝
 			if (gpuVbo == null || gpuVbo.size() < vertexBlock.size()) {
@@ -154,12 +145,6 @@ public class MeshPool {
 		vertexBlock.free();
 	}
 
-	public void bind(GlVertexArray vertexArray) {
-		indexPool.bind(vertexArray);
-		vertexArray.bindVertexBuffer(0, vbo.handle(), 0, InternalVertex.STRIDE);
-		vertexArray.bindAttributes(0, 0, InternalVertex.ATTRIBUTES);
-	}
-
 	/**
 	 * 26.1.2 C 组: RenderPipeline 委托路径的顶点/索引 buffer。
 	 */
@@ -172,7 +157,6 @@ public class MeshPool {
 	}
 
 	public void delete() {
-		vbo.delete();
 		if (gpuVbo != null) {
 			gpuVbo.close();
 			gpuVbo = null;
@@ -222,14 +206,6 @@ public class MeshPool {
 
 		public boolean isInvalid() {
 			return mesh.vertexCount() == 0 || baseVertex == INVALID_BASE_VERTEX || isDeleted();
-		}
-
-		public void draw(int instanceCount) {
-			if (instanceCount > 1) {
-				GL32.glDrawElementsInstancedBaseVertex(GlPrimitive.TRIANGLES.glEnum, mesh.indexCount(), GL32.GL_UNSIGNED_INT, firstIndexByteOffset(), instanceCount, baseVertex);
-			} else {
-				GL32.glDrawElementsBaseVertex(GlPrimitive.TRIANGLES.glEnum, mesh.indexCount(), GL32.GL_UNSIGNED_INT, firstIndexByteOffset(), baseVertex);
-			}
 		}
 
 		@Override

@@ -8,18 +8,13 @@ import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 
 import dev.engine_room.flywheel.api.model.IndexSequence;
-import dev.engine_room.flywheel.backend.gl.array.GlVertexArray;
-import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
-import dev.engine_room.flywheel.backend.gl.buffer.GlBufferUsage;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 
 public class IndexPool {
-	private final GlBuffer ebo;
-
 	/**
-	 * 26.1.2 C 组: RenderPipeline 委托路径的索引 buffer（与 ebo 并行上传）。
+	 * 26.1.2 C 组: RenderPipeline 委托路径的索引 buffer。
 	 */
 	private GpuBuffer gpuEbo;
 
@@ -29,8 +24,6 @@ public class IndexPool {
 	private boolean dirty;
 
     public IndexPool() {
-		ebo = new GlBuffer(GlBufferUsage.DYNAMIC_DRAW);
-
 		indexCounts = new Reference2IntOpenHashMap<>();
 		firstIndices = new Reference2IntOpenHashMap<>();
 
@@ -89,8 +82,6 @@ public class IndexPool {
 			firstIndex += indexCount;
 		}
 
-		ebo.upload(indexBlock);
-
 		if (encoder != null) {
 			// 26.1.2 C4: 同步维护 GpuBuffer 副本（RenderPipeline 委托路径），mapBuffer 持久映射直写零拷贝
 			if (gpuEbo == null || gpuEbo.size() < indexBlock.size()) {
@@ -108,10 +99,6 @@ public class IndexPool {
 		indexBlock.free();
 	}
 
-	public void bind(GlVertexArray vertexArray) {
-		vertexArray.setElementBuffer(ebo.handle());
-	}
-
 	/**
 	 * 26.1.2 C 组: RenderPipeline 委托路径的索引 buffer。
 	 */
@@ -120,7 +107,6 @@ public class IndexPool {
 	}
 
 	public void delete() {
-		ebo.delete();
 		if (gpuEbo != null) {
 			gpuEbo.close();
 			gpuEbo = null;

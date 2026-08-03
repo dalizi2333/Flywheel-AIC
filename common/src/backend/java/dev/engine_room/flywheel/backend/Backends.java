@@ -2,12 +2,9 @@ package dev.engine_room.flywheel.backend;
 
 import dev.engine_room.flywheel.api.backend.Backend;
 import dev.engine_room.flywheel.backend.compile.FlwPrograms;
-import dev.engine_room.flywheel.backend.compile.IndirectPrograms;
 import dev.engine_room.flywheel.backend.compile.InstancingPrograms;
 import dev.engine_room.flywheel.backend.engine.EngineImpl;
-import dev.engine_room.flywheel.backend.engine.indirect.IndirectDrawManager;
 import dev.engine_room.flywheel.backend.engine.instancing.InstancedDrawManager;
-import dev.engine_room.flywheel.backend.gl.Driver;
 import dev.engine_room.flywheel.backend.gl.GlCompat;
 import dev.engine_room.flywheel.lib.backend.SimpleBackend;
 import dev.engine_room.flywheel.lib.util.ResourceUtil;
@@ -24,26 +21,16 @@ public final class Backends {
 			.register(ResourceUtil.rl("instancing"));
 
 	/**
-	 * Use Compute shaders to cull instances.
-	 *
-	 * <p>26.1.2：indirect 后端仍走 raw GL（SSBO/glDrawElementsIndirect/compute cull），
-	 * 尚未迁移到 RenderPipeline 委托路径。在 26.1.2 的 framegraph 架构下，游离于
-	 * RenderPass 之外的 raw GL 绘制无法正确绑定渲染目标，会静默不渲染（不报错）。
-	 * 因此暂时标记为不支持，让 DEFAULT 回退到 instancing；代码保留，待后续迁移。
+	 * 26.1.2 C5 + indirect 清理：保留 {@code flywheel:indirect} 注册项（API 兼容），
+	 * 但实际指向 INSTANCING 引擎。原 indirect 后端（compute cull + glDrawElementsIndirect）
+	 * 在 26.1.2 framegraph 下非功能性（raw GL 无法绑定渲染目标）且迁移成本高，已移除，
+	 * 其专属代码（IndirectDrawManager/IndirectPrograms/GlVertexArray/GlFence/GlPrimitive/GlBuffer 等）删除。
 	 */
 	public static final Backend INDIRECT = SimpleBackend.builder()
-			.engineFactory(level -> new EngineImpl(level, new IndirectDrawManager(IndirectPrograms.get()), 256))
-			.priority(() -> {
-				// Read from GlCompat in these provider because loading GlCompat
-				// at the same time the backends are registered causes GlCapabilities to be null.
-				if (GlCompat.DRIVER == Driver.INTEL) {
-					// Intel has very poor performance with indirect rendering, and on top of that has graphics bugs
-					return 1;
-				} else {
-					return 1000;
-				}
-			})
-			.supported(() -> false)
+			.engineFactory(level -> new EngineImpl(level, new InstancedDrawManager(InstancingPrograms.get()), 256))
+			// 优先级调低，确保默认后端仍是 INSTANCING（INDIRECT 仅作 API 兼容别名）
+			.priority(1)
+			.supported(() -> GlCompat.SUPPORTS_INSTANCING && InstancingPrograms.allLoaded() && !ShadersModHelper.isShaderPackInUse())
 			.register(ResourceUtil.rl("indirect"));
 
 	private Backends() {
