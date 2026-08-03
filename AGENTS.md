@@ -71,7 +71,7 @@ Flywheel 是 Minecraft NeoForge 渲染引擎 mod（GPU instancing 渲染 API）�
 ## 26.1.2 已知陷阱
 
 - `MinecraftMixin` lambda 注入序号已变（`lambda$new$8`→`$4`、`lambda$reloadResourcePacks$21`→`$0`），修改注入点前核对字节码；`defaultRequire=1` 下序号失效即启动崩溃
-- QuadInstance 光照默认全亮，类缓冲路径须显式设置光照并保留 BlockPos 平移
+- QuadInstance 光照默认全亮，类缓冲路径须显式设置光照并保留 BlockPos 平移（`BakedModelBufferer.bufferModel` 已修复，见 PLAN_FIXES_26.1.2.md 第 10 节；新增 quad 输出路径仍需警惕）
 - fogShape 无数据源，保持 SPHERE；constantAmbientLight 需按维度恢复 End 语义
 - 实体跳过渲染在 `extractVisibleEntities` 阶段拦截（`renderEntity` 已删）
 - **不要重复实现 MC 26.1.2 已内置**：PoseStack Pose 复用、LightCoordsUtil、samplerCache、DynamicUniforms、GraphicsResourceAllocator

@@ -57,7 +57,7 @@
 GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移审查遗留问题清单"），重新迁移时须避免：
 
 - **MinecraftMixin lambda 注入序号失效**（`lambda$new$8`/`lambda$reloadResourcePacks$21` → 26.1.2 为 `$4`/`$0`），defaultRequire=1 下启动即崩
-- **BakedModelBufferer 类缓冲路径**须正确设置光照（QuadInstance 默认全亮）、保留 BlockPos 平移、处理液体渲染
+- **BakedModelBufferer 类缓冲路径**须正确设置光照（QuadInstance 默认全亮；已修复：bufferModel 显式从 level getter 设置 lightCoords，见 PLAN_FIXES_26.1.2.md 第 10 节）、保留 BlockPos 平移、处理液体渲染
 - **fogShape** 在 26.1.2 无数据源，保持 SPHERE 默认；**constantAmbientLight** 需按维度恢复 End 语义
 - **VirtualBlockGetter** 阴影语义（`getShade` 恒 1.0 → `cardinalLighting()` 语义反转）需显式决策
 - **实体跳过渲染**（`renderEntity` 已删）需在 `extractVisibleEntities` 阶段重新设计拦截
