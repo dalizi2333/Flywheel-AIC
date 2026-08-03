@@ -1,6 +1,6 @@
-#include "flywheel:internal/common.frag"
-#include "flywheel:internal/indirect/buffer_bindings.glsl"
-#include "flywheel:internal/indirect/light.glsl"
+#moj_import <flywheel:internal/common.frag>
+#moj_import <flywheel:internal/indirect/buffer_bindings.glsl>
+#moj_import <flywheel:internal/indirect/light.glsl>
 
 flat in uvec2 _flw_packedMaterial;
 

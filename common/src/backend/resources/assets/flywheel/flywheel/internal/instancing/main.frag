@@ -1,5 +1,5 @@
-#include "flywheel:internal/common.frag"
-#include "flywheel:internal/instancing/light.glsl"
+#moj_import <flywheel:internal/common.frag>
+#moj_import <flywheel:internal/instancing/light.glsl>
 
 uniform uvec2 _flw_packedMaterial;
 

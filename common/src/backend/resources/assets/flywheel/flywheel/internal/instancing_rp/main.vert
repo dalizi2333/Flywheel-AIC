@@ -1,10 +1,10 @@
 // 26.1.2 C 组: RenderPipeline 委托路径的 instancing 顶点主程序。
 // 普通 uniform（材质参数/实例索引/顶点偏移/embedded 矩阵）已合并进
 // _FlwMaterialUniforms 块（见 flw_material_block.glsl）。
-#include "flywheel:internal/common.vert"
-#include "flywheel:internal/packed_material.glsl"
-#include "flywheel:internal/instancing/light.glsl"
-#include "flywheel:internal/flw_material_block.glsl"
+#moj_import <flywheel:internal/common.vert>
+#moj_import <flywheel:internal/packed_material.glsl>
+#moj_import <flywheel:internal/instancing/light.glsl>
+#moj_import <flywheel:internal/flw_material_block.glsl>
 
 void main() {
     _flw_unpackMaterialProperties(_flw_packedMaterial.y, flw_material);

@@ -1,4 +1,4 @@
-#include "flywheel:internal/fog_distance.glsl"
+#moj_import <flywheel:internal/fog_distance.glsl>
 
 #ifdef _FLW_CRUMBLING
 out vec2 _flw_crumblingTexCoord;

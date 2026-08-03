@@ -1,8 +1,8 @@
-#include "flywheel:internal/packed_material.glsl"
-#include "flywheel:internal/diffuse.glsl"
-#include "flywheel:internal/colorizer.glsl"
-#include "flywheel:internal/wavelet.glsl"
-#include "flywheel:internal/depth.glsl"
+#moj_import <flywheel:internal/packed_material.glsl>
+#moj_import <flywheel:internal/diffuse.glsl>
+#moj_import <flywheel:internal/colorizer.glsl>
+#moj_import <flywheel:internal/wavelet.glsl>
+#moj_import <flywheel:internal/depth.glsl>
 
 // optimize discard usage
 #if defined(GL_ARB_conservative_depth) && defined(_FLW_USE_DISCARD)

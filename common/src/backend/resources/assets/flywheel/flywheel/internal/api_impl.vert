@@ -1,6 +1,6 @@
-#include "flywheel:internal/material.glsl"
-#include "flywheel:internal/api_impl.glsl"
-#include "flywheel:internal/uniforms/uniforms.glsl"
+#moj_import <flywheel:internal/material.glsl>
+#moj_import <flywheel:internal/api_impl.glsl>
+#moj_import <flywheel:internal/uniforms/uniforms.glsl>
 
 out vec4 flw_vertexPos;
 out vec4 flw_vertexColor;

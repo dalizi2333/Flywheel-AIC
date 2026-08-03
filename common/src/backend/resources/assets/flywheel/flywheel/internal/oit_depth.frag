@@ -1,6 +1,6 @@
-#include "flywheel:internal/uniforms/frame.glsl"
-#include "flywheel:internal/wavelet.glsl"
-#include "flywheel:internal/depth.glsl"
+#moj_import <flywheel:internal/uniforms/frame.glsl>
+#moj_import <flywheel:internal/wavelet.glsl>
+#moj_import <flywheel:internal/depth.glsl>
 
 uniform sampler2D _flw_depthRange;
 
