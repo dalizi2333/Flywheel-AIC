@@ -109,10 +109,10 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 |---|---|---|---|
 | C1 | RecyclingPoseStack | `PoseStack` 空壳化（内置 Pose 复用） | 确认 |
 | C2 | TransformStack | `PoseTransformStack` 已包装 PoseStack | 已委托 |
-| C3 | uniform/*（Uniforms/UniformWriter/UniformBuffer/FrameUniforms/LevelUniforms/FogUniforms/PlayerUniforms） | `DynamicUniforms`+`DynamicUniformStorage`（环形 UBO）+`Std140Builder`+`Std140SizeCalculator` | 确认 |
+| C3 | uniform/*（Uniforms/UniformWriter/UniformBuffer/FrameUniforms/LevelUniforms/FogUniforms/PlayerUniforms） | `DynamicUniforms`+`DynamicUniformStorage`（环形 UBO）+`Std140Builder`+`Std140SizeCalculator` | ✅ 已完成（2026-08-03：全局 UBO 改用 Std140Builder/Std140SizeCalculator；per-draw 材质块迁 DynamicUniformStorage 环形 UBO；全局单块 UBO 保留 UniformBuffer 架构，环形缓冲仅用于 per-draw） |
 | C4 | GlBuffer/GlBufferType（存储层） | `GpuDevice.createBuffer`（persistent mapping）+`CommandEncoder.mapBuffer/writeToBuffer` | ✅ 已完成（2026-08-03：存储层上传统一 mapBuffer 持久映射零拷贝；GlBuffer 仅 indirect/D1 保留） |
 | C5 | GlTexture | `GpuDevice.createTexture` + `CommandEncoder.writeToTexture` | 确认 |
-| C6 | Samplers（Pipeline 路径）/TextureBinder | `SamplerCache` + `RenderPass.bindTexture(name, view, sampler)` 命名绑定 | 确认 |
+| C6 | Samplers（Pipeline 路径）/TextureBinder | `SamplerCache` + `RenderPass.bindTexture(name, view, sampler)` 命名绑定 | ✅ 已完成（随 C9：instancing 路径用 SamplerCache + bindTexture；GL 路径 TextureBinder/Samplers 仅 indirect/D1 保留） |
 | C7 | ShaderSources（加载/import/循环检测） | `GlslPreprocessor`（moj_import/#version/defines/#line） | 确认（保留 SourceComponent DSL） |
 | C8 | ProgramLinker/ShaderCache | `GlDevice` 的 shaderCache/pipelineCache + `precompilePipeline` | ✅ 已完成（随 C9：FlwPipelines 用 precompilePipeline；GL 程序路径仅 OIT/indirect，D1 保留） |
 | C9 | **Instancing 后端**（InstancedDrawManager/InstancedInstancer/MeshPool 绘制） | `RenderPass`：顶点→`setVertexBuffer(0)`+VertexArrayCache；实例数据→texel buffer uniform（`USAGE_UNIFORM_TEXEL_BUFFER`+`setUniform`）；绘制→`drawIndexed(instanceCount, baseVertex)`；texture buffer 纹理对象自建 | ✅ 垂直切片已落地（24e5bae2、ac335ea2、b8a6c8ef、57f28eb1；齿轮 solid 渲染正确验收达成） |

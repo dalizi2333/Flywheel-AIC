@@ -6,6 +6,7 @@ import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 
@@ -34,6 +35,14 @@ public class UniformBuffer {
 
 	public long ptr() {
 		return clientBuffer.ptr();
+	}
+
+	/**
+	 * 26.1.2 C3: 返回写完 CPU 缓冲的 {@link Std140Builder}（每帧新建 ByteBuffer 视图，position 归零）。
+	 * 写入后调用 {@link #markDirty()} 触发上传。
+	 */
+	public Std140Builder builder() {
+		return Std140Builder.intoBuffer(MemoryUtil.memByteBuffer(clientBuffer.ptr(), (int) clientBuffer.size()));
 	}
 
 	public void markDirty() {

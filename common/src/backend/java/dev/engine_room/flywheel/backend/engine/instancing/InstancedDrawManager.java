@@ -6,12 +6,8 @@ import java.util.List;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
-import org.lwjgl.system.MemoryUtil;
-
-import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
@@ -35,9 +31,10 @@ import dev.engine_room.flywheel.backend.engine.MaterialEncoder;
 import dev.engine_room.flywheel.backend.engine.MaterialRenderState;
 import dev.engine_room.flywheel.backend.engine.MeshPool;
 import dev.engine_room.flywheel.backend.engine.embed.EnvironmentStorage;
+import dev.engine_room.flywheel.backend.engine.uniform.MaterialBlock;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
-import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.DynamicUniformStorage;
 
 /**
  * 26.1.2 C 组: Instancing 后端已切换 RenderPipeline 委托路径（RenderPass 绘制）。
@@ -62,7 +59,10 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private final MeshPool meshPool;
 	private final InstancedLight light;
 
-	private GpuBuffer materialBuffer;
+	/**
+	 * 26.1.2 C3: per-draw 材质块经环形 UBO（DynamicUniformStorage）写入。
+	 */
+	private final DynamicUniformStorage<MaterialBlock> materialStorage = new DynamicUniformStorage<>("Flywheel Material Blocks", FlwPipelines.MATERIAL_BLOCK_SIZE, 16);
 
 	public InstancedDrawManager(InstancingPrograms programs) {
 		programs.acquire();
@@ -126,7 +126,18 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		meshPool.flush(encoder);
 		light.flush(lightStorage, encoder);
 
-		var materialSlices = uploadMaterialBlocks(encoder);
+		// 26.1.2 C3: 环形 UBO 轮转到下一帧条目，再写入本帧全部材质块（mapBuffer 直写，须在 createRenderPass 之前）
+		materialStorage.endFrame();
+		var materialBlocks = new MaterialBlock[draws.size()];
+		for (int i = 0; i < draws.size(); i++) {
+			var drawCall = draws.get(i);
+			materialBlocks[i] = new MaterialBlock(
+					MaterialEncoder.packUberShader(drawCall.material()),
+					MaterialEncoder.packProperties(drawCall.material()),
+					0, // _flw_baseInstance（每 instancer 独立 buffer，恒 0）
+					drawCall.mesh().baseVertex()); // _flw_baseVertex
+		}
+		var materialSlices = materialStorage.writeUniforms(materialBlocks);
 
 		// UBO 上传必须在 createRenderPass 之前（MC 禁止 pass 内 writeToBuffer）
 		var uboSlices = Uniforms.uploadAll(encoder);
@@ -206,55 +217,6 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		pass.bindTexture("flw_lightTex", gameRenderer.lightmap(), samplerCache.getClampToEdge(FilterMode.LINEAR));
 	}
 
-	private GpuBufferSlice[] uploadMaterialBlocks(CommandEncoder encoder) {
-		int count = draws.size();
-		int alignment = RenderSystem.getDevice()
-				.getUniformOffsetAlignment();
-		long alignedSize = alignTo(FlwPipelines.MATERIAL_BLOCK_SIZE, alignment);
-		long total = alignedSize * count;
-
-		if (materialBuffer == null || materialBuffer.size() < total) {
-			if (materialBuffer != null) {
-				materialBuffer.close();
-			}
-			materialBuffer = RenderSystem.getDevice()
-					.createBuffer(() -> "flw_material_blocks", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, total);
-		}
-
-		var block = MemoryBlock.malloc(total);
-		block.clear();
-		var slices = new GpuBufferSlice[count];
-		int i = 0;
-		for (var drawCall : draws) {
-			long offset = (long) i * alignedSize;
-			writeMaterialBlock(block.ptr() + offset, drawCall);
-			slices[i] = materialBuffer.slice(offset, FlwPipelines.MATERIAL_BLOCK_SIZE);
-			i++;
-		}
-
-		// 26.1.2 C4: mapBuffer 持久映射直写，零拷贝。
-		try (var mapped = encoder.mapBuffer(materialBuffer, false, true)) {
-			MemoryUtil.memCopy(block.ptr(), MemoryUtil.memAddress(mapped.data()), total);
-		}
-		block.free();
-		return slices;
-	}
-
-	private static void writeMaterialBlock(long ptr, InstancedDraw drawCall) {
-		int packedFogAndCutout = MaterialEncoder.packUberShader(drawCall.material());
-		int packedMaterialProperties = MaterialEncoder.packProperties(drawCall.material());
-		MemoryUtil.memPutInt(ptr, packedFogAndCutout);
-		MemoryUtil.memPutInt(ptr + 4, packedMaterialProperties);
-		MemoryUtil.memPutInt(ptr + 8, 0); // _flw_baseInstance（每 instancer 独立 buffer，恒 0）
-		MemoryUtil.memPutInt(ptr + 12, drawCall.mesh()
-				.baseVertex()); // _flw_baseVertex
-		// embedded 矩阵（mat4/mat3 @16）：C9 阶段不写（FLW_EMBEDDED 未验证，保持 0）
-	}
-
-	private static long alignTo(long size, int alignment) {
-		return (size + alignment - 1) / alignment * alignment;
-	}
-
 	@Override
 	public void delete() {
 		instancers.values()
@@ -269,10 +231,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		programs.release();
 		light.delete();
 
-		if (materialBuffer != null) {
-			materialBuffer.close();
-			materialBuffer = null;
-		}
+		materialStorage.close();
 
 		super.delete();
 	}

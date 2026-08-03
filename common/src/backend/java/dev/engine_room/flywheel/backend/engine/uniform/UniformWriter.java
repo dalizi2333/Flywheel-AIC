@@ -2,9 +2,9 @@ package dev.engine_room.flywheel.backend.engine.uniform;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3fc;
-import org.lwjgl.system.MemoryUtil;
 
-import dev.engine_room.flywheel.lib.util.ExtraMemoryOps;
+import com.mojang.blaze3d.buffers.Std140Builder;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.Level;
@@ -13,99 +13,90 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 
+/**
+ * 26.1.2 C3: 基于 MC {@link Std140Builder} 的 std140 写入薄封装。
+ * 布局与 1.21.1 手写 layout 一致（vec3 补 16B、vec4 16B、mat4 64B、vec2 8B、int 4B）。
+ */
 class UniformWriter {
-	static long writeInt(long ptr, int value) {
-		MemoryUtil.memPutInt(ptr, value);
-		return ptr + 4;
+	static Std140Builder writeInt(Std140Builder b, int value) {
+		b.putInt(value);
+		return b;
 	}
 
-	static long writeFloat(long ptr, float value) {
-		MemoryUtil.memPutFloat(ptr, value);
-		return ptr + 4;
+	static Std140Builder writeFloat(Std140Builder b, float value) {
+		b.putFloat(value);
+		return b;
 	}
 
-	static long writeVec2(long ptr, float x, float y) {
-		MemoryUtil.memPutFloat(ptr, x);
-		MemoryUtil.memPutFloat(ptr + 4, y);
-		return ptr + 8;
+	static Std140Builder writeVec2(Std140Builder b, float x, float y) {
+		b.putVec2(x, y);
+		return b;
 	}
 
-	static long writeVec3(long ptr, float x, float y, float z) {
-		MemoryUtil.memPutFloat(ptr, x);
-		MemoryUtil.memPutFloat(ptr + 4, y);
-		MemoryUtil.memPutFloat(ptr + 8, z);
-		MemoryUtil.memPutFloat(ptr + 12, 0f); // empty component of vec4 because we don't trust std140
-		return ptr + 16;
+	static Std140Builder writeVec3(Std140Builder b, float x, float y, float z) {
+		b.putVec3(x, y, z);
+		return b;
 	}
 
-	static long writeVec3(long ptr, Vector3fc vec) {
-		return writeVec3(ptr, vec.x(), vec.y(), vec.z());
+	static Std140Builder writeVec3(Std140Builder b, Vector3fc vec) {
+		b.putVec3(vec);
+		return b;
 	}
 
-	static long writeVec4(long ptr, float x, float y, float z, float w) {
-		MemoryUtil.memPutFloat(ptr, x);
-		MemoryUtil.memPutFloat(ptr + 4, y);
-		MemoryUtil.memPutFloat(ptr + 8, z);
-		MemoryUtil.memPutFloat(ptr + 12, w);
-		return ptr + 16;
+	static Std140Builder writeVec4(Std140Builder b, float x, float y, float z, float w) {
+		b.putVec4(x, y, z, w);
+		return b;
 	}
 
-	static long writeIVec2(long ptr, int x, int y) {
-		MemoryUtil.memPutInt(ptr, x);
-		MemoryUtil.memPutInt(ptr + 4, y);
-		return ptr + 8;
+	static Std140Builder writeIVec2(Std140Builder b, int x, int y) {
+		b.putIVec2(x, y);
+		return b;
 	}
 
-	static long writeIVec3(long ptr, int x, int y, int z) {
-		MemoryUtil.memPutInt(ptr, x);
-		MemoryUtil.memPutInt(ptr + 4, y);
-		MemoryUtil.memPutInt(ptr + 8, z);
-		MemoryUtil.memPutInt(ptr + 12, 0); // empty component of vec4 because we don't trust std140
-		return ptr + 16;
+	static Std140Builder writeIVec3(Std140Builder b, int x, int y, int z) {
+		b.putIVec3(x, y, z);
+		return b;
 	}
 
-	static long writeIVec4(long ptr, int x, int y, int z, int w) {
-		MemoryUtil.memPutInt(ptr, x);
-		MemoryUtil.memPutInt(ptr + 4, y);
-		MemoryUtil.memPutInt(ptr + 8, z);
-		MemoryUtil.memPutInt(ptr + 12, w);
-		return ptr + 16;
+	static Std140Builder writeIVec4(Std140Builder b, int x, int y, int z, int w) {
+		b.putIVec4(x, y, z, w);
+		return b;
 	}
 
-	static long writeMat4(long ptr, Matrix4f mat) {
-		ExtraMemoryOps.putMatrix4f(ptr, mat);
-		return ptr + 64;
+	static Std140Builder writeMat4(Std140Builder b, Matrix4f mat) {
+		b.putMat4f(mat);
+		return b;
 	}
 
-	static long writeInFluidAndBlock(long ptr, Level level, BlockPos blockPos, Vec3 pos) {
+	static Std140Builder writeInFluidAndBlock(Std140Builder b, Level level, BlockPos blockPos, Vec3 pos) {
 		FluidState fluidState = level.getFluidState(blockPos);
 		BlockState blockState = level.getBlockState(blockPos);
 		float height = fluidState.getHeight(level, blockPos);
 
 		if (fluidState.isEmpty()) {
-			MemoryUtil.memPutInt(ptr, 0);
+			b.putInt(0);
 		} else if (pos.y < blockPos.getY() + height) {
 			// TODO: handle custom fluids via defines
 			if (fluidState.is(FluidTags.WATER)) {
-				MemoryUtil.memPutInt(ptr, 1);
+				b.putInt(1);
 			} else if (fluidState.is(FluidTags.LAVA)) {
-				MemoryUtil.memPutInt(ptr, 2);
+				b.putInt(2);
 			} else {
-				MemoryUtil.memPutInt(ptr, -1);
+				b.putInt(-1);
 			}
 		}
 
 		if (blockState.isAir()) {
-			MemoryUtil.memPutInt(ptr + 4, 0);
+			b.putInt(0);
 		} else {
 			// TODO: handle custom blocks via defines
 			if (blockState.is(Blocks.POWDER_SNOW)) {
-				MemoryUtil.memPutInt(ptr + 4, 0);
+				b.putInt(0);
 			} else {
-				MemoryUtil.memPutInt(ptr + 4, -1);
+				b.putInt(-1);
 			}
 		}
 
-		return ptr + 8;
+		return b;
 	}
 }

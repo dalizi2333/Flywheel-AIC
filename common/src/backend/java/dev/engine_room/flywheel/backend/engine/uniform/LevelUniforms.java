@@ -2,6 +2,9 @@ package dev.engine_room.flywheel.backend.engine.uniform;
 
 import org.joml.Vector3f;
 
+import com.mojang.blaze3d.buffers.Std140Builder;
+import com.mojang.blaze3d.buffers.Std140SizeCalculator;
+
 import dev.engine_room.flywheel.api.backend.RenderContext;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.ResourceKey;
@@ -13,7 +16,25 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.phys.Vec3;
 
 public final class LevelUniforms extends UniformWriter {
-	private static final int SIZE = 16 * 4 + 4 * 12;
+	private static final int SIZE = new Std140SizeCalculator()
+			.putVec4()
+			.putVec4()
+			.putVec3()
+			.putVec3()
+			.putInt()
+			.putFloat()
+			.putInt()
+			.putFloat()
+			.putFloat()
+			.putInt()
+			.putInt()
+			.putFloat()
+			.putInt()
+			.putFloat()
+			.putFloat()
+			.putInt()
+			.putInt()
+			.get();
 	static final UniformBuffer BUFFER = new UniformBuffer(Uniforms.LEVEL_INDEX, SIZE);
 
 	// 26.1.2: Lighting.setupLevelDiffuseLighting 已删，光源方向从 MC Lighting 常量复制（值同 1.21.1）
@@ -26,7 +47,7 @@ public final class LevelUniforms extends UniformWriter {
 	}
 
 	public static void update(RenderContext context) {
-		long ptr = BUFFER.ptr();
+		Std140Builder b = BUFFER.builder();
 
 		ClientLevel level = context.level();
 		float partialTick = context.partialTick();
@@ -40,39 +61,39 @@ public final class LevelUniforms extends UniformWriter {
 		int cloudColorInt = probe.getValue(EnvironmentAttributes.CLOUD_COLOR, partialTick);
 		Vec3 skyColor = new Vec3(ARGB.red(skyColorInt) / 255f, ARGB.green(skyColorInt) / 255f, ARGB.blue(skyColorInt) / 255f);
 		Vec3 cloudColor = new Vec3(ARGB.red(cloudColorInt) / 255f, ARGB.green(cloudColorInt) / 255f, ARGB.blue(cloudColorInt) / 255f);
-		ptr = writeVec4(ptr, (float) skyColor.x, (float) skyColor.y, (float) skyColor.z, 1f);
-		ptr = writeVec4(ptr, (float) cloudColor.x, (float) cloudColor.y, (float) cloudColor.z, 1f);
+		b = writeVec4(b, (float) skyColor.x, (float) skyColor.y, (float) skyColor.z, 1f);
+		b = writeVec4(b, (float) cloudColor.x, (float) cloudColor.y, (float) cloudColor.z, 1f);
 
 		if (nether) {
-			ptr = writeVec3(ptr, NETHER_DIFFUSE_LIGHT_0);
-			ptr = writeVec3(ptr, NETHER_DIFFUSE_LIGHT_1);
+			b = writeVec3(b, NETHER_DIFFUSE_LIGHT_0);
+			b = writeVec3(b, NETHER_DIFFUSE_LIGHT_1);
 		} else {
-			ptr = writeVec3(ptr, DIFFUSE_LIGHT_0);
-			ptr = writeVec3(ptr, DIFFUSE_LIGHT_1);
+			b = writeVec3(b, DIFFUSE_LIGHT_0);
+			b = writeVec3(b, DIFFUSE_LIGHT_1);
 		}
 
 		// 26.1.2: ClientLevelData 仅暴露 getGameTime()（long ticks），日内时间自行换算
 		long dayTime = level.getLevelData().getGameTime() % 24000L;
-		ptr = writeInt(ptr, 0); // levelDay
-		ptr = writeFloat(ptr, dayTime / 24000f);
+		b = writeInt(b, 0); // levelDay
+		b = writeFloat(b, dayTime / 24000f);
 
-		ptr = writeInt(ptr, level.dimensionType().hasSkyLight() ? 1 : 0);
+		b = writeInt(b, level.dimensionType().hasSkyLight() ? 1 : 0);
 
-		ptr = writeFloat(ptr, probe.getValue(EnvironmentAttributes.SUN_ANGLE, partialTick));
+		b = writeFloat(b, probe.getValue(EnvironmentAttributes.SUN_ANGLE, partialTick));
 
 		// 26.1.2: 月相亮度用 MOON_BRIGHTNESS_PER_PHASE 表（与 1.21.1 getMoonBrightness 一致）
-		ptr = writeFloat(ptr, DimensionType.MOON_BRIGHTNESS_PER_PHASE[probe.getValue(EnvironmentAttributes.MOON_PHASE, partialTick).index()]);
-		ptr = writeInt(ptr, probe.getValue(EnvironmentAttributes.MOON_PHASE, partialTick).index());
+		b = writeFloat(b, DimensionType.MOON_BRIGHTNESS_PER_PHASE[probe.getValue(EnvironmentAttributes.MOON_PHASE, partialTick).index()]);
+		b = writeInt(b, probe.getValue(EnvironmentAttributes.MOON_PHASE, partialTick).index());
 
-		ptr = writeInt(ptr, level.isRaining() ? 1 : 0);
-		ptr = writeFloat(ptr, level.getRainLevel(partialTick));
-		ptr = writeInt(ptr, level.isThundering() ? 1 : 0);
-		ptr = writeFloat(ptr, level.getThunderLevel(partialTick));
+		b = writeInt(b, level.isRaining() ? 1 : 0);
+		b = writeFloat(b, level.getRainLevel(partialTick));
+		b = writeInt(b, level.isThundering() ? 1 : 0);
+		b = writeFloat(b, level.getThunderLevel(partialTick));
 
-		ptr = writeFloat(ptr, level.getSkyDarken());
+		b = writeFloat(b, level.getSkyDarken());
 
 		// 26.1.2: constantAmbientLight 等价于 Nether 维度的 cardinalLighting（DimensionEffects 已并入 EnvironmentAttributes）
-		ptr = writeInt(ptr, nether ? 1 : 0);
+		b = writeInt(b, nether ? 1 : 0);
 
 		// TODO: use defines for custom dimension ids
         int dimensionId;
@@ -86,7 +107,7 @@ public final class LevelUniforms extends UniformWriter {
         } else {
             dimensionId = -1;
         }
-        ptr = writeInt(ptr, dimensionId);
+        b = writeInt(b, dimensionId);
 
 		BUFFER.markDirty();
     }

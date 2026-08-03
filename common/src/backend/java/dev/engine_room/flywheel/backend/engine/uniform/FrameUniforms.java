@@ -4,7 +4,9 @@ import org.joml.Math;
 import org.joml.Matrix4f;
 import org.joml.Vector2f;
 import org.joml.Vector3f;
-import org.lwjgl.system.MemoryUtil;
+
+import com.mojang.blaze3d.buffers.Std140Builder;
+import com.mojang.blaze3d.buffers.Std140SizeCalculator;
 
 import dev.engine_room.flywheel.api.backend.RenderContext;
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
@@ -20,7 +22,69 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 public final class FrameUniforms extends UniformWriter {
-	private static final int SIZE = 96 + 64 * 9 + 16 * 5 + 8 * 2 + 8 + 4 * 19;
+	private static final int SIZE = new Std140SizeCalculator()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putInt()
+			.putInt()
+			.putMat4f()
+			.putMat4f()
+			.putMat4f()
+			.putMat4f()
+			.putMat4f()
+			.putMat4f()
+			.putMat4f()
+			.putMat4f()
+			.putMat4f()
+			.putIVec3()
+			.putVec3()
+			.putVec3()
+			.putVec3()
+			.putVec3()
+			.putVec2()
+			.putVec2()
+			.putVec2()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putInt()
+			.putInt()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putIVec2()
+			.putInt()
+			.putFloat()
+			.get();
 	static final UniformBuffer BUFFER = new UniformBuffer(Uniforms.FRAME_INDEX, SIZE);
 
 	private static final Matrix4f VIEW = new Matrix4f();
@@ -39,6 +103,9 @@ public final class FrameUniforms extends UniformWriter {
 	private static final Vector3f CAMERA_LOOK_PREV = new Vector3f();
 	private static final Vector2f CAMERA_ROT = new Vector2f();
 	private static final Vector2f CAMERA_ROT_PREV = new Vector2f();
+
+	/** 已写入的裁剪平面（24 个 float），供 frustum 暂停调试时冻结复用。 */
+	private static final float[] FRUSTUM_PLANES = new float[24];
 
 	private static boolean firstWrite = true;
 
@@ -63,7 +130,7 @@ public final class FrameUniforms extends UniformWriter {
 	}
 
 	public static void update(RenderContext context) {
-		long ptr = BUFFER.ptr();
+		Std140Builder b = BUFFER.builder();
 		setPrev();
 
 		Vec3i renderOrigin = VisualizationManager.getOrThrow(context.level())
@@ -90,44 +157,42 @@ public final class FrameUniforms extends UniformWriter {
 		}
 
 		if (firstWrite || !frustumPaused || frustumCapture) {
-			writePackedFrustumPlanes(ptr, VIEW_PROJECTION);
+			computeFrustumPlanes(VIEW_PROJECTION);
 			frustumCapture = false;
 		}
+		writeFrustumPlanes(b);
 
-		ptr += 96;
+		b = writeCullData(b);
 
-		ptr = writeCullData(ptr);
+		b = writeMatrices(b);
 
-		ptr = writeMatrices(ptr);
+		b = writeRenderOrigin(b, renderOrigin);
 
-		ptr = writeRenderOrigin(ptr, renderOrigin);
-
-		ptr = writeCamera(ptr);
+		b = writeCamera(b);
 
 		var window = Minecraft.getInstance()
 				.getWindow();
-		ptr = writeVec2(ptr, window.getWidth(), window.getHeight());
-		ptr = writeFloat(ptr, (float) window.getWidth() / (float) window.getHeight());
+		b = writeVec2(b, window.getWidth(), window.getHeight());
+		b = writeFloat(b, (float) window.getWidth() / (float) window.getHeight());
 		// default line width: net.minecraft.client.renderer.RenderStateShard.LineStateShard
-		ptr = writeFloat(ptr, Math.max(2.5F, (float) window.getWidth() / 1920.0F * 2.5F));
-		ptr = writeFloat(ptr, Minecraft.getInstance().gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar);
+		b = writeFloat(b, Math.max(2.5F, (float) window.getWidth() / 1920.0F * 2.5F));
+		b = writeFloat(b, Minecraft.getInstance().gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar);
 
-		ptr = writeTime(ptr, context);
+		b = writeTime(b, context);
 
-		ptr = writeCameraIn(ptr, camera);
+		b = writeCameraIn(b, camera);
 
-		ptr = writeInt(ptr, debugMode);
+		b = writeInt(b, debugMode);
 
 		// OIT noise factor
-		ptr = writeFloat(ptr, 0.07f);
+		b = writeFloat(b, 0.07f);
 
 		firstWrite = false;
 		BUFFER.markDirty();
 	}
 
-	private static long writeRenderOrigin(long ptr, Vec3i renderOrigin) {
-		ptr = writeIVec3(ptr, renderOrigin.getX(), renderOrigin.getY(), renderOrigin.getZ());
-		return ptr;
+	private static Std140Builder writeRenderOrigin(Std140Builder b, Vec3i renderOrigin) {
+		return writeIVec3(b, renderOrigin.getX(), renderOrigin.getY(), renderOrigin.getZ());
 	}
 
 	private static void setPrev() {
@@ -139,30 +204,30 @@ public final class FrameUniforms extends UniformWriter {
 		CAMERA_ROT_PREV.set(CAMERA_ROT);
 	}
 
-	private static long writeMatrices(long ptr) {
-		ptr = writeMat4(ptr, VIEW);
-		ptr = writeMat4(ptr, VIEW.invert(VIEW_INVERSE));
-		ptr = writeMat4(ptr, VIEW_PREV);
-		ptr = writeMat4(ptr, PROJECTION);
-		ptr = writeMat4(ptr, PROJECTION.invert(PROJECTION_INVERSE));
-		ptr = writeMat4(ptr, PROJECTION_PREV);
-		ptr = writeMat4(ptr, VIEW_PROJECTION);
-		ptr = writeMat4(ptr, VIEW_PROJECTION.invert(VIEW_PROJECTION_INVERSE));
-		ptr = writeMat4(ptr, VIEW_PROJECTION_PREV);
-		return ptr;
+	private static Std140Builder writeMatrices(Std140Builder b) {
+		b = writeMat4(b, VIEW);
+		b = writeMat4(b, VIEW.invert(VIEW_INVERSE));
+		b = writeMat4(b, VIEW_PREV);
+		b = writeMat4(b, PROJECTION);
+		b = writeMat4(b, PROJECTION.invert(PROJECTION_INVERSE));
+		b = writeMat4(b, PROJECTION_PREV);
+		b = writeMat4(b, VIEW_PROJECTION);
+		b = writeMat4(b, VIEW_PROJECTION.invert(VIEW_PROJECTION_INVERSE));
+		b = writeMat4(b, VIEW_PROJECTION_PREV);
+		return b;
 	}
 
-	private static long writeCamera(long ptr) {
-		ptr = writeVec3(ptr, CAMERA_POS.x, CAMERA_POS.y, CAMERA_POS.z);
-		ptr = writeVec3(ptr, CAMERA_POS_PREV.x, CAMERA_POS_PREV.y, CAMERA_POS_PREV.z);
-		ptr = writeVec3(ptr, CAMERA_LOOK.x, CAMERA_LOOK.y, CAMERA_LOOK.z);
-		ptr = writeVec3(ptr, CAMERA_LOOK_PREV.x, CAMERA_LOOK_PREV.y, CAMERA_LOOK_PREV.z);
-		ptr = writeVec2(ptr, CAMERA_ROT.x, CAMERA_ROT.y);
-		ptr = writeVec2(ptr, CAMERA_ROT_PREV.x, CAMERA_ROT_PREV.y);
-		return ptr;
+	private static Std140Builder writeCamera(Std140Builder b) {
+		b = writeVec3(b, CAMERA_POS.x, CAMERA_POS.y, CAMERA_POS.z);
+		b = writeVec3(b, CAMERA_POS_PREV.x, CAMERA_POS_PREV.y, CAMERA_POS_PREV.z);
+		b = writeVec3(b, CAMERA_LOOK.x, CAMERA_LOOK.y, CAMERA_LOOK.z);
+		b = writeVec3(b, CAMERA_LOOK_PREV.x, CAMERA_LOOK_PREV.y, CAMERA_LOOK_PREV.z);
+		b = writeVec2(b, CAMERA_ROT.x, CAMERA_ROT.y);
+		b = writeVec2(b, CAMERA_ROT_PREV.x, CAMERA_ROT_PREV.y);
+		return b;
 	}
 
-	private static long writeTime(long ptr, RenderContext context) {
+	private static Std140Builder writeTime(Std140Builder b, RenderContext context) {
 		int ticks = ((LevelRendererAccessor) context.renderer()).flywheel$getTicks();
 		float partialTick = context.partialTick();
 		float renderTicks = ticks + partialTick;
@@ -170,29 +235,29 @@ public final class FrameUniforms extends UniformWriter {
 		float systemSeconds = Util.getMillis() / 1000f;
 		int systemMillis = (int) (Util.getMillis() % Integer.MAX_VALUE);
 
-		ptr = writeInt(ptr, ticks);
-		ptr = writeFloat(ptr, partialTick);
-		ptr = writeFloat(ptr, renderTicks);
-		ptr = writeFloat(ptr, renderSeconds);
-		ptr = writeFloat(ptr, systemSeconds);
-		ptr = writeInt(ptr, systemMillis);
-		return ptr;
+		b = writeInt(b, ticks);
+		b = writeFloat(b, partialTick);
+		b = writeFloat(b, renderTicks);
+		b = writeFloat(b, renderSeconds);
+		b = writeFloat(b, systemSeconds);
+		b = writeInt(b, systemMillis);
+		return b;
 	}
 
-	private static long writeCameraIn(long ptr, Camera camera) {
+	private static Std140Builder writeCameraIn(Std140Builder b, Camera camera) {
 		if (!camera.isInitialized()) {
-			ptr = writeInt(ptr, 0);
-			ptr = writeInt(ptr, 0);
-			return ptr;
+			b = writeInt(b, 0);
+			b = writeInt(b, 0);
+			return b;
 		}
 
 		Level level = Minecraft.getInstance().level;
 		BlockPos blockPos = camera.blockPosition();
 		Vec3 cameraPos = camera.position();
-		return writeInFluidAndBlock(ptr, level, blockPos, cameraPos);
+		return writeInFluidAndBlock(b, level, blockPos, cameraPos);
 	}
 
-	private static long writeCullData(long ptr) {
+	private static Std140Builder writeCullData(Std140Builder b) {
 		var mc = Minecraft.getInstance();
 		var mainRenderTarget = mc.getMainRenderTarget();
 
@@ -200,38 +265,24 @@ public final class FrameUniforms extends UniformWriter {
 		int pyramidHeight = DepthPyramid.mip0Size(mainRenderTarget.height);
 		int pyramidDepth = DepthPyramid.getImageMipLevels(pyramidWidth, pyramidHeight);
 
-		ptr = writeFloat(ptr, Camera.PROJECTION_Z_NEAR); // zNear
-		ptr = writeFloat(ptr, mc.gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar); // zFar
-		ptr = writeFloat(ptr, PROJECTION.m00()); // P00
-		ptr = writeFloat(ptr, PROJECTION.m11()); // P11
-		ptr = writeFloat(ptr, pyramidWidth); // pyramidWidth
-		ptr = writeFloat(ptr, pyramidHeight); // pyramidHeight
-		ptr = writeInt(ptr, pyramidDepth - 1); // pyramidLevels
-		ptr = writeInt(ptr, 0); // useMin
+		b = writeFloat(b, Camera.PROJECTION_Z_NEAR); // zNear
+		b = writeFloat(b, mc.gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar); // zFar
+		b = writeFloat(b, PROJECTION.m00()); // P00
+		b = writeFloat(b, PROJECTION.m11()); // P11
+		b = writeFloat(b, pyramidWidth); // pyramidWidth
+		b = writeFloat(b, pyramidHeight); // pyramidHeight
+		b = writeInt(b, pyramidDepth - 1); // pyramidLevels
+		b = writeInt(b, 0); // useMin
 
-		return ptr;
+		return b;
 	}
 
 	/**
-	 * Writes the frustum planes of the given projection matrix to the given buffer.<p>
-	 * Uses a different format that is friendly towards an optimized instruction-parallel
-	 * implementation of sphere-frustum intersection.<p>
-	 * The format is as follows:<p>
-	 * {@code vec4(nxX, pxX, nyX, pyX)}<br>
-	 * {@code vec4(nxY, pxY, nyY, pyY)}<br>
-	 * {@code vec4(nxZ, pxZ, nyZ, pyZ)}<br>
-	 * {@code vec4(nxW, pxW, nyW, pyW)}<br>
-	 * {@code vec2(nzX, pzX)}<br>
-	 * {@code vec2(nzY, pzY)}<br>
-	 * {@code vec2(nzZ, pzZ)}<br>
-	 * {@code vec2(nzW, pzW)}<br>
-	 * <p>
-	 * Writes 96 bytes to the buffer.
-	 *
-	 * @param ptr The buffer to write the planes to.
-	 * @param m   The projection matrix to compute the frustum planes for.
+	 * 计算 24 个裁剪平面（对应 {@link #FRUSTUM_PLANES}），供写入或暂停冻结复用。
+	 * 使用对球-视锥相交的指令级友好格式。
+	 * {@code vec4(nxX, pxX, nyX, pyX)} … {@code vec2(nzW, pzW)}，共 96 字节。
 	 */
-	private static void writePackedFrustumPlanes(long ptr, Matrix4f m) {
+	private static void computeFrustumPlanes(Matrix4f m) {
 		float nxX, nxY, nxZ, nxW;
 		float pxX, pxY, pxZ, pxW;
 		float nyX, nyY, nyZ, nyW;
@@ -300,30 +351,36 @@ public final class FrameUniforms extends UniformWriter {
 		pzZ *= invl;
 		pzW *= invl;
 
-		MemoryUtil.memPutFloat(ptr, nxX);
-		MemoryUtil.memPutFloat(ptr + 4, pxX);
-		MemoryUtil.memPutFloat(ptr + 8, nyX);
-		MemoryUtil.memPutFloat(ptr + 12, pyX);
-		MemoryUtil.memPutFloat(ptr + 16, nxY);
-		MemoryUtil.memPutFloat(ptr + 20, pxY);
-		MemoryUtil.memPutFloat(ptr + 24, nyY);
-		MemoryUtil.memPutFloat(ptr + 28, pyY);
-		MemoryUtil.memPutFloat(ptr + 32, nxZ);
-		MemoryUtil.memPutFloat(ptr + 36, pxZ);
-		MemoryUtil.memPutFloat(ptr + 40, nyZ);
-		MemoryUtil.memPutFloat(ptr + 44, pyZ);
-		MemoryUtil.memPutFloat(ptr + 48, nxW);
-		MemoryUtil.memPutFloat(ptr + 52, pxW);
-		MemoryUtil.memPutFloat(ptr + 56, nyW);
-		MemoryUtil.memPutFloat(ptr + 60, pyW);
-		MemoryUtil.memPutFloat(ptr + 64, nzX);
-		MemoryUtil.memPutFloat(ptr + 68, pzX);
-		MemoryUtil.memPutFloat(ptr + 72, nzY);
-		MemoryUtil.memPutFloat(ptr + 76, pzY);
-		MemoryUtil.memPutFloat(ptr + 80, nzZ);
-		MemoryUtil.memPutFloat(ptr + 84, pzZ);
-		MemoryUtil.memPutFloat(ptr + 88, nzW);
-		MemoryUtil.memPutFloat(ptr + 92, pzW);
+		FRUSTUM_PLANES[0] = nxX;
+		FRUSTUM_PLANES[1] = pxX;
+		FRUSTUM_PLANES[2] = nyX;
+		FRUSTUM_PLANES[3] = pyX;
+		FRUSTUM_PLANES[4] = nxY;
+		FRUSTUM_PLANES[5] = pxY;
+		FRUSTUM_PLANES[6] = nyY;
+		FRUSTUM_PLANES[7] = pyY;
+		FRUSTUM_PLANES[8] = nxZ;
+		FRUSTUM_PLANES[9] = pxZ;
+		FRUSTUM_PLANES[10] = nyZ;
+		FRUSTUM_PLANES[11] = pyZ;
+		FRUSTUM_PLANES[12] = nxW;
+		FRUSTUM_PLANES[13] = pxW;
+		FRUSTUM_PLANES[14] = nyW;
+		FRUSTUM_PLANES[15] = pyW;
+		FRUSTUM_PLANES[16] = nzX;
+		FRUSTUM_PLANES[17] = pzX;
+		FRUSTUM_PLANES[18] = nzY;
+		FRUSTUM_PLANES[19] = pzY;
+		FRUSTUM_PLANES[20] = nzZ;
+		FRUSTUM_PLANES[21] = pzZ;
+		FRUSTUM_PLANES[22] = nzW;
+		FRUSTUM_PLANES[23] = pzW;
+	}
+
+	private static void writeFrustumPlanes(Std140Builder b) {
+		for (float f : FRUSTUM_PLANES) {
+			b.putFloat(f);
+		}
 	}
 
 	public static boolean debugOn() {

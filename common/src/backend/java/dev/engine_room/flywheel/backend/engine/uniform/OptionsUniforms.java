@@ -1,28 +1,46 @@
 package dev.engine_room.flywheel.backend.engine.uniform;
 
+import com.mojang.blaze3d.buffers.Std140Builder;
+import com.mojang.blaze3d.buffers.Std140SizeCalculator;
+
 import net.minecraft.client.Options;
 
 public final class OptionsUniforms extends UniformWriter {
-	private static final int SIZE = 4 * 14;
+	private static final int SIZE = new Std140SizeCalculator()
+			.putFloat()
+			.putInt()
+			.putFloat()
+			.putFloat()
+			.putFloat()
+			.putInt()
+			.putInt()
+			.putInt()
+			.putInt()
+			.putFloat()
+			.putInt()
+			.putFloat()
+			.putFloat()
+			.putInt()
+			.get();
 	static final UniformBuffer BUFFER = new UniformBuffer(Uniforms.OPTIONS_INDEX, SIZE);
 
 	public static void update(Options options) {
-		long ptr = BUFFER.ptr();
+		Std140Builder b = BUFFER.builder();
 
-		ptr = writeFloat(ptr, options.gamma().get().floatValue());
-		ptr = writeInt(ptr, options.fov().get());
-		ptr = writeFloat(ptr, options.screenEffectScale().get().floatValue());
-		ptr = writeFloat(ptr, options.glintSpeed().get().floatValue());
-		ptr = writeFloat(ptr, options.glintStrength().get().floatValue());
-		ptr = writeInt(ptr, options.biomeBlendRadius().get());
-		ptr = writeInt(ptr, options.ambientOcclusion().get() ? 1 : 0);
-		ptr = writeInt(ptr, options.bobView().get() ? 1 : 0);
-		ptr = writeInt(ptr, options.highContrast().get() ? 1 : 0);
-		ptr = writeFloat(ptr, options.textBackgroundOpacity().get().floatValue());
-		ptr = writeInt(ptr, options.backgroundForChatOnly().get() ? 1 : 0);
-		ptr = writeFloat(ptr, options.darknessEffectScale().get().floatValue());
-		ptr = writeFloat(ptr, options.damageTiltStrength().get().floatValue());
-		ptr = writeInt(ptr, options.hideLightningFlash().get() ? 1 : 0);
+		b = writeFloat(b, options.gamma().get().floatValue());
+		b = writeInt(b, options.fov().get());
+		b = writeFloat(b, options.screenEffectScale().get().floatValue());
+		b = writeFloat(b, options.glintSpeed().get().floatValue());
+		b = writeFloat(b, options.glintStrength().get().floatValue());
+		b = writeInt(b, options.biomeBlendRadius().get());
+		b = writeInt(b, options.ambientOcclusion().get() ? 1 : 0);
+		b = writeInt(b, options.bobView().get() ? 1 : 0);
+		b = writeInt(b, options.highContrast().get() ? 1 : 0);
+		b = writeFloat(b, options.textBackgroundOpacity().get().floatValue());
+		b = writeInt(b, options.backgroundForChatOnly().get() ? 1 : 0);
+		b = writeFloat(b, options.darknessEffectScale().get().floatValue());
+		b = writeFloat(b, options.damageTiltStrength().get().floatValue());
+		b = writeInt(b, options.hideLightningFlash().get() ? 1 : 0);
 
 		BUFFER.markDirty();
 	}
