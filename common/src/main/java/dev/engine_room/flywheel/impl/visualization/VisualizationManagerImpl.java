@@ -22,6 +22,7 @@ import dev.engine_room.flywheel.api.visualization.VisualizationLevel;
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
 import dev.engine_room.flywheel.backend.engine.EngineImpl;
 import dev.engine_room.flywheel.impl.FlwConfig;
+import dev.engine_room.flywheel.impl.FlwImplXplat;
 import dev.engine_room.flywheel.impl.extension.LevelExtension;
 import dev.engine_room.flywheel.impl.task.Flag;
 import dev.engine_room.flywheel.impl.task.FlwTaskExecutor;
@@ -39,7 +40,6 @@ import dev.engine_room.flywheel.lib.task.IfElsePlan;
 import dev.engine_room.flywheel.lib.task.MapContextPlan;
 import dev.engine_room.flywheel.lib.task.NestedPlan;
 import dev.engine_room.flywheel.lib.task.SimplePlan;
-import dev.engine_room.flywheel.lib.util.LevelAttached;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.Minecraft;
@@ -52,12 +52,14 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.neoforged.neoforge.attachment.AttachmentType;
 
 /**
  * A manager class for a single level where visualization is supported.
  */
 public class VisualizationManagerImpl implements VisualizationManager {
-	private static final LevelAttached<VisualizationManagerImpl> MANAGERS = new LevelAttached<>(VisualizationManagerImpl::new, VisualizationManagerImpl::delete);
+	/** C11: level 上存储 manager 的附件类型（NeoForge AttachmentHolder）。 */
+	private static final AttachmentType<VisualizationManagerImpl> ATTACHMENT = FlwImplXplat.INSTANCE.visualizationManagerAttachment();
 
 	private final TaskExecutorImpl taskExecutor;
 	private final DistanceUpdateLimiterImpl frameLimiter;
@@ -189,7 +191,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
 			return null;
 		}
 
-		return MANAGERS.get(level);
+		return ((Level) level).getData(ATTACHMENT);
 	}
 
 	public static VisualizationManagerImpl getOrThrow(@Nullable LevelAccessor level) {
@@ -197,17 +199,30 @@ public class VisualizationManagerImpl implements VisualizationManager {
 			throw new IllegalStateException("Cannot retrieve visualization manager when visualization is not supported by level '" + level + "'!");
 		}
 
-		return MANAGERS.get(level);
+		return ((Level) level).getData(ATTACHMENT);
+	}
+
+	/**
+	 * C11: 供 NeoForge AttachmentType 默认工厂创建 manager（构造函数为 private）。
+	 */
+	public static VisualizationManagerImpl create(LevelAccessor level) {
+		return new VisualizationManagerImpl(level);
 	}
 
 	// TODO: Consider making these reset actions reuse the existing game objects instead of re-adding them
 	//  potentially by keeping the same VisualizationManagerImpl and deleting the engine and visuals but not the game objects
 	public static void reset(LevelAccessor level) {
-		MANAGERS.remove(level);
+		if (level instanceof Level l) {
+			l.removeData(ATTACHMENT);
+		}
 	}
 
 	public static void resetAll() {
-		MANAGERS.reset();
+		// C11: 客户端实际单 level，移除当前 level 的 manager 附件即可
+		var mc = Minecraft.getInstance();
+		if (mc.level != null) {
+			((Level) mc.level).removeData(ATTACHMENT);
+		}
 	}
 
 	@Override
@@ -332,7 +347,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
 	/**
 	 * Free all acquired resources and delete this manager.
 	 */
-	private void delete() {
+	public void delete() {
 		// Just finish everything. This may include the work of others but that's okay.
 		taskExecutor.syncPoint();
 

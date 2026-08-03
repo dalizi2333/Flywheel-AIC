@@ -1,8 +1,10 @@
 package dev.engine_room.flywheel.impl;
 
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererEvent;
+import dev.engine_room.flywheel.impl.visualization.VisualizationManagerImpl;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
 
 public class FlwImplXplatImpl implements FlwImplXplat {
@@ -24,5 +26,10 @@ public class FlwImplXplatImpl implements FlwImplXplat {
 	@Override
 	public FlwConfig getConfig() {
 		return NeoForgeFlwConfig.INSTANCE;
+	}
+
+	@Override
+	public AttachmentType<VisualizationManagerImpl> visualizationManagerAttachment() {
+		return FlywheelNeoForge.visualizationManagerAttachment();
 	}
 }

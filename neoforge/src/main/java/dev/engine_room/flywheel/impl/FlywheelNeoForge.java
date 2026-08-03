@@ -15,8 +15,8 @@ import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.impl.LevelRendererDuck;
 import dev.engine_room.flywheel.impl.event.RenderContextImpl;
 import dev.engine_room.flywheel.impl.visualization.VisualizationEventHandler;
+import dev.engine_room.flywheel.impl.visualization.VisualizationManagerImpl;
 import dev.engine_room.flywheel.lib.model.baked.PartialModelEventHandler;
-import dev.engine_room.flywheel.lib.util.LevelAttached;
 import dev.engine_room.flywheel.lib.util.RendererReloadCache;
 import dev.engine_room.flywheel.lib.util.ResourceReloadHolder;
 import dev.engine_room.flywheel.lib.util.ResourceUtil;
@@ -26,6 +26,7 @@ import net.minecraft.client.gui.components.debug.DebugScreenProfile;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.commands.synchronization.ArgumentTypeInfos;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.CrashReportCallables;
@@ -33,6 +34,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModLoader;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.ClientResourceLoadFinishedEvent;
 import net.neoforged.neoforge.client.event.RegisterDebugEntriesEvent;
@@ -43,11 +45,26 @@ import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
 @Mod(value = Flywheel.ID, dist = Dist.CLIENT)
 public final class FlywheelNeoForge {
 	@UnknownNullability
 	private static ArtifactVersion version;
+
+	/**
+	 * C11: 存储 VisualizationManagerImpl 的 level 附件类型（NeoForge AttachmentHolder）。
+	 */
+	private static final DeferredRegister<AttachmentType<?>> ATTACHMENT_TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, Flywheel.ID);
+	private static final DeferredHolder<AttachmentType<?>, AttachmentType<VisualizationManagerImpl>> VISUALIZATION_MANAGER = ATTACHMENT_TYPES.register("visualization_manager", () -> AttachmentType.builder(holder -> VisualizationManagerImpl.create((Level) holder))
+			.build());
+
+	/** C11: 返回存储 VisualizationManagerImpl 的 level 附件类型。 */
+	public static AttachmentType<VisualizationManagerImpl> visualizationManagerAttachment() {
+		return VISUALIZATION_MANAGER.get();
+	}
 
 	public FlywheelNeoForge(IEventBus modEventBus, ModContainer modContainer) {
 		version = modContainer
@@ -57,6 +74,8 @@ public final class FlywheelNeoForge {
 		IEventBus gameEventBus = NeoForge.EVENT_BUS;
 
 		NeoForgeFlwConfig.INSTANCE.registerSpecs(modContainer);
+
+		ATTACHMENT_TYPES.register(modEventBus);
 
 		registerImplEventListeners(gameEventBus, modEventBus);
 		registerLibEventListeners(gameEventBus, modEventBus);
@@ -132,7 +151,16 @@ public final class FlywheelNeoForge {
 	}
 
 	private static void registerLibEventListeners(IEventBus gameEventBus, IEventBus modEventBus) {
-		gameEventBus.addListener((LevelEvent.Unload e) -> LevelAttached.invalidateLevel(e.getLevel()));
+		// C11: level 卸载时显式清理 manager（AttachmentHolder 无 removal 回调）
+		gameEventBus.addListener((LevelEvent.Unload e) -> {
+			if (e.getLevel() instanceof Level level) {
+				var manager = level.getExistingDataOrNull(VISUALIZATION_MANAGER.get());
+				if (manager != null) {
+					manager.delete();
+					level.removeData(VISUALIZATION_MANAGER.get());
+				}
+			}
+		});
 
 		modEventBus.addListener((EndClientResourceReloadEvent e) -> RendererReloadCache.onReloadLevelRenderer());
 		modEventBus.addListener((EndClientResourceReloadEvent e) -> ResourceReloadHolder.onEndClientResourceReload());
