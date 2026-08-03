@@ -94,22 +94,22 @@ public class Compilation {
 	public void appendComponent(SourceComponent component) {
 		var source = component.source();
 
-		appendHeader(component, source);
-
-		fullSource.append(source);
-	}
-
-	private void appendHeader(SourceComponent component, String source) {
 		if (component instanceof SourceFile file) {
 			int fileId = files.size() + 1;
 
 			files.add(file);
+			// C7: import 已由 MC preprocessor 内联进扁平源，这里只按展开顺序登记占位 fileId
+			// （与 MC sourceId 1..N 对应），不发头部、不重复拼源；
+			// 扁平源内的 #line 指令同步改写为 Flywheel 编号，保证编译错误能反查到具体文件。
+			files.addAll(file.importedFiles);
 
 			fullSource.append("\n#line 0 ")
 					.append(fileId)
 					.append(" // ")
 					.append(file.name())
 					.append('\n');
+
+			fullSource.append(file.remapFileIds(fileId));
 		} else {
 			// Add extra newline to keep line numbers consistent
 			generatedSource.append(source)
@@ -120,6 +120,8 @@ public class Compilation {
 					.append(" 0 // (generated) ") // all generated code is put in file 0
 					.append(component.name())
 					.append('\n');
+
+			fullSource.append(source);
 
 			generatedLines += StringUtil.countLines(source);
 		}

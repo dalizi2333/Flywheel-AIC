@@ -32,14 +32,6 @@ public final class Uniforms {
 		LevelUniforms.update(context);
 	}
 
-	public static void bindAll() {
-		for (UniformBuffer buffer : ALL_BUFFERS) {
-			buffer.bind();
-		}
-		// fog 数据来自 MC FogRenderer（GPU 侧 GpuBufferSlice），每帧重新绑定
-		FogUniforms.update();
-	}
-
 	/**
 	 * 26.1.2 C 组: RenderPipeline 委托路径的 UBO 上传。
 	 * 必须在 encoder.createRenderPass() 之前调用（MC 禁止 pass 内 writeToBuffer）。
@@ -70,7 +62,6 @@ public final class Uniforms {
 
 	private static void deleteAll() {
 		for (UniformBuffer buffer : ALL_BUFFERS) {
-			buffer.delete();
 			buffer.deleteGpu();
 		}
 	}

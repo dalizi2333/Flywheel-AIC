@@ -19,6 +19,9 @@ public final class BackendManagerImpl {
 
 	private static Backend backend = OFF_BACKEND;
 
+	/** R8: flywheel:indirect 别名告警只打一次。 */
+	private static boolean indirectAliasWarned = false;
+
 	private BackendManagerImpl() {
 	}
 
@@ -54,6 +57,7 @@ public final class BackendManagerImpl {
 		var preferred = FlwConfig.INSTANCE.backend();
 		if (preferred.isSupported()) {
 			backend = preferred;
+			warnIfIndirectAlias(preferred);
 			return;
 		}
 
@@ -80,6 +84,18 @@ public final class BackendManagerImpl {
 			return "[unregistered]";
 		}
 		return backendId.toString();
+	}
+
+	/**
+	 * R8: {@code flywheel:indirect} 已移除，现是 {@code flywheel:instancing} 的等价别名（C5 决策）；
+	 * 显式配置 indirect 时一次性告警，避免排障时误判后端行为。
+	 */
+	private static void warnIfIndirectAlias(Backend chosen) {
+		if (!indirectAliasWarned && ResourceUtil.rl("indirect")
+				.equals(Backend.REGISTRY.getId(chosen))) {
+			indirectAliasWarned = true;
+			FlwImpl.LOGGER.warn("'flywheel:indirect' 后端已移除，当前等价于 'flywheel:instancing'（见 MIGRATION_26.1.2.md INDIRECT 决策注记）");
+		}
 	}
 
 	public static void init() {
