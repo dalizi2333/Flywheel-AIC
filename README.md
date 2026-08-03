@@ -64,6 +64,13 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 - **INDIRECT**（compute cull + glDrawElementsIndirect）在 26.1.2 framegraph 下非功能性（raw GL 无法绑定渲染目标），已移除其专属代码；`flywheel:indirect` 注册项保留作 **API 兼容，实际指向 INSTANCING**。
 - 顺带清理了 indirect 死后端遗留的 GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）、GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码。
 
+**为什么移除 INDIRECT（决策依据）**：
+
+1. **官方设计中 INDIRECT 即实验性**：官方后端配置只有 `OFF / BATCHING / INSTANCING` 三档，**INDIRECT 不在其中**；官方主推 instancing 路径，indirect 在官方仓库里长期少人使用，PR #289 等记录显示它曾是 Intel 兼容问题的来源。
+2. **26.1.2 下非功能性**：MC 26.1.2 渲染走 framegraph（RenderPass 体系），INDIRECT 依赖 raw GL（SSBO + glDrawElementsIndirect）无法把渲染目标挂进 RenderPass，迁移到可用状态接近重写（接口变动导致部分取值也变得麻烦）。
+3. **Minecraft 自带优化使 INDIRECT 反而可能劣化**：26.1.2 的 GpuDevice/framegraph 是完整的声明式 GPU 抽象，自带大量优化；对比已委托 RenderPipeline 的 INSTANCING，INDIRECT 的 raw GL 优势几乎不剩，迁移成本高、收益不确定——甚至可能更慢。
+4. **本分支是非官方分支**：INDIRECT 保留与否不影响 AIC 的功能与性能验收，移除是合理取舍；真需要 INDIRECT 可等官方完成 26.1.2 迁移后的决策，届时从官方分支跟进。
+
 ### 使用 Qoder 打开项目
 
 本仓库附带 **Repo Wiki**（`.qoder/repowiki/`，含迁移目标、架构决策、API 变更速查等文档）。

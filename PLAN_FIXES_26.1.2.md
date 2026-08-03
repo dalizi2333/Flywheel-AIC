@@ -34,7 +34,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 11 | C3 uniform 体系委托（std140 + 配置项） | ✅ 已完成（全局 UBO 写入配置项 `uniformWriterMode` 默认 RAW 无分配；材质块上传配置项 `materialUploadMode` 默认 BUFFER 无 fence；SIZE 用 Std140SizeCalculator 修正） | 待提交 |
 | 12 | C6 采样器委托 | ✅ 已完成（随 C9：instancing 路径 SamplerCache + bindTexture；TextureBinder 仅 indirect/D1 保留） | 随 C9 |
 | 13 | C11 LevelAttached → AttachmentHolder | ✅ 已完成（2026-08-04：注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；getData 热路径 dev 校验经模拟确认无劣化；卸载 LevelEvent.Unload 显式 delete+removeData；删除 LevelAttached） | 待提交 |
-| 14 | C5 + indirect 后端清理 | ✅ 已完成（2026-08-04：instancing 纹理已 MC 原生；INDIRECT 指向 INSTANCING 保留 API 兼容；移除 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码；DepthPyramid 保留静态方法） | 待提交 |
+| 14 | C5 + indirect 后端清理 | ✅ 已完成（2026-08-04：instancing 纹理已 MC 原生；INDIRECT 指向 INSTANCING 保留 API 兼容；移除 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码；DepthPyramid 保留静态方法。决策依据：官方实验性（配置仅 OFF/BATCHING/INSTANCING）+ 26.1.2 framegraph 下非功能性 + MC 自带优化使 INDIRECT 反而可能劣化，见第 14 行下注记） | 待提交 |
 
 验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证：绘制链路已通**（2026-08-03 runClient 实证：draws=1、instances=12、零编译错误、零 fallback，齿轮 visual 可渲染并旋转）；**光照质量缺陷已修复**（b8a6c8ef：26.1.2 BLOCK 顶点格式移除 NORMAL 导致法线读成垃圾，MeshEmitter 补自定义含 NORMAL 格式；57f28eb1：视角摇晃/传送门/晕眩乘进 GameRenderer 局部投影不再传参，捕获最终投影）——runClient 实测（Sodium/Iris 同载）`/flywheel debug shader diffuse/normals` 世界固定、视角摇晃无相对位移，“渲染正确”验收达成，见第 9 节。
 
@@ -65,14 +65,14 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 **根因链（三个独立问题叠加；实体抽取路径本身无 bug——已导出 LevelRenderer 混合字节码实证：Iris `@WrapOperation` 与 Flywheel `@ModifyExpressionValue` 在同一 `entitiesForRendering()` 调用点正确链式叠加，无损坏）**：
 
 1. **配置解析 bug（backend=OFF 测试无效）**：`NeoForgeFlwConfig.parseBackend` 用 `Identifier.parse(value)`，配置写 `"OFF"` 被解析为 `minecraft:off`（默认命名空间），查无注册项 → 静默回退 DEFAULT。所谓“backend=OFF 仍不渲染”实跑的是 DEFAULT。修复：改用 `ResourceUtil.parseFlywheelDefault`（与 `/flywheel backend` 命令一致，无命名空间默认 flywheel）+ 大小写宽容。
-2. **DEFAULT 选中未迁移的 indirect 后端**：`Backends.INDIRECT` 优先级 1000 > `INSTANCING` 500，非 Intel GPU 上 DEFAULT 选中 indirect；indirect 仍走 raw GL（SSBO/glDrawElementsIndirect），在 26.1.2 framegraph 架构下游离于 RenderPass 之外，静默不渲染（不报错）。修复：indirect 标记 `supported(() -> false)`（代码保留待迁移），DEFAULT 回退 instancing。
+2. **DEFAULT 选中未迁移的 indirect 后端**：`Backends.INDIRECT` 优先级 1000 > `INSTANCING` 500，非 Intel GPU 上 DEFAULT 选中 indirect；indirect 仍走 raw GL（SSBO/glDrawElementsIndirect），在 26.1.2 framegraph 架构下游离于 RenderPass 之外，静默不渲染（不报错）。修复：indirect 标记 `supported(() -> false)`（当时代码保留待迁移，后于 2026-08-04 直接移除，见落地表 #14），DEFAULT 回退 instancing。
 3. **C9 instancing 绘制链两处致命 bug**（盔甲架被 `skipVanillaRender=true` 跳过原版渲染后本应由齿轮 visual 接替，但绘制失败 → 看似“实体消失”）：
    - **GLSL uint→int 隐式转换**：实例/光照 texel buffer 用 R8I（有符号格式），生成代码却声明 `usamplerBuffer`，`int tN = texelFetch(usampler...).r` 在 NVIDIA + `#version 460` 严格模式报 C7011（1.21.1 的 330 宽容，未暴露）。编译失败 → `triggerFallback` → `InstancingPrograms.kill()` → instancing 永久“未加载” → 连锁回退 OFF。修复：`BufferTextureInstanceComponent` 与 `instancing/light.glsl` 改用 `isamplerBuffer`（与 R8I 匹配）。
    - **Missing uniform**：首帧光照 section 为空时 `InstancedLight.lut()/sections()` 为 null，但 RenderPipeline 声明了这两个 TEXEL_BUFFER uniform，draw 时 MC 校验抛 `Missing uniform _flw_lightLut`。修复：`InstancedLight.flush` 在 capacity==0 时创建 4 字节零占位 buffer 保底。
 
 **验证**：runClient 进世界 `draws=1 instancers=1 totalInstances=12`，零编译错误、零 fallback；盔甲架被齿轮 visual 替换并正常旋转（testModelMod 设计：`SimpleEntityVisualizer` 默认 `skipVanillaRender=true`，接管所有盔甲架为齿轮，属预期）；`:common:test` + 双审计全过。
 
-**遗留**：① ~~齿轮光照质量缺陷~~ **已修复**（b8a6c8ef：根因为 26.1.2 `DefaultVertexFormat.BLOCK` 移除 NORMAL 元素且 BufferBuilder 仅在 ENTITY 格式下写法线，`blockVerticesToMesh` 复制 31 字节把下一顶点 Position 读成法线——MeshEmitter 改用含 NORMAL 的自定义格式，布局与 NoOverlayVertexView 31B 前缀一致；顺带修复视角摇晃位移 57f28eb1：26.1.2 相机后处理乘进 GameRenderer 局部投影不再传参，捕获最终投影）。runClient 实测光照世界固定、无相对位移，C9“渲染正确”验收达成，交接文档已移除；② indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用，性能动机见第 11 节）；③ OIT/crumbling 未委托（C10 范围）。
+**遗留**：① ~~齿轮光照质量缺陷~~ **已修复**（b8a6c8ef：根因为 26.1.2 `DefaultVertexFormat.BLOCK` 移除 NORMAL 元素且 BufferBuilder 仅在 ENTITY 格式下写法线，`blockVerticesToMesh` 复制 31 字节把下一顶点 Position 读成法线——MeshEmitter 改用含 NORMAL 的自定义格式，布局与 NoOverlayVertexView 31B 前缀一致；顺带修复视角摇晃位移 57f28eb1：26.1.2 相机后处理乘进 GameRenderer 局部投影不再传参，捕获最终投影）。runClient 实测光照世界固定、无相对位移，C9“渲染正确”验收达成，交接文档已移除；② indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用，性能动机见第 11 节）——**已于 2026-08-04 移除**（非官方实验性后端，见落地表 #14）；③ OIT/crumbling 未委托（C10 范围）。
 
 ### 10. 齿轮/测试模型昼夜全亮修复（bufferModel 烘焙光照恒全亮）✅ 已完成
 
@@ -105,7 +105,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 绑定时绕过声明格式 | `GlCommandEncoder` 每帧按声明格式 `glTexBuffer` 重绑，无稳定注入点 |
 | UBO 装实例数据 | 受 UBO 尺寸上限约束（千实例级），需自研分配管理，工作量≈小半个 C12 |
 
-**结论**：暂缓。解法依赖已排期两项：C12（EngineImpl 渲染调度 FrameGraph pass 化）与 indirect 后端迁移 RenderPipeline（第 9 节遗留②），后者 SSBO 直读结构才是 1.21.1 性能水位。量化方法：同场景 `/flywheel backend` 切 INSTANCING vs OFF 对比（OFF = 纯 vanilla/Sodium 渲染基线）。
+**结论**：暂缓。原解法的"indirect 后端迁移 RenderPipeline（SSBO 直读结构）"路径已随 indirect 后端移除（2026-08-04，见落地表 #14）取消——INDIRECT 是官方实验性后端，26.1.2 下迁移成本高且 MC 自带优化使 INDIRECT 反而可能劣化，不再作为性能水位目标；解法收敛为 C12（EngineImpl 渲染调度 FrameGraph pass 化）或接受 texel 字节解码现状。量化方法：同场景 `/flywheel backend` 切 INSTANCING vs OFF 对比（OFF = 纯 vanilla/Sodium 渲染基线）。
 
 ### 5. testModelMod runClient 渲染验证接线 ✅ 已完成
 
@@ -200,7 +200,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 ### 原型验收
 
-**验收条件**：runClient + testModelMod 齿轮 solid 渲染正确；`:common:test` 全绿；runTest/runTestCompat 双审计通过（已跑）。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端维持 D1 手搓（SSBO/cull compute 无等价物），仅 OitFramebuffer 受益于 C10。
+**验收条件**：runClient + testModelMod 齿轮 solid 渲染正确；`:common:test` 全绿；runTest/runTestCompat 双审计通过（已跑）。通过后按依赖链全面铺开（C4/C8/C13/C3/C6 → C12 FrameGraph pass 化）；INDIRECT 后端已移除（官方实验性后端，2026-08-04，见落地表 #14，`flywheel:indirect` 保留 API 兼容指向 INSTANCING），不再维持 D1 手搓。
 
 **⚠️ 部分通过（2026-08-03）**：ac335ea2 修复上方 5 处阻断 + testModelMod 物品模型适配后，进世界仍无齿轮输出（visualCount>0）；进一步排查定位到另外三处根因（配置解析、indirect 默认选中、GLSL 采样器类型 + 光照 uniform 缺绑），全部修复后齿轮可渲染并旋转（draws=1、instances=12、零编译错误、零 fallback）。**但“渲染正确”未完全达成**：光照存在质量缺陷（阴影随旋转体转、非世界固定，疑似模型空间烘焙着色），需坐实根因并修复后重新验收。根因链见第 9 节。**后续已修复（b8a6c8ef/57f28eb1，2026-08-03）**：光照缺陷根因为 26.1.2 `DefaultVertexFormat.BLOCK` 移除 NORMAL 元素导致法线读成垃圾（MeshEmitter 补自定义含 NORMAL 格式）；视角摇晃位移为相机后处理投影不再传参（捕获最终投影）。runClient 实测（Sodium/Iris 同载）光照世界固定、无相对位移，**“渲染正确”验收达成**。
 
@@ -216,7 +216,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 1-4 已完成（见落地状态表）。后续按 C 组依赖链推进：
 
 5. **C9 原型验证**（OIT pass 拆分 + RenderPipeline 实例驻留）——C 组总前置 ✅ 已完成（b8a6c8ef 光照 + 57f28eb1 视角矩阵后验收达成）
-6. **C9 → C4+C8+C13 → C3/C6**（按依赖链：C3/C6 → C9 → C4+C8 → C13）——**C4/C8/C13 已完成**（2026-08-03）：C4/C8 委托主体随 C9 落地，本批补上 C13 与 C4 的 **mapBuffer 持久映射零拷贝**（全库上传点统一 mapBuffer 直写，C13 现成 TODO 关闭）；C8 用 precompilePipeline 确认完成，GL 程序路径仅 OIT/indirect（D1 保留）。**C3/C6 已完成**（2026-08-03）：C3 全局 UBO 写入做成配置项 **`uniformWriterMode`**（默认 RAW=raw 指针无分配低帧更稳，可选 STD140=MC Std140Builder——实测 std140 有轻微 low 帧劣化故默认改回 RAW 并保留 STD140 选项，顺带修复手算 SIZE 低估 LevelUniforms 112→116）；材质块上传做成配置项 **`materialUploadMode`**（默认 BUFFER=单 buffer mapBuffer 无 fence，可选 RING_BUFFER=DynamicUniformStorage 环形 UBO——实测默认 RING_BUFFER 有 fence 同步点拉低 low 帧故默认改回 BUFFER）；C6 确认 instancing 路径已用 SamplerCache + bindTexture（随 C9），TextureBinder 仅 indirect/D1 保留。**C7/C11 已完成**（2026-08-04）：C7 ShaderSources 委托 GlslPreprocessor（`#include`→`#moj_import`，import 展开扁平源，SourceComponent DSL 保留）；C11 LevelAttached → NeoForge `AttachmentHolder`（注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；**getData 热路径 dev 校验经插桩模拟确认无劣化**；卸载 LevelEvent.Unload 显式 delete+removeData；删除 LevelAttached）。**C5 + indirect 后端清理已完成**（2026-08-04）：instancing 纹理已 MC 原生；**INDIRECT 指向 INSTANCING（保留 `flywheel:indirect` 注册，API 兼容）**；移除整个 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码（理由：indirect 在 26.1.2 framegraph 下非功能性、raw GL 无法绑定渲染目标、迁移成本高且收益不确定）。**下一批：C12**（EngineImpl 渲染调度 FrameGraph pass 化）；C10 OIT 保持（OitPrograms 编译、instancing 跳过 OIT 绘制）
+6. **C9 → C4+C8+C13 → C3/C6**（按依赖链：C3/C6 → C9 → C4+C8 → C13）——**C4/C8/C13 已完成**（2026-08-03）：C4/C8 委托主体随 C9 落地，本批补上 C13 与 C4 的 **mapBuffer 持久映射零拷贝**（全库上传点统一 mapBuffer 直写，C13 现成 TODO 关闭）；C8 用 precompilePipeline 确认完成，GL 程序路径仅 OIT/indirect（D1 保留）。**C3/C6 已完成**（2026-08-03）：C3 全局 UBO 写入做成配置项 **`uniformWriterMode`**（默认 RAW=raw 指针无分配低帧更稳，可选 STD140=MC Std140Builder——实测 std140 有轻微 low 帧劣化故默认改回 RAW 并保留 STD140 选项，顺带修复手算 SIZE 低估 LevelUniforms 112→116）；材质块上传做成配置项 **`materialUploadMode`**（默认 BUFFER=单 buffer mapBuffer 无 fence，可选 RING_BUFFER=DynamicUniformStorage 环形 UBO——实测默认 RING_BUFFER 有 fence 同步点拉低 low 帧故默认改回 BUFFER）；C6 确认 instancing 路径已用 SamplerCache + bindTexture（随 C9），TextureBinder 仅 indirect/D1 保留。**C7/C11 已完成**（2026-08-04）：C7 ShaderSources 委托 GlslPreprocessor（`#include`→`#moj_import`，import 展开扁平源，SourceComponent DSL 保留）；C11 LevelAttached → NeoForge `AttachmentHolder`（注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；**getData 热路径 dev 校验经插桩模拟确认无劣化**；卸载 LevelEvent.Unload 显式 delete+removeData；删除 LevelAttached）。**C5 + indirect 后端清理已完成**（2026-08-04）：instancing 纹理已 MC 原生；**INDIRECT 指向 INSTANCING（保留 `flywheel:indirect` 注册，API 兼容）**；移除整个 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码（决策依据：官方设计中 INDIRECT 即实验性——后端配置仅 OFF/BATCHING/INSTANCING 无 INDIRECT、官方主推 instancing、PR #289 显示其曾是 Intel 兼容麻烦源；26.1.2 framegraph 下 raw GL 无法绑定渲染目标、非功能性，迁移≈重写；且 MC 26.1.2 自带优化使 INDIRECT 反而可能劣化（接口变动致取值麻烦），收益不确定；本非官方分支移除合理，真需要可等官方决策）。**下一批：C12**（EngineImpl 渲染调度 FrameGraph pass 化）；C10 OIT 保持（OitPrograms 编译、instancing 跳过 OIT 绘制）
 7. C 组落地后恢复 runClient 闭环：testModelMod 进世界渲染验证 + A7 实体跳过/生命周期运行时验证（含 Sodium/Iris 同载）✅ 已恢复（C9 验收达成后齿轮渲染实测通过，A7 的 afterEntities 事件随齿轮绘制隐式验证）
 
 每步独立提交（AGENTS.md 工作流规则：迁移/改动按模块分批，每步独立提交）；改动渲染路径或 mixin 后必须跑 `:neoforge:runTest` + `:neoforge:runTestCompat` 双审计。

@@ -122,11 +122,11 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 | C13 | 实例数据上传（InstancedInstancer.updateBuffer） | `CommandEncoder.mapBuffer`（持久映射零拷贝） | ✅ 已完成（2026-08-03：updateBuffer 增长/局部更新路径改 mapBuffer 零拷贝，现成 TODO 关闭） |
 | C14 | Lighting 方向（LevelUniforms） | `Lighting` UBO + `RenderSystem.setShaderLights/getShaderLights` | 确认 |
 
-### D. 必须保留（MC 无等价物，9 项）+ 26.1.2 落地路径
+### D. 必须保留（MC 无等价物，D1 移除后 8 项）+ 26.1.2 落地路径
 
 | # | 保留项 | 26.1.2 落地路径 | 风险 |
 |---|---|---|---|
-| D1 | Indirect 全家桶（IndirectBuffers/IndirectDrawManager/cull compute） | 继续手搓 LWJGL（SSBO/glDrawElementsIndirect），封装在 backend/gl/ 薄层 | 无变化 |
+| D1 | ~~Indirect 全家桶（IndirectBuffers/IndirectDrawManager/cull compute）~~ | **已移除**（2026-08-04，见 C5）：官方实验性设计（后端配置仅 OFF/BATCHING/INSTANCING 无 INDIRECT）+ 26.1.2 framegraph 下 raw GL 无法绑定渲染目标，非功能性；`flywheel:indirect` 注册保留作 API 兼容别名指向 INSTANCING | 无（代码已删） |
 | D2 | divisor VAO（GlVertexArrayDSA/Separate/GL3） | 继续手搓；`GlStateManager` 改 import `opengl` 包（`_glDeleteVertexArrays` 等还在） | 低 |
 | D3 | GLSL 生成 DSL（SourceComponent/InstanceAssembler/PipelineCompiler 生成侧） | 保留；只把编译/链接委托 C8 | 无 |
 | D4 | 可视化调度（VisualizationManager 全系） | mixin 锚点换 NeoForge 官方事件（A7）；核心生命周期纯自研 | 中 |
@@ -135,6 +135,8 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 | D7 | Mesh/Model/VertexList/VertexView | 纯自研不动；BakedModel 相关入口走 B1 | 无 |
 | D8 | MemoryBlock | 纯 LWJGL 不动；上传路径可委托 C13 | 无 |
 | D9 | MeshTree/ModelTrees/InstanceTree | 纯自研不动；LightTexture 引用走 A10 | 无 |
+
+> **INDIRECT 后端决策（2026-08-04）**：INDIRECT 在官方设计中即实验性（后端配置仅 OFF/BATCHING/INSTANCING，无 INDIRECT；官方主推 instancing；PR #289 等记录显示其曾是 Intel 兼容麻烦源），26.1.2 framegraph 架构下 raw GL 无法绑定渲染目标、非功能性；且 MC 26.1.2 自带优化使 INDIRECT 反而可能劣化（接口变动导致部分取值麻烦）。本非官方分支移除 INDIRECT 专属代码，`flywheel:indirect` 注册保留作 API 兼容别名（实际指向 INSTANCING）；真需要 INDIRECT 可等官方决策。
 
 ### E. `_` 前缀方法风险管控（贯穿所有手搓路径）
 
