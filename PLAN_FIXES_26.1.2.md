@@ -26,11 +26,11 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 3 | B1 ModelUtil 材质映射重写 | ✅ 已完成 | dc5b77ef |
 | 4 | D2 divisor VAO 评估 | ✅ 已完成（确认死代码并删除） | 827fcc49 |
 | 5 | testModelMod runClient 渲染验证接线 | ✅ 已接线；C10 修复后 engine 创建不再崩 | 3864cbd1、6294a2b4、c29cb331 |
-| 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ⚠️ 绘制链路已通（齿轮可渲染）；光照质量缺陷待修——“渲染正确”验收未完全达成 | 24e5bae2、ac335ea2、本次 |
+| 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ✅ 已完成（绘制链路 + 光照质量修复，C9“渲染正确”验收达成） | 24e5bae2、ac335ea2、b8a6c8ef、57f28eb1 |
 | 7 | testMod 审计触发点修复（runTest 挂起） | ✅ 已完成 | 52f7d81c |
 | 8 | runClient 黑屏修复（主渲染目标全黑）+ InternalVertex 崩溃 | ✅ 已完成 | 2b79c9a8 |
 
-验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证：绘制链路已通**（2026-08-03 runClient 实证：draws=1、instances=12、零编译错误、零 fallback，齿轮 visual 可渲染并旋转），**但光照质量缺陷未解**（阴影随旋转体转、非世界固定）——“渲染正确”验收未完全达成，见第 9 节。
+验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。**C9 进世界验证：绘制链路已通**（2026-08-03 runClient 实证：draws=1、instances=12、零编译错误、零 fallback，齿轮 visual 可渲染并旋转）；**光照质量缺陷已修复**（b8a6c8ef：26.1.2 BLOCK 顶点格式移除 NORMAL 导致法线读成垃圾，MeshEmitter 补自定义含 NORMAL 格式；57f28eb1：视角摇晃/传送门/晕眩乘进 GameRenderer 局部投影不再传参，捕获最终投影）——runClient 实测（Sodium/Iris 同载）`/flywheel debug shader diffuse/normals` 世界固定、视角摇晃无相对位移，“渲染正确”验收达成，见第 9 节。
 
 ### 7. testMod 审计触发点修复（runTest/runTestCompat 挂起）✅ 已完成
 
@@ -52,7 +52,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验证**：runClient 完整配置连续两次进世界正常；`:common:test` 全绿；双审计完整退出。顺带澄清：此前观察到的 "Active backend: flywheel:off" 是程序未加载时的正常回退，进世界后经 onProgramsReady 恢复。
 
-### 9. 实体渲染问题修复（“实体不渲染”阻断解除；光照质量待修）⚠️ 部分完成
+### 9. 实体渲染问题修复 + 齿轮光照质量修复 ✅ 已完成
 
 **症状**：Flywheel 存在时“实体不渲染”（盔甲架与齿轮 visual 均不可见），backend=OFF/DEFAULT 均复现，阻断 C9 原型运行时验收。
 
@@ -66,7 +66,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验证**：runClient 进世界 `draws=1 instancers=1 totalInstances=12`，零编译错误、零 fallback；盔甲架被齿轮 visual 替换并正常旋转（testModelMod 设计：`SimpleEntityVisualizer` 默认 `skipVanillaRender=true`，接管所有盔甲架为齿轮，属预期）；`:common:test` + 双审计全过。
 
-**遗留**：① **齿轮光照质量缺陷（阻断 C9“渲染正确”验收完全达成）**——阴影随旋转体转、非世界固定，疑似模型空间烘焙着色；新发现问题，与 C14 光源方向 bug（已修）不同，待坐实根因（模型烘焙路径 vs RP 路径光照处理）后修复并重新验收；② indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用）；③ OIT/crumbling 未委托（C10 范围）。
+**遗留**：① ~~齿轮光照质量缺陷~~ **已修复**（b8a6c8ef：根因为 26.1.2 `DefaultVertexFormat.BLOCK` 移除 NORMAL 元素且 BufferBuilder 仅在 ENTITY 格式下写法线，`blockVerticesToMesh` 复制 31 字节把下一顶点 Position 读成法线——MeshEmitter 改用含 NORMAL 的自定义格式，布局与 NoOverlayVertexView 31B 前缀一致；顺带修复视角摇晃位移 57f28eb1：26.1.2 相机后处理乘进 GameRenderer 局部投影不再传参，捕获最终投影）。runClient 实测光照世界固定、无相对位移，C9“渲染正确”验收达成，交接文档已移除；② indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用）；③ OIT/crumbling 未委托（C10 范围）。
 
 ### 5. testModelMod runClient 渲染验证接线 ⚠️ 26.1.2 进世界崩溃（预期内，待 C 组）
 
