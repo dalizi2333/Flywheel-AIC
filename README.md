@@ -2,52 +2,46 @@
 <img src=".github/logo.png" alt="Logo by jnix" width="250">
 <h1>Flywheel</h1>
 <h6>Reinventing the wheel so you don't have to.</h6>
-<a href='https://ci.createmod.net/job/Engine-Room/job/Flywheel/job/1.20.1%252Fdev/'><img src='https://ci.createmod.net/job/Engine-Room/job/Flywheel/job/1.20.1%252Fdev/badge/icon' alt="Jenkins"></a>
-<a href="/LICENSE.md"><img src="https://img.shields.io/github/license/Engine-Room/Flywheel?style=flat&color=900c3f" alt="License"></a>
-<br>
-<a href="https://discord.gg/xjD59ThnXy"><img src="https://img.shields.io/discord/841464837406195712?color=5865f2&label=Discord&style=flat" alt="Discord"></a>
-<a href="https://www.curseforge.com/minecraft/mc-mods/flywheel"><img src="http://cf.way2muchnoise.eu/486392.svg" alt="Curseforge Downloads"></a>
-<a href="https://modrinth.com/mod/flywheel"><img src="https://img.shields.io/modrinth/dt/flywheel?logo=modrinth&label=&suffix=%20&style=flat&color=242629&labelColor=5ca424&logoColor=1c1c1c" alt="Modrinth"></a>
+<a href="/LICENSE.md"><img src="https://img.shields.io/github/license/dalizi2333/Flywheel-AIC?style=flat&color=900c3f" alt="License"></a>
 <br>
 </div>
 
-### About
+> **⚠️ AIC 26.1.2 非官方 Demo 分支**
+>
+> 本仓库是 Flywheel 面向 **AIC（AsyncIndustrialCore）** 的临时分支，迁移至 Minecraft 26.1.2 / NeoForge 26.1.2.53-beta。
+> 由于 `ResourceLocation` 改名为 `Identifier`，**API 与官方版二进制不兼容**，且 API/Lib 迁移尚未完成。
+> **仅用于测试，非官方发布版。** 官方项目见 [Engine-Room/Flywheel](https://github.com/Engine-Room/Flywheel)。
 
-The goal of this project is to provide tools for mod developers so they no longer have to worry about performance, or
-limitations of Minecraft's archaic rendering engine. That said, this is primarily an outlet for me to have fun with
-graphics programming.
+### 项目介绍
 
-### Instancing
+Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecraft 老旧渲染引擎的性能与限制操心。
+引擎为实体与方块实体渲染提供统一的 GPU 实例化路径，开发者可以自定义实例格式并编写着色器来消费数据，
+并借助自定义着色器加载与模板系统隐藏 CPU/GPU 交互的细节。
 
-Flywheel provides an alternate, unified path for entity and block entity rendering that takes advantage of GPU
-instancing. Flywheel gives the developer the flexibility to define their instance formats and write custom shaders
-to ingest that data.
+### 测试本 Demo
 
-To accommodate the developer and leave more in the hands of the engine, Flywheel provides a custom shader loading and
-templating system to hide the details of the CPU/GPU interface.
+环境要求：JDK 25（NeoForge 26.1.2.53-beta 由构建自动提供）。
 
-### Getting Started (For Developers)
-
-Add the following repo and dependency to your `build.gradle`:
-
-```groovy
-repositories {
-    maven {
-        name "createmod maven"
-        url "https://maven.createmod.net/"
-    }
-}
-
-dependencies {
-    // With MDG
-    compileOnly("dev.engine-room.flywheel:flywheel-neoforge-api-${minecraft_version}:${flywheel_version}")
-    runtimeOnly("dev.engine-room.flywheel:flywheel-neoforge-${minecraft_version}:${flywheel_version}")
-}
+```bash
+./gradlew :neoforge:runClient
 ```
 
-`${flywheel_version}` gets replaced by the version of Flywheel you want to use, eg. `1.0.0`
+- 自动加载 **Sodium + Iris** 与 **test model mod**（`compatMain` source set）。
+- 游戏中：获取 `flywheel_testmodelmod:test_model` 物品并右键，生成由旋转齿轮 visual 驱动的盔甲架
+  （实例化渲染 + 世界空间光照）。
+- 渲染调试：`/flywheel debug shader <mode>`，mode 取
+  `off | normals | instance_id | light_level | light_color | overlay | diffuse | model_id`。
+- 验证命令：
+  - `./gradlew :common:test` —— 单元测试
+  - `./gradlew :neoforge:runTest` + `./gradlew :neoforge:runTestCompat` —— mixin 审计（无/有 Sodium/Iris）
+  - `./gradlew :common:japicmpApi` —— 相对官方 1.21.1 基线的 API 兼容性检查
 
-`${minecraft_version}` gets replaced by the version of Minecraft you're on, eg. `1.21.1`
+### 使用 Qoder 打开项目
 
-For a list of available Flywheel versions, you can
-check [the maven](https://maven.createmod.net/dev/engine-room/flywheel/).
+本仓库附带 **Repo Wiki**（`.qoder/repowiki/`，含迁移目标、架构决策、API 变更速查等文档）。
+建议使用 [Qoder](https://qoder.ai) 打开项目：AI 助手可直接读取 Repo Wiki 与 AGENTS.md 工程约定，
+获得项目上下文后再进行构建、调试与代码修改。
+
+### 许可证
+
+MIT —— 见 [LICENSE.md](LICENSE.md)。Fork 自 [Engine-Room/Flywheel](https://github.com/Engine-Room/Flywheel)。
