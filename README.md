@@ -58,6 +58,12 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
   **Low 帧稳定 710+，平均 1220+**。C7 是加载期改动（资源重载时执行，非每帧），预计不影响帧率；
   在 C7 分支复测确认无劣化即可。
 
+### 后端说明（2026-08-04）
+
+- **INSTANCING** 是唯一活跃后端（GPU 实例化，已委托 MC RenderPipeline）。
+- **INDIRECT**（compute cull + glDrawElementsIndirect）在 26.1.2 framegraph 下非功能性（raw GL 无法绑定渲染目标），已移除其专属代码；`flywheel:indirect` 注册项保留作 **API 兼容，实际指向 INSTANCING**。
+- 顺带清理了 indirect 死后端遗留的 GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）、GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码。
+
 ### 使用 Qoder 打开项目
 
 本仓库附带 **Repo Wiki**（`.qoder/repowiki/`，含迁移目标、架构决策、API 变更速查等文档）。

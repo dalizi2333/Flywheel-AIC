@@ -14,8 +14,6 @@ import dev.engine_room.flywheel.api.visual.EffectVisual;
 import dev.engine_room.flywheel.api.visualization.VisualizationContext;
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
 import dev.engine_room.flywheel.backend.BackendDebugFlags;
-import dev.engine_room.flywheel.backend.engine.indirect.StagingBuffer;
-import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
 import dev.engine_room.flywheel.lib.instance.InstanceTypes;
 import dev.engine_room.flywheel.lib.instance.TransformedInstance;
 import dev.engine_room.flywheel.lib.math.MoreMath;
@@ -239,25 +237,6 @@ public class LightStorage implements Effect {
 		return out;
 	}
 
-	public void uploadChangedSections(StagingBuffer staging, int dstVbo) {
-		for (int i = changed.nextSetBit(0); i >= 0; i = changed.nextSetBit(i + 1)) {
-			staging.enqueueCopy(arena.indexToPointer(i), SECTION_SIZE_BYTES, dstVbo, i * SECTION_SIZE_BYTES);
-		}
-		changed.clear();
-	}
-
-	public void upload(GlBuffer buffer) {
-		if (changed.isEmpty()) {
-			return;
-		}
-
-		buffer.upload(arena.indexToPointer(0), arena.capacity() * SECTION_SIZE_BYTES);
-		changed.clear();
-	}
-
-	/**
-	 * 26.1.2 C4: 上传变更的 sections 到 GpuBuffer（RenderPipeline 委托路径），mapBuffer 持久映射直写零拷贝。
-	 */
 	public void upload(GpuBuffer buffer, CommandEncoder encoder) {
 		if (changed.isEmpty()) {
 			return;

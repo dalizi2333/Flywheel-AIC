@@ -111,12 +111,12 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 | C2 | TransformStack | `PoseTransformStack` 已包装 PoseStack | 已委托 |
 | C3 | uniform/*（Uniforms/UniformWriter/UniformBuffer/FrameUniforms/LevelUniforms/FogUniforms/PlayerUniforms） | `DynamicUniforms`+`DynamicUniformStorage`（环形 UBO）+`Std140Builder`+`Std140SizeCalculator` | ✅ 已完成（2026-08-03：全局 UBO 写入做成配置项 `uniformWriterMode`，默认 RAW=raw 指针无分配，可选 STD140=Std140Builder；材质块上传配置项 `materialUploadMode`，默认 BUFFER 无 fence，可选 RING_BUFFER；SIZE 用 Std140SizeCalculator 修正） |
 | C4 | GlBuffer/GlBufferType（存储层） | `GpuDevice.createBuffer`（persistent mapping）+`CommandEncoder.mapBuffer/writeToBuffer` | ✅ 已完成（2026-08-03：存储层上传统一 mapBuffer 持久映射零拷贝；GlBuffer 仅 indirect/D1 保留） |
-| C5 | GlTexture | `GpuDevice.createTexture` + `CommandEncoder.writeToTexture` | 确认 |
+| C5 | GlTexture | `GpuDevice.createTexture` + `CommandEncoder.writeToTexture` | ✅ 已完成（2026-08-04：instancing 纹理已 MC 原生（DynamicTexture/GlTexture）；自研 GlTexture 死代码删除；indirect 后端整体移除，INDIRECT 指向 INSTANCING） |
 | C6 | Samplers（Pipeline 路径）/TextureBinder | `SamplerCache` + `RenderPass.bindTexture(name, view, sampler)` 命名绑定 | ✅ 已完成（随 C9：instancing 路径用 SamplerCache + bindTexture；GL 路径 TextureBinder/Samplers 仅 indirect/D1 保留） |
 | C7 | ShaderSources（加载/import/循环检测） | `GlslPreprocessor`（moj_import/#version/defines/#line） | 确认（保留 SourceComponent DSL） |
 | C8 | ProgramLinker/ShaderCache | `GlDevice` 的 shaderCache/pipelineCache + `precompilePipeline` | ✅ 已完成（随 C9：FlwPipelines 用 precompilePipeline；GL 程序路径仅 OIT/indirect，D1 保留） |
 | C9 | **Instancing 后端**（InstancedDrawManager/InstancedInstancer/MeshPool 绘制） | `RenderPass`：顶点→`setVertexBuffer(0)`+VertexArrayCache；实例数据→texel buffer uniform（`USAGE_UNIFORM_TEXEL_BUFFER`+`setUniform`）；绘制→`drawIndexed(instanceCount, baseVertex)`；texture buffer 纹理对象自建 | ✅ 垂直切片已落地（24e5bae2、ac335ea2、b8a6c8ef、57f28eb1；齿轮 solid 渲染正确验收达成） |
-| C10 | OitFramebuffer（部分） | `GpuTexture` 纹理 + `DirectStateAccess`（MRT/blend MAX 手搓） | 部分委托 |
+| C10 | OitFramebuffer（部分） | `GpuTexture` 纹理 + `DirectStateAccess`（MRT/blend MAX 手搓） | 部分委托（2026-08-04：OitFramebuffer 随 indirect 后端移除；OitPrograms 仍由 InstancingPrograms 编译；instancing 路径 OIT 材质仍跳过，C10 范围保留） |
 | C11 | LevelAttached | NeoForge `AttachmentHolder`（`Level extends AttachmentHolder`，`level.getData(attachmentType)`） | ✅ 已完成（2026-08-04：注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；getData 热路径 dev 校验经模拟确认无劣化；卸载时 LevelEvent.Unload 显式 delete+removeData） |
 | C12 | EngineImpl 渲染调度 | `FrameGraphBuilder.addPass` + `fireFrameGraphSetup` 注入 | 确认 |
 | C13 | 实例数据上传（InstancedInstancer.updateBuffer） | `CommandEncoder.mapBuffer`（持久映射零拷贝） | ✅ 已完成（2026-08-03：updateBuffer 增长/局部更新路径改 mapBuffer 零拷贝，现成 TODO 关闭） |
