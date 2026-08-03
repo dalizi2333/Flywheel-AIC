@@ -24,6 +24,7 @@ import dev.engine_room.flywheel.api.visualization.VisualizationManager;
 import dev.engine_room.flywheel.backend.engine.uniform.FogUniforms;
 import dev.engine_room.flywheel.impl.FlwImplXplat;
 import dev.engine_room.flywheel.impl.LevelRendererDuck;
+import dev.engine_room.flywheel.impl.ProjectionMatrixCapture;
 import dev.engine_room.flywheel.impl.event.RenderContextImpl;
 import dev.engine_room.flywheel.lib.visualization.VisualizationHelper;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -63,7 +64,14 @@ abstract class LevelRendererMixin implements LevelRendererDuck {
 		// 直接用 renderLevel 签名自带的 terrainFog 参数作为本帧雾效数据源
 		FogUniforms.setFog(terrainFog);
 
-		flywheel$renderContext = RenderContextImpl.create((LevelRenderer) (Object) this, level, renderBuffers, modelViewMatrix, cameraState.projectionMatrix, Minecraft.getInstance().gameRenderer.getMainCamera(), deltaTracker.getGameTimeDeltaPartialTick(false));
+		// 26.1.2: cameraState.projectionMatrix 不含视角摇晃/传送门/晕眩（这些被乘进
+		// GameRenderer.renderLevel 局部投影，见 ProjectionMatrixCapture），优先用捕获的最终投影
+		Matrix4f projectionMatrix = ProjectionMatrixCapture.get();
+		if (projectionMatrix == null) {
+			projectionMatrix = cameraState.projectionMatrix;
+		}
+
+		flywheel$renderContext = RenderContextImpl.create((LevelRenderer) (Object) this, level, renderBuffers, modelViewMatrix, projectionMatrix, Minecraft.getInstance().gameRenderer.getMainCamera(), deltaTracker.getGameTimeDeltaPartialTick(false));
 
 		VisualizationManager manager = VisualizationManager.get(level);
 		if (manager != null) {
