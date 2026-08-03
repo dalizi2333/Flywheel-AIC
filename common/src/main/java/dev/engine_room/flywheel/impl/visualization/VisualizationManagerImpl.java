@@ -213,7 +213,11 @@ public class VisualizationManagerImpl implements VisualizationManager {
 	//  potentially by keeping the same VisualizationManagerImpl and deleting the engine and visuals but not the game objects
 	public static void reset(LevelAccessor level) {
 		if (level instanceof Level l) {
-			l.removeData(ATTACHMENT);
+			// C11: AttachmentHolder.removeData 无回调，需手动释放旧 manager 的 GL 资源（旧 LevelAttached 的 finalizer 语义）
+			VisualizationManagerImpl old = l.removeData(ATTACHMENT);
+			if (old != null) {
+				old.delete();
+			}
 		}
 	}
 
@@ -221,7 +225,10 @@ public class VisualizationManagerImpl implements VisualizationManager {
 		// C11: 客户端实际单 level，移除当前 level 的 manager 附件即可
 		var mc = Minecraft.getInstance();
 		if (mc.level != null) {
-			((Level) mc.level).removeData(ATTACHMENT);
+			VisualizationManagerImpl old = ((Level) mc.level).removeData(ATTACHMENT);
+			if (old != null) {
+				old.delete();
+			}
 		}
 	}
 
