@@ -113,14 +113,14 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 | # | 发现 | 级别 | 状态 |
 |---|---|---|---|
-| R1 | STD140 `UniformWriter.writeInFluidAndBlock` 缺 else 分支：流体非空且视角高于液面时少写 4 字节，`FrameUniforms`/`PlayerUniforms` 后续字段整体错位（仅 `uniformWriterMode=STD140` 触发，默认 RAW 免疫） | 严重 | 待修复 |
-| R2 | C11 后 `VisualizationManagerImpl.reset/resetAll` 只 `removeData` 不再 `delete()`（NeoForge `AttachmentHolder.removeData` 无回调），每次资源重载（F3+T）/渲染器重载泄漏整套 engine GPU 资源；旧 `LevelAttached` 的 `removalListener` finalizer 语义丢失 | 严重 | 待修复 |
-| R3 | shader 编译错误 `#line` fileId 双重错位：MC preprocessor 编号 0=顶层文件/1..N=import，Flywheel 编号 0=generated source/1 起=文件，`FailedCompilation` 反查错位——import 之后的自身代码错误被谎报为 "bug in Flywheel"，import 内部错误越界被吞 | 警告 | 待修复 |
-| R4 | import 失败处理契约漂移：循环 import 递归无深度限制（坏资源包可致 StackOverflowError，旧实现 `LoadError.CircularDependency` 优雅报错）；缺失 import 被静默注释推迟到编译期；相对路径/无命名空间语法失效且无日志 | 警告 | 待修复 |
+| R1 | STD140 `UniformWriter.writeInFluidAndBlock` 缺 else 分支：流体非空且视角高于液面时少写 4 字节，`FrameUniforms`/`PlayerUniforms` 后续字段整体错位（仅 `uniformWriterMode=STD140` 触发，默认 RAW 免疫） | 严重 | ✅ 已修复（两版本均补 else 显式写 0：STD140 修布局错位，raw 版顺带消除 stale 残留） |
+| R2 | C11 后 `VisualizationManagerImpl.reset/resetAll` 只 `removeData` 不再 `delete()`（NeoForge `AttachmentHolder.removeData` 无回调），每次资源重载（F3+T）/渲染器重载泄漏整套 engine GPU 资源；旧 `LevelAttached` 的 `removalListener` finalizer 语义丢失 | 严重 | ✅ 已修复（利用 `removeData` 返回值对旧 manager 调 `delete()` 补回 finalizer 语义） |
+| R3 | shader 编译错误 `#line` fileId 双重错位：MC preprocessor 编号 0=顶层文件/1..N=import，Flywheel 编号 0=generated source/1 起=文件，`FailedCompilation` 反查错位——import 之后的自身代码错误被谎报为 "bug in Flywheel"，import 内部错误越界被吞 | 警告 | ✅ 已修复（`FlywheelGlslPreprocessor` 按展开顺序收集 import；`SourceFile.remapFileIds` 把 MC 编号改写为 Flywheel 编号，import 登记进 Compilation files 供反查；`FailedCompilation` 越界退化为原始信息而非吞掉） |
+| R4 | import 失败处理契约漂移：循环 import 递归无深度限制（坏资源包可致 StackOverflowError，旧实现 `LoadError.CircularDependency` 优雅报错）；缺失 import 被静默注释推迟到编译期；相对路径/无命名空间语法失效且无日志 | 警告 | ✅ 已修复（单文件 import 展开上限 256，超限抛错经新增 `LoadError.PreprocessError` 在加载期快速失败；缺失/非法 import 打 WARN 日志） |
 | R5 | C11 将 `VisualizationLevel` 公开 API 契约收窄为仅 `Level`：非 `Level` 自定义 level 从 1.21.1 可用变为 `get()/getOrThrow()` ClassCastException、`reset()` 静默 no-op | 警告 | ⏸️ 待处理（实现方案待定，见下） |
-| R6 | C5 清理遗漏：`Uniforms.bindAll()` 已无调用者，`UniformBuffer.bind()/delete()`（GlBuffer 路径）成死代码 | 建议 | 待清理 |
-| R7 | MIGRATION_26.1.2.md C4/C6/C8 行"仅 indirect/D1 保留"表述与 indirect 已删除现状矛盾 | 建议 | 待文档同步 |
-| R8 | `Backends.INDIRECT` 别名静默语义漂移：显式配置 indirect 无提示得到 instancing 行为，建议一次性 WARN | 建议 | 待评估 |
+| R6 | C5 清理遗漏：`Uniforms.bindAll()` 已无调用者，`UniformBuffer.bind()/delete()`（GlBuffer 路径）成死代码 | 建议 | ✅ 已清理（顺带删除链上全部零引用死代码：FogUniforms/GlBufferAccessor mixin/GlBuffer/GlBufferUsage/TextureBinder；fog 由 RenderPipeline 委托路径的 MC Fog 块覆盖） |
+| R7 | MIGRATION_26.1.2.md C4/C6/C8 行"仅 indirect/D1 保留"表述与 indirect 已删除现状矛盾 | 建议 | ✅ 已同步（C4：GlBuffer 已删；C6：TextureBinder 已删、Samplers 仍供管线编译期使用；C8：GL 程序仅剩 OIT） |
+| R8 | `Backends.INDIRECT` 别名静默语义漂移：显式配置 indirect 无提示得到 instancing 行为，建议一次性 WARN | 建议 | ✅ 已实现（`BackendManagerImpl.chooseBackend` 命中 indirect 时一次性 WARN） |
 
 **R5 待处理详情（2026-08-04 调研结论）**：1.21.1 该接口真实可用——存储层为自研 `LevelAttached`（Guava `LoadingCache` 以任意 `LevelAccessor` 为 key + `removalListener` finalizer + `Cleaner` 兜底 + `invalidateLevel` 统一清理），非 `Level` 的自定义 `VisualizationLevel`（预览/虚拟场景）全链路可用；C11 迁到 NeoForge `AttachmentHolder`（仅 `Level` 可挂）后契约收窄。候选方案二选一：A 承认收窄（`supportsVisualization` 加 `level instanceof Level`，javadoc/迁移文档声明，非 Level 走"不支持"分支而非 CCE）；B 维持旧契约（`Level` 走 attachment、非 `Level` 走辅助 map 兜底，可直接复用 1.21.1 `LevelAttached` 实现）。AIC 侧曾有自定义 level 接入需求，倾向 B，但需先确认 AIC 实际用法（是否存在非 `Level` 子类实现 `VisualizationLevel`）再定。暂缓，实现方案以后定。
 
