@@ -18,6 +18,12 @@
 - [RenderContextImpl.java](file://common/src/main/java/dev/engine_room/flywheel/impl/event/RenderContextImpl.java)
 </cite>
 
+## 更新摘要
+**所做更改**   
+- 在 BackendConfig 部分新增了 UploadTiming 枚举的详细说明
+- 更新了纹理上传时机配置的相关章节
+- 添加了新的配置选项使用示例和最佳实践建议
+
 ## 目录
 1. [简介](#简介)
 2. [项目结构](#项目结构)
@@ -116,24 +122,23 @@ D --> G
 
 ```mermaid
 sequenceDiagram
-    participant App as "应用"
-    participant Fly as "Flywheel"
-    participant Link as "FlwApiLink"
-    participant BM as "BackendManager"
-    participant BE as "Backend"
-    participant EN as "Engine"
-    participant RC as "RenderContext"
-    
-    App->>Fly: "启动/初始化"
-    Fly->>Link: "获取 API 链接"
-    Link-->>App: "返回 FlwApiLink"
-    App->>BM: "通过 FlwApiLink 获取 BackendManager"
-    BM->>BE: "选择并初始化后端"
-    BM->>EN: "创建引擎实例"
-    App->>RC: "获取渲染上下文"
-    RC-->>App: "返回可绘制的上下文"
-    App->>RC: "设置矩阵/状态/绘制"
-    RC-->>App: "完成一次渲染调用"
+participant App as "应用"
+participant Fly as "Flywheel"
+participant Link as "FlwApiLink"
+participant BM as "BackendManager"
+participant BE as "Backend"
+participant EN as "Engine"
+participant RC as "RenderContext"
+App->>Fly : "启动/初始化"
+Fly->>Link : "获取 API 链接"
+Link-->>App : "返回 FlwApiLink"
+App->>BM : "通过 FlwApiLink 获取 BackendManager"
+BM->>BE : "选择并初始化后端"
+BM->>EN : "创建引擎实例"
+App->>RC : "获取渲染上下文"
+RC-->>App : "返回可绘制的上下文"
+App->>RC : "设置矩阵/状态/绘制"
+RC-->>App : "完成一次渲染调用"
 ```
 
 图表来源
@@ -285,6 +290,38 @@ RenderContext <|.. RenderContextImpl : "实现"
 - [RenderContext.java:1-200](file://common/src/api/java/dev/engine_room/flywheel/api/backend/RenderContext.java#L1-L200)
 - [RenderContextImpl.java:1-200](file://common/src/main/java/dev/engine_room/flywheel/impl/event/RenderContextImpl.java#L1-L200)
 
+### BackendConfig 配置详解
+- 职责：后端配置类，控制渲染后端的行为和性能参数。
+- **新增功能**：UploadTiming 枚举用于控制纹理上传时机，包含两种模式：
+  - AFTER_OPAQUE（默认）：在不透明渲染完成后进行纹理上传，适合大多数场景
+  - FRAME_START：在帧开始时进行纹理上传，适合需要预加载纹理的场景
+- 设计要点：
+  - 纹理上传优化：通过合理的上传时机选择提升渲染性能
+  - 内存管理：避免频繁的纹理上传导致的内存抖动
+  - 兼容性：确保不同后端对纹理上传的支持
+
+```mermaid
+classDiagram
+class BackendConfig {
++uploadTiming : UploadTiming
++debugMode : boolean
++qualityLevel : int
++memoryLimit : long
+}
+class UploadTiming {
+<<enumeration>>
++AFTER_OPAQUE
++FRAME_START
+}
+BackendConfig --> UploadTiming : "使用"
+```
+
+图表来源
+- [BackendConfig.java:1-200](file://common/src/backend/java/dev/engine_room/flywheel/backend/BackendConfig.java#L1-L200)
+
+章节来源
+- [BackendConfig.java:1-200](file://common/src/backend/java/dev/engine_room/flywheel/backend/BackendConfig.java#L1-L200)
+
 ### 完整初始化与渲染流程（示例）
 以下序列图展示从应用启动到执行一次渲染调用的标准流程，涵盖后端选择、引擎创建、上下文获取与绘制。
 
@@ -364,6 +401,7 @@ DI["DependencyInjection"] --> LINK
 - 批处理与实例化：使用实例化绘制减少 CPU-GPU 同步，提高吞吐。
 - 状态切换最小化：合并状态设置，减少启用/禁用状态的次数。
 - 异步与并行：利用任务执行器（TaskExecutor）将非关键路径工作卸载到后台线程。
+- **纹理上传优化**：合理使用 UploadTiming 配置，选择合适的纹理上传时机以避免渲染卡顿。
 
 [本节为通用指导，不直接分析具体文件]
 
@@ -373,6 +411,7 @@ DI["DependencyInjection"] --> LINK
 - 绘制无输出：检查矩阵设置是否正确（模型/投影）、状态是否被意外关闭（深度测试/混合）、着色器是否成功编译与链接。
 - 资源泄漏：确保在引擎销毁时调用 dispose()，并在后端 shutdown() 前释放所有资源。
 - 多线程访问：避免跨线程访问 RenderContext；必要时使用锁或队列串行化绘制命令。
+- **纹理上传问题**：如果纹理显示异常或延迟，检查 UploadTiming 配置是否适合当前场景需求。
 
 章节来源
 - [Backend.java:1-200](file://common/src/api/java/dev/engine_room/flywheel/api/backend/Backend.java#L1-L200)
@@ -381,7 +420,7 @@ DI["DependencyInjection"] --> LINK
 - [RenderContext.java:1-200](file://common/src/api/java/dev/engine_room/flywheel/api/backend/RenderContext.java#L1-L200)
 
 ## 结论
-通过 Backend、Engine、BackendManager 与 RenderContext 四个核心接口，Flywheel 提供了清晰的后端管理与渲染上下文机制。遵循本文档的流程与最佳实践，开发者可以稳定地初始化引擎、选择合适的后端、高效地执行渲染操作，并在遇到问题时快速定位与修复。
+通过 Backend、Engine、BackendManager 与 RenderContext 四个核心接口，Flywheel 提供了清晰的后端管理与渲染上下文机制。遵循本文档的流程与最佳实践，开发者可以稳定地初始化引擎、选择合适的后端、高效地执行渲染操作，并在遇到问题时快速定位与修复。新增的 UploadTiming 配置为纹理上传提供了更精细的控制选项，有助于进一步优化渲染性能。
 
 [本节为总结性内容，不直接分析具体文件]
 
@@ -392,10 +431,12 @@ DI["DependencyInjection"] --> LINK
   - 选择依据：设备能力、目标平台、性能需求与稳定性评估。
 - 配置项参考：
   - BackendConfig：控制后端行为（如调试开关、质量等级、内存限制等）。
+  - UploadTiming：控制纹理上传时机（AFTER_OPAQUE 默认，FRAME_START 用于预加载场景）。
   - Backends：提供后端工厂与能力探测方法。
 - 常用流程图（算法与状态机）：
   - 后端选择流程：探测能力 -> 匹配配置 -> 初始化 -> 验证 -> 就绪。
   - 渲染上下文状态机：空闲 -> 设置矩阵/状态 -> 绘制 -> 提交 -> 结束。
+  - 纹理上传流程：根据 UploadTiming 配置选择上传时机 -> 执行纹理上传 -> 完成渲染。
 
 章节来源
 - [BackendConfig.java:1-200](file://common/src/backend/java/dev/engine_room/flywheel/backend/BackendConfig.java#L1-L200)
