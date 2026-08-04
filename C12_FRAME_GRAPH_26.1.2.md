@@ -123,11 +123,14 @@
 
 C12 存在约 4% 劣化，主因是**上传提前占据渲染线程 setup 阶段**（frame.execute 前渲染线程本就在做 chunk 提交等，上传无并行收益，反而拖慢），叠加上传/绘制拆分引入的字段暂存与二次 createCommandEncoder 开销。**功能正确、无报错**（齿轮显示、visualCount 14+、fps 1100+）。
 
-### 决策：继续攻坚 texel 解码（本 C12 劣化先保留，作为可回退点）
+### 决策：取消 texel 解码攻坚（2026-08-04 调研后推翻）
 
-- **不放弃本 C12 改动**，但当前**不作为主线合入**（有 4% 劣化，且未解决性能主因）。
-- **下一次攻坚方向 = texel 解码**（性能主因，第 11 节）：实例 texel buffer 用 `RED8I`（1 字节/texel）→ 76 字节 = 76 次 fetch + 19 次位组装。
-  - 硬墙：`TextureFormat` 无宽整数格式（RGBA32UI/RGBA16I/RED32I）。
-  - 候选：**自建 TBO 绕过声明格式**（`GlCommandEncoder` 每帧按声明格式 `glTexBuffer` 重绑，需在 Flywheel 自建 texture buffer 纹理对象并绕过 RenderPipeline 的 `TextureFormat` 校验），或**等官方扩展 `TextureFormat`**。
-- **可回退点**：若 texel 解码攻坚失败，可从本分支 `30b78668` 恢复 C12 的完整上下文（上传/绘制分离 + FrameGraph 时序结论 + 劣化数据），继续调度规范化或回退。
-- **可选配置项**：C12 劣化存在但功能正确，若日后要保留"上传提前"的调度规范化，可考虑做成配置项（默认关，避开劣化）。
+- **放弃攻坚 texel 解码**。调研坐实：唯一可行路径是**自建 TBO 绕过 RenderPipeline 声明**，但要求：
+  1. 恢复 R6 已删的 `GlBufferAccessor` mixin（拿 GpuBuffer 底层 GL handle，`glTexBuffer` 需要）；
+  2. 从 `FlwPipelines` 移除 TEXEL_BUFFER 声明（否则 `GlCommandEncoder.trySetup` 每帧用 `RED8I` 覆盖自建 TBO）；
+  3. 实例数据绑定退回裸 GL（与 OIT 一致），失去 RenderPipeline 的声明式状态管理；
+  4. 与 Sodium/Iris 兼容风险。
+  → **与"尽量委托 MC 原生"原则相悖**，代价大，取消。
+- **接受现状**：实例 texel buffer 保持 `RED8I`（76 字节 = 76 次 fetch + 19 次位组装），不再追求恢复 1.21.1 的 RGBA32UI 性能。
+- **C12 现状重定**：本 C12 的"上传/绘制分离"做成可选配置项 `uploadTiming`（`AFTER_OPAQUE` 默认 / `FRAME_START` 可选），默认 `AFTER_OPAQUE` 避开 4% 劣化，合入主线。调度规范化的"上传提前"能力保留为可选，不默认开启。
+- **可回退点**：若日后要恢复 C12 完整上下文，可从本分支 `30b78668` 恢复（上传/绘制分离 + FrameGraph 时序结论 + 劣化数据）。
