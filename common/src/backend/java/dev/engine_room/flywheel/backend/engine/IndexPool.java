@@ -8,6 +8,8 @@ import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 
 import dev.engine_room.flywheel.api.model.IndexSequence;
+import dev.engine_room.flywheel.backend.gl.array.GlVertexArray;
+import dev.engine_room.flywheel.backend.mixin.GlBufferAccessor;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
@@ -104,6 +106,16 @@ public class IndexPool {
 	 */
 	public GpuBuffer gpuEbo() {
 		return gpuEbo;
+	}
+
+	/**
+	 * C10: 裸 GL OIT 路径的 ebo 绑定（句柄每帧解析，适配 GpuBuffer 重建）。
+	 * RenderPipeline 委托路径经 {@link #gpuEbo} + setIndexBuffer，不经此方法。
+	 */
+	public void bind(GlVertexArray vertexArray) {
+		if (gpuEbo != null) {
+			vertexArray.setElementBuffer(((GlBufferAccessor) gpuEbo).flywheel$handle());
+		}
 	}
 
 	public void delete() {

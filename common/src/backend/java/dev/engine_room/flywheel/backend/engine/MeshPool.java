@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
@@ -14,6 +15,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 
 import dev.engine_room.flywheel.api.model.Mesh;
 import dev.engine_room.flywheel.backend.InternalVertex;
+import dev.engine_room.flywheel.backend.gl.array.GlVertexArray;
+import dev.engine_room.flywheel.backend.mixin.GlBufferAccessor;
 import dev.engine_room.flywheel.backend.util.ReferenceCounted;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import dev.engine_room.flywheel.lib.vertex.VertexView;
@@ -152,6 +155,18 @@ public class MeshPool {
 		return gpuVbo;
 	}
 
+	/**
+	 * C10: 裸 GL OIT 路径的 VAO 绑定（vbo/ebo 句柄每帧解析，适配 GpuBuffer 重建）。
+	 * RenderPipeline 委托路径经 {@link #gpuVbo} + setVertexBuffer，不经此方法。
+	 */
+	public void bind(GlVertexArray vertexArray) {
+		indexPool.bind(vertexArray);
+		if (gpuVbo != null) {
+			vertexArray.bindVertexBuffer(0, ((GlBufferAccessor) gpuVbo).flywheel$handle(), 0, InternalVertex.STRIDE);
+		}
+		vertexArray.bindAttributes(0, 0, InternalVertex.ATTRIBUTES);
+	}
+
 	public GpuBuffer gpuEbo() {
 		return indexPool.gpuEbo();
 	}
@@ -206,6 +221,18 @@ public class MeshPool {
 
 		public boolean isInvalid() {
 			return mesh.vertexCount() == 0 || baseVertex == INVALID_BASE_VERTEX || isDeleted();
+		}
+
+		/**
+		 * C10: 裸 GL OIT 路径的绘制调用（glDrawElements[Instanced]BaseVertex）。
+		 * RenderPipeline 委托路径经 pass.drawIndexed，不经此方法。
+		 */
+		public void draw(int instanceCount) {
+			if (instanceCount > 1) {
+				GL32.glDrawElementsInstancedBaseVertex(GL32.GL_TRIANGLES, mesh.indexCount(), GL32.GL_UNSIGNED_INT, firstIndexByteOffset(), instanceCount, baseVertex);
+			} else {
+				GL32.glDrawElementsBaseVertex(GL32.GL_TRIANGLES, mesh.indexCount(), GL32.GL_UNSIGNED_INT, firstIndexByteOffset(), baseVertex);
+			}
 		}
 
 		@Override

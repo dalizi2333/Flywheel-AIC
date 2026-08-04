@@ -7,6 +7,9 @@ import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
@@ -24,6 +27,7 @@ import dev.engine_room.flywheel.api.material.Material;
 import dev.engine_room.flywheel.api.material.Transparency;
 import dev.engine_room.flywheel.backend.BackendConfig;
 import dev.engine_room.flywheel.backend.FlwBackend;
+import dev.engine_room.flywheel.backend.Samplers;
 import dev.engine_room.flywheel.backend.compile.FlwPipelines;
 import dev.engine_room.flywheel.backend.compile.FlwPrograms;
 import dev.engine_room.flywheel.backend.compile.InstancingPrograms;
@@ -36,9 +40,13 @@ import dev.engine_room.flywheel.backend.engine.LightStorage;
 import dev.engine_room.flywheel.backend.engine.MaterialEncoder;
 import dev.engine_room.flywheel.backend.engine.MaterialRenderState;
 import dev.engine_room.flywheel.backend.engine.MeshPool;
+import dev.engine_room.flywheel.backend.engine.TextureBinder;
 import dev.engine_room.flywheel.backend.engine.embed.EnvironmentStorage;
 import dev.engine_room.flywheel.backend.engine.uniform.MaterialBlock;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
+import dev.engine_room.flywheel.backend.gl.TextureBuffer;
+import dev.engine_room.flywheel.backend.gl.array.GlVertexArray;
+import dev.engine_room.flywheel.backend.gl.shader.GlProgram;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.DynamicUniformStorage;
@@ -46,7 +54,7 @@ import net.minecraft.client.renderer.DynamicUniformStorage;
 /**
  * 26.1.2 C 组: Instancing 后端已切换 RenderPipeline 委托路径（RenderPass 绘制）。
  * 实例数据/光照 texel buffer 为 RED8I GpuBuffer；材质参数块（_FlwMaterialUniforms）
- * 每 draw 上传一个对齐 slice；OIT 与 crumbling 尚未委托（C10 范围），跳过并记日志。
+ * 每 draw 上传一个对齐 slice；OIT（C10 已接回）为裸 GL 段，crumbling 尚未委托（C9 范围外）。
  */
 public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private static final Comparator<InstancedDraw> DRAW_COMPARATOR = Comparator.comparingInt(InstancedDraw::bias)
@@ -65,6 +73,17 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 */
 	private final MeshPool meshPool;
 	private final InstancedLight light;
+
+	/**
+	 * C10: 裸 GL OIT 路径的 VAO / 实例 texel 纹理 / OIT 帧缓冲（RenderPipeline 委托路径不经这些）。
+	 */
+	private final GlVertexArray vao;
+	private final TextureBuffer instanceTexture;
+	private final OitFramebuffer oitFramebuffer;
+	/**
+	 * C10: OIT 裸 GL 段异常后置位——仅跳过 OIT 绘制（保持现状），不触发整后端 fallback（非 OIT 不受影响）。
+	 */
+	private boolean oitDisabled;
 
 	/**
 	 * 26.1.2 C3: BUFFER 模式（默认）的材质块持久 buffer（单个 GpuBuffer + mapBuffer，无 fence 同步）。
@@ -94,7 +113,11 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		this.programs = programs;
 
 		meshPool = new MeshPool();
+		vao = GlVertexArray.create();
+		instanceTexture = new TextureBuffer();
 		light = new InstancedLight();
+
+		oitFramebuffer = new OitFramebuffer(programs.oitPrograms());
 	}
 
 	/**
@@ -139,11 +162,6 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 		if (allDraws.isEmpty()) {
 			return;
-		}
-
-		// 26.1.2 C 组: OIT 浮点格式墙（TextureFormat 无 RGBA16F/R32F），OIT 材质尚未委托，跳过
-		if (!oitDraws.isEmpty()) {
-			FlwBackend.LOGGER.warn("Instancing 后端 OIT 材质未委托 RenderPipeline（C10 范围），跳过 {} 个 draw", oitDraws.size());
 		}
 
 		var device = RenderSystem.getDevice();
@@ -191,6 +209,9 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 				submitDraw(pass, draws.get(i), materialSlices[i]);
 			}
 		}
+
+		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
+		renderOitDraws();
 	}
 
 	@Override
@@ -230,11 +251,6 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 		if (allDraws.isEmpty()) {
 			return;
-		}
-
-		// 26.1.2 C 组: OIT 浮点格式墙（TextureFormat 无 RGBA16F/R32F），OIT 材质尚未委托，跳过
-		if (!oitDraws.isEmpty()) {
-			FlwBackend.LOGGER.warn("Instancing 后端 OIT 材质未委托 RenderPipeline（C10 范围），跳过 {} 个 draw", oitDraws.size());
 		}
 
 		var device = RenderSystem.getDevice();
@@ -292,6 +308,9 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 				submitDraw(pass, draws.get(i), materialSlices[i]);
 			}
 		}
+
+		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
+		renderOitDraws();
 	}
 
 	private void submitDraw(RenderPass pass, InstancedDraw drawCall, GpuBufferSlice materialSlice) {
@@ -321,6 +340,93 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 		var mesh = drawCall.mesh();
 		pass.drawIndexed(mesh.baseVertex(), mesh.firstIndex(), mesh.indexCount(), instancer.instanceCount());
+	}
+
+	/**
+	 * C10: OIT 四阶段裸 GL 绘制编排（在非 OIT RenderPass 之后执行，两个入口——render/draw——共用）。
+	 * 前置条件：upload 阶段已就绪（实例/光照/mesh 上传、UBO uploadAll、材质块上传）。
+	 * 状态切换：入口显式 viewport + 禁用 scissor（RenderPass 残留可能非 (0,0,W,H)，全屏 quad 依赖）；
+	 * finally 显式恢复 blend equation——26.1.2 无 equation 缓存、MC applyPipelineState 假定 FUNC_ADD，
+	 * 异常残留 GL_MAX 会跨帧污染 MC 透明渲染。
+	 * 降级：OIT 段异常仅置 oitDisabled 跳过 OIT（打一次 ERROR），不触发整后端 fallback。
+	 */
+	private void renderOitDraws() {
+		if (oitDraws.isEmpty() || oitDisabled) {
+			return;
+		}
+
+		RenderTarget target = DrawManager.renderTargetForFrame();
+		GL32.glViewport(0, 0, target.width, target.height);
+		GL11.glDisable(GL11.GL_SCISSOR_TEST);
+
+		try {
+			Uniforms.bindAll();                    // UBO 0/2/3/4 + fog 1（需 uploadAll 已执行）
+			meshPool.bind(vao);                    // vbo/ebo 句柄每帧解析（适配 GpuBuffer 重建）
+			vao.bindForDraw();
+			TextureBinder.bindLightAndOverlay();   // T1/T2
+			light.bind();                          // 光照 texel T5/T6（句柄每帧解析）
+
+			oitFramebuffer.prepare();
+			oitFramebuffer.depthRange();           // blend MAX（raw GL，绕过 GlStateManager）
+			submitOitDraws(PipelineCompiler.OitMode.DEPTH_RANGE);
+			oitFramebuffer.renderTransmittance();  // blend ADD（内部重置 equation）
+			submitOitDraws(PipelineCompiler.OitMode.GENERATE_COEFFICIENTS);
+			oitFramebuffer.renderDepthFromTransmittance();  // 全屏 quad
+			vao.bindForDraw();                     // quad 后重新绑
+			oitFramebuffer.accumulate();
+			submitOitDraws(PipelineCompiler.OitMode.EVALUATE);
+			oitFramebuffer.composite();            // 回主目标
+		} catch (RuntimeException e) {
+			// 反射/mixin 取句柄失败、OIT 程序惰性编译失败等——仅 OIT 降级，非 OIT 渲染不受影响
+			FlwBackend.LOGGER.error("OIT 裸 GL 渲染失败，禁用 OIT（非 OIT 渲染不受影响）", e);
+			oitDisabled = true;
+		} finally {
+			// 必须：26.1.2 无 blend equation 缓存、MC applyPipelineState 假定 FUNC_ADD，
+			// 异常残留 GL_MAX 会污染本帧及后续帧所有 MC 透明渲染
+			GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+			MaterialRenderState.reset();
+			TextureBinder.resetLightAndOverlay();
+			// 异常路径保险：回主目标 + viewport/scissor 复位（composite 正常路径已回主目标）
+			OitFramebuffer.bindRenderTarget(Minecraft.getInstance().getMainRenderTarget());
+			GL32.glViewport(0, 0, target.width, target.height);
+			GL11.glDisable(GL11.GL_SCISSOR_TEST);
+		}
+	}
+
+	/**
+	 * C10: 以指定 OIT 阶段模式提交全部 OIT draws（裸 GL 程序 + 普通 uniform 材质块 + texel 实例绑定）。
+	 */
+	private void submitOitDraws(PipelineCompiler.OitMode mode) {
+		for (var drawCall : oitDraws) {
+			var material = drawCall.material();
+			var groupKey = drawCall.groupKey;
+			var environment = groupKey.environment();
+
+			var program = programs.get(groupKey.instanceType(), environment.contextShader(), material, mode);
+			program.bind();
+
+			environment.setupDraw(program);
+
+			uploadMaterialUniform(program, material);
+
+			program.setUInt("_flw_baseVertex", drawCall.mesh()
+					.baseVertex());
+
+			MaterialRenderState.setupOit(material);
+
+			Samplers.INSTANCE_BUFFER.makeActive();
+
+			drawCall.render(instanceTexture);
+		}
+	}
+
+	/**
+	 * C10: OIT 材质块上传（普通 uniform，非 _FlwMaterialUniforms UBO；不经 materialUploadMode 配置）。
+	 */
+	public static void uploadMaterialUniform(GlProgram program, Material material) {
+		int packedFogAndCutout = MaterialEncoder.packUberShader(material);
+		int packedMaterialProperties = MaterialEncoder.packProperties(material);
+		program.setUVec2("_flw_packedMaterial", packedFogAndCutout, packedMaterialProperties);
 	}
 
 	/**
@@ -422,8 +528,13 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		oitDraws.clear();
 
 		meshPool.delete();
+		instanceTexture.delete();
 		programs.release();
+		vao.delete();
+
 		light.delete();
+
+		oitFramebuffer.delete();
 
 		if (materialBuffer != null) {
 			materialBuffer.close();

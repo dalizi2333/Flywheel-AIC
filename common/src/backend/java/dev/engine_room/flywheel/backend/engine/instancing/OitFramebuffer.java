@@ -249,6 +249,13 @@ public class OitFramebuffer {
 		return ((GlTextureView) target.getColorTextureView()).getFbo(directStateAccess(), target.getDepthTexture());
 	}
 
+	/**
+	 * C10: 把 MC RenderTarget 绑回 GL_FRAMEBUFFER（OIT 段异常路径状态恢复用）。
+	 */
+	public static void bindRenderTarget(RenderTarget target) {
+		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, targetFbo(target));
+	}
+
 	public void delete() {
 		deleteTextures();
 		GL32.glDeleteVertexArrays(vao);
