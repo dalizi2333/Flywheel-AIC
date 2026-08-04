@@ -117,7 +117,7 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 | C8 | ProgramLinker/ShaderCache | `GlDevice` 的 shaderCache/pipelineCache + `precompilePipeline` | ✅ 已完成（随 C9：FlwPipelines 用 precompilePipeline；GL 程序路径仅剩 OIT（OitPrograms 仍由 instancing 管线使用），indirect 程序已随 2026-08-04 后端移除删除） |
 | C9 | **Instancing 后端**（InstancedDrawManager/InstancedInstancer/MeshPool 绘制） | `RenderPass`：顶点→`setVertexBuffer(0)`+VertexArrayCache；实例数据→texel buffer uniform（`USAGE_UNIFORM_TEXEL_BUFFER`+`setUniform`）；绘制→`drawIndexed(instanceCount, baseVertex)`；texture buffer 纹理对象自建 | ✅ 垂直切片已落地（24e5bae2、ac335ea2、b8a6c8ef、57f28eb1；齿轮 solid 渲染正确验收达成） |
 | C10 | OitFramebuffer（部分） | `GpuTexture` 纹理 + `DirectStateAccess`（MRT/blend MAX 手搓） | 部分委托（2026-08-04：OitFramebuffer 随 indirect 后端移除；OitPrograms 仍由 InstancingPrograms 编译；instancing 路径 OIT 材质仍跳过，C10 范围保留） |
-| C11 | LevelAttached | NeoForge `AttachmentHolder`（`Level extends AttachmentHolder`，`level.getData(attachmentType)`） | ✅ 已完成（2026-08-04：注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；getData 热路径 dev 校验经模拟确认无劣化；卸载时 LevelEvent.Unload 显式 delete+removeData） |
+| C11 | LevelAttached | NeoForge `AttachmentHolder`（`Level extends AttachmentHolder`，`level.getData(attachmentType)`） | ✅ 已完成（2026-08-04：注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；getData 热路径 dev 校验经模拟确认无劣化；卸载时 LevelEvent.Unload 显式 delete+removeData；非 Level 兜底见 D10） |
 | C12 | EngineImpl 渲染调度 | `FrameGraphBuilder.addPass` + `fireFrameGraphSetup` 注入 | 确认 |
 | C13 | 实例数据上传（InstancedInstancer.updateBuffer） | `CommandEncoder.mapBuffer`（持久映射零拷贝） | ✅ 已完成（2026-08-03：updateBuffer 增长/局部更新路径改 mapBuffer 零拷贝，现成 TODO 关闭） |
 | C14 | Lighting 方向（LevelUniforms） | `Lighting` UBO + `RenderSystem.setShaderLights/getShaderLights` | 确认 |
@@ -135,6 +135,7 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 | D7 | Mesh/Model/VertexList/VertexView | 纯自研不动；BakedModel 相关入口走 B1 | 无 |
 | D8 | MemoryBlock | 纯 LWJGL 不动；上传路径可委托 C13 | 无 |
 | D9 | MeshTree/ModelTrees/InstanceTree | 纯自研不动；LightTexture 引用走 A10 | 无 |
+| D10 | 非 Level VisualizationLevel 存储兜底（R5B） | Level 走 C11 AttachmentHolder（已完成）；非 Level 恢复自研 LevelAttached（Guava LoadingCache + removalListener finalizer + Cleaner）；get/getOrThrow/reset/resetAll 双路径分叉；非 Level 无卸载事件，清理走 reset/resetAll | 低 |
 
 > **INDIRECT 后端决策（2026-08-04）**：INDIRECT 在官方设计中即实验性（后端配置仅 OFF/BATCHING/INSTANCING，无 INDIRECT；官方主推 instancing；PR #289 等记录显示其曾是 Intel 兼容麻烦源），26.1.2 framegraph 架构下 raw GL 无法绑定渲染目标、非功能性；且 MC 26.1.2 自带优化使 INDIRECT 反而可能劣化（接口变动导致部分取值麻烦）。本非官方分支移除 INDIRECT 专属代码，`flywheel:indirect` 注册保留作 API 兼容别名（实际指向 INSTANCING）；真需要 INDIRECT 可等官方决策。
 
