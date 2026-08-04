@@ -71,10 +71,10 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 3. **Minecraft 自带优化使 INDIRECT 反而可能劣化**：26.1.2 的 GpuDevice/framegraph 是完整的声明式 GPU 抽象，自带大量优化；对比已委托 RenderPipeline 的 INSTANCING，INDIRECT 的 raw GL 优势几乎不剩，迁移成本高、收益不确定——甚至可能更慢。
 4. **本分支是非官方分支**：INDIRECT 保留与否不影响 AIC 的功能与性能验收，移除是合理取舍；真需要 INDIRECT 可等官方完成 26.1.2 迁移后的决策，届时从官方分支跟进。
 
-### C10 OIT 说明（2026-08-04）
+### C10 OIT 说明（2026-08-04，2026-08-05 更新）
 
-- **OIT 材质（`Transparency.ORDER_INDEPENDENT`）仍靠自研裸 GL**：26.1.2 的 `TextureFormat` 仅 6 种、无 RGBA16F/R32F，OIT 四阶段 MRT 与 `blend MAX` 在 RenderPipeline 中无法表达，故 C10 以裸 GL 段接回（OitFramebuffer 浮点 MRT + 自研 VAO/texel 绑定 + `GlBufferAccessor` 取 MC `GpuBuffer` 原始句柄）。这是委托原则的**计划内硬墙例外**：实例/光照/材质/编译等数据通路均已委托 MC，仅绘制阶段状态切换层自研，且失败时仅 OIT 降级、不影响非 OIT 委托路径。
-- **维护预期**：本临时分支使命结束后**不会积极维护**该自研裸 GL 段；若未来 NeoForge 通过 `@NonExhaustiveEnum` 扩展 `TextureFormat` 浮点格式（官方预留机制），OIT 纹理创建与 composite 后处理可局部接回 RenderPipeline，届时 C10 应能**整体委托原生能力**——需维护时从本分支跟进即可。
+- **OIT 材质（`Transparency.ORDER_INDEPENDENT`）默认不支持真 OIT**：26.1.2 的 `TextureFormat` 仅 6 种、无 RGBA16F/R32F，OIT 四阶段 MRT 与 `blend MAX` 在 RenderPipeline 中无法表达，C10 以裸 GL 段接回（OitFramebuffer 浮点 MRT + 自研 VAO/texel 绑定 + `GlBufferAccessor` 取 MC `GpuBuffer` 原始句柄）——这是委托原则的**计划内硬墙例外**。**但 runClient 实测真 OIT 四阶段在 26.1.2 高帧率下有 ~0.5ms 全屏 GPU 开销 + 无帧同步 fence 下的撕裂**（glFinish 同步后 1210→750fps），故默认**不支持真 OIT**：`BackendConfig.oitEnabled`（`flywheel-client.toml` 的 `flw_backends.enableOit`，默认 `false`）关闭时，ORDER_INDEPENDENT 材质按 TRANSLUCENT 走 RenderPipeline 委托路径（API 契约允许：不支持 OIT 时按 TRANSLUCENT 处理）——零额外开销、无撕裂；单层/凸形透明（普通玻璃等绝大多数场景）视觉等价。真 OIT 代码保留，配置开启时恢复。
+- **维护预期**：本临时分支使命结束后**不会积极维护**该自研裸 GL 段；真 OIT 的效率优化（scissor 作业区域限定/半分辨率缓冲/格式降级）**留给官方**（若未来 NeoForge 通过 `@NonExhaustiveEnum` 扩展 `TextureFormat` 浮点格式，OIT 纹理创建与 composite 后处理可局部接回 RenderPipeline，届时 C10 应能**整体委托原生能力**）——需维护时从本分支跟进即可。
 
 ### 使用 Qoder 打开项目
 
