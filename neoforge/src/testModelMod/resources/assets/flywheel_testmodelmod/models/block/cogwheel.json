@@ -1,12 +1,12 @@
 {
 	"credit": "Made with Blockbench, adapted from Extended-Cogwheels (MIT, Copyright (c) 2024 Rabbitminers)",
-	"parent": "block/block",
+	"parent": "minecraft:block/block",
 	"textures": {
 		"0": "minecraft:block/iron_block",
 		"3": "minecraft:block/iron_block",
-		"4": "block/stripped_spruce_log_top",
-		"5": "block/stripped_spruce_log",
-		"particle": "block/stripped_spruce_log"
+		"4": "minecraft:block/stripped_spruce_log_top",
+		"5": "minecraft:block/stripped_spruce_log",
+		"particle": "minecraft:block/stripped_spruce_log"
 	},
 	"elements": [
 		{

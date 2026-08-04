@@ -133,8 +133,10 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 * 单个 crumbling draw 的提交数据。Material 为不可变 {@link SimpleMaterial#build()} 结果
 	 * （可变 Builder 存列表会全部别名到最后一份；材质块打包也必须用 crumbling 派生材质——
 	 * packUberShader 含 fog/cutout 变化）。
+	 * breakingTexture 在拍平阶段（createRenderPass 之前）预取——MC 26.1.2 禁止 pass 内
+	 * 执行其他命令（getTexture 触发纹理上传会抛 "Close the existing render pass"）。
 	 */
-	private record CrumblingDraw(GroupKey<?> groupKey, InstancedInstancer<?> instancer, int handleIndex, InstancedDraw draw, int progress, Material material) {
+	private record CrumblingDraw(GroupKey<?> groupKey, InstancedInstancer<?> instancer, int handleIndex, InstancedDraw draw, int progress, Material material, GpuTextureView breakingTexture) {
 	}
 
 	public InstancedDrawManager(InstancingPrograms programs) {
@@ -424,6 +426,9 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			oitFramebuffer.accumulate();
 			submitOitDraws(PipelineCompiler.OitMode.EVALUATE);
 			oitFramebuffer.composite();            // 回主目标
+			// 无 VSync 时 GPU 执行与 swap 竞争导致撕裂（26.1.2 无帧同步 fence）——OIT 段后同步，
+			// 保证本帧 OIT 内容在 swap 前完成（等效 1.21.1 浅流水线行为；非 OIT 场景零影响）
+			GL11.glFinish();
 		} catch (RuntimeException e) {
 			// 反射/mixin 取句柄失败、OIT 程序惰性编译失败等——仅 OIT 降级，非 OIT 渲染不受影响
 			FlwBackend.LOGGER.error("OIT 裸 GL 渲染失败，禁用 OIT（非 OIT 渲染不受影响）", e);
@@ -532,6 +537,11 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 */
 	private GpuBufferSlice[] uploadMaterialBlocks(CommandEncoder encoder) {
 		int count = draws.size();
+		// 只有 OIT 材质（draws 空）时跳过：createBuffer(size=0) 会被 MC 拒绝
+		// （"Buffer size must be greater than zero"，进世界即含 OIT 方块时首帧触发）
+		if (count == 0) {
+			return new GpuBufferSlice[0];
+		}
 		int alignment = RenderSystem.getDevice()
 				.getUniformOffsetAlignment();
 		long alignedSize = alignTo(FlwPipelines.MATERIAL_BLOCK_SIZE, alignment);
@@ -568,6 +578,11 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 * 26.1.2 C3: RING_BUFFER 模式材质块上传——MC DynamicUniformStorage 环形 UBO（复用 MC 原生机制，但每帧有 fence 同步点）。
 	 */
 	private GpuBufferSlice[] uploadMaterialBlocksRing(CommandEncoder encoder) {
+		int count = draws.size();
+		// 同 uploadMaterialBlocks：空 draws 跳过（writeUniforms 空数组亦无意义）
+		if (count == 0) {
+			return new GpuBufferSlice[0];
+		}
 		if (materialStorage == null) {
 			materialStorage = new DynamicUniformStorage<>("Flywheel Material Blocks", FlwPipelines.MATERIAL_BLOCK_SIZE, 16);
 		}
@@ -611,10 +626,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		var pipeline = FlwPrograms.PIPELINES.get(entry.groupKey().instanceType(), ContextShader.CRUMBLING, material, PipelineCompiler.OitMode.OFF);
 		pass.setPipeline(pipeline);
 
-		bindTextures(pass, material, Minecraft.getInstance()
-				.getTextureManager()
-				.getTexture(ModelBakery.BREAKING_LOCATIONS.get(entry.progress()))
-				.getTextureView());
+		bindTextures(pass, material, entry.breakingTexture());
 
 		var instancer = entry.instancer();
 		if (instancer.vbo() == null) {
@@ -704,7 +716,9 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private static void bindTextures(RenderPass pass, Material material, GpuTextureView crumblingTexture) {
 		bindTextures(pass, material);
 		var samplerCache = RenderSystem.getSamplerCache();
-		pass.bindTexture(FlwPipelines.CRUMBLING_TEX_SAMPLER_NAME, crumblingTexture, samplerCache.getClampToEdge(FilterMode.NEAREST, false));
+		// REPEAT：裂纹 UV 基于未归一化模型坐标（cogwheel -1..17），超 0-1 时重复采样（1.21.1 纹理默认参数同效）；
+		// CLAMP_TO_EDGE 会钳到边缘像素（若边缘透明则完全不可见）
+		pass.bindTexture(FlwPipelines.CRUMBLING_TEX_SAMPLER_NAME, crumblingTexture, samplerCache.getRepeat(FilterMode.NEAREST, false));
 	}
 
 	@Override
@@ -810,7 +824,12 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 								continue;
 							}
 							CommonCrumbling.applyCrumblingProperties(crumblingMaterial, draw.material());
-							crumblingDraws.add(new CrumblingDraw(groupKey, instancer, index, draw, progressEntry.getIntKey(), crumblingMaterial.build()));
+							// 裂纹纹理在 pass 之前预取（26.1.2 禁止 pass 内 getTexture 触发的纹理上传）
+							var breakingTexture = Minecraft.getInstance()
+									.getTextureManager()
+									.getTexture(ModelBakery.BREAKING_LOCATIONS.get(progressEntry.getIntKey()))
+									.getTextureView();
+							crumblingDraws.add(new CrumblingDraw(groupKey, instancer, index, draw, progressEntry.getIntKey(), crumblingMaterial.build(), breakingTexture));
 						}
 					}
 				}
