@@ -27,6 +27,13 @@ public interface BackendConfig {
 	UniformWriterMode uniformWriterMode();
 
 	/**
+	 * C12: 实例数据上传时机。
+	 *
+	 * @return The current upload timing mode.
+	 */
+	UploadTiming uploadTiming();
+
+	/**
 	 * 26.1.2 C3: 材质块上传方式。
 	 * <ul>
 	 * <li>{@link #BUFFER}：单个持久 GpuBuffer + mapBuffer（无 fence 同步，low 帧更稳，默认）。</li>
@@ -48,5 +55,17 @@ public interface BackendConfig {
 	enum UniformWriterMode {
 		RAW,
 		STD140
+	}
+
+	/**
+	 * C12: 实例数据上传时机。
+	 * <ul>
+	 * <li>{@link #AFTER_OPAQUE}：上传+绘制一起在 AfterOpaqueFeatures（默认，避开约 4% 劣化，等价 dev-aic 原样）。</li>
+	 * <li>{@link #FRAME_START}：上传提前到 FrameGraphSetupEvent（frame.execute 前，C12 逻辑，有约 4% 劣化）。</li>
+	 * </ul>
+	 */
+	enum UploadTiming {
+		AFTER_OPAQUE,
+		FRAME_START
 	}
 }

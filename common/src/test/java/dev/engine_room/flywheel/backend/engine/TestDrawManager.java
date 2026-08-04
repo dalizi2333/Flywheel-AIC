@@ -7,6 +7,8 @@ import org.joml.Vector4fc;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+
 import dev.engine_room.flywheel.api.backend.Engine;
 import dev.engine_room.flywheel.api.instance.Instance;
 import dev.engine_room.flywheel.api.instance.InstanceHandle;
@@ -15,6 +17,7 @@ import dev.engine_room.flywheel.api.instance.InstanceWriter;
 import dev.engine_room.flywheel.api.layout.Layout;
 import dev.engine_room.flywheel.api.model.Model;
 import dev.engine_room.flywheel.api.model.Model.ConfiguredMesh;
+import dev.engine_room.flywheel.backend.engine.embed.EnvironmentStorage;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -97,13 +100,13 @@ class TestDrawManager {
 		instancer.instanceCount = 3;
 
 		// 基类实现不使用这两个参数
-		dm.render(null, null);
+		dm.upload(null, null);
 
 		Assertions.assertEquals(List.of(key), dm.initialized);
 		Assertions.assertTrue(dm.instancers().containsKey(key));
 
 		// 队列已排空：第二帧不会重复初始化
-		dm.render(null, null);
+		dm.upload(null, null);
 		Assertions.assertEquals(1, dm.initialized.size());
 	}
 
@@ -114,7 +117,7 @@ class TestDrawManager {
 		var instancer = (FakeInstancer) dm.getInstancer(key);
 		instancer.instanceCount = 0;
 
-		dm.render(null, null);
+		dm.upload(null, null);
 
 		Assertions.assertTrue(dm.initialized.isEmpty());
 		Assertions.assertFalse(dm.instancers().containsKey(key));
@@ -127,7 +130,7 @@ class TestDrawManager {
 		var instancer = (FakeInstancer) dm.getInstancer(key);
 		instancer.instanceCount = 5;
 
-		dm.render(null, null);
+		dm.upload(null, null);
 
 		// model 无 meshes：instancer 被创建但不入初始化队列
 		Assertions.assertTrue(dm.initialized.isEmpty());
@@ -141,7 +144,7 @@ class TestDrawManager {
 		var instancer = (FakeInstancer) dm.getInstancer(key);
 		instancer.instanceCount = 5;
 
-		dm.render(null, null);
+		dm.upload(null, null);
 
 		// material 含 null 组件：同上，不入初始化队列
 		Assertions.assertTrue(dm.initialized.isEmpty());
@@ -171,7 +174,7 @@ class TestDrawManager {
 
 		Assertions.assertTrue(dm.instancers().isEmpty());
 		// 初始化队列也已清空：render 不会初始化任何 instancer
-		dm.render(null, null);
+		dm.upload(null, null);
 		Assertions.assertTrue(dm.initialized.isEmpty());
 	}
 
@@ -274,6 +277,15 @@ class TestDrawManager {
 
 		@Override
 		public void renderCrumbling(List<Engine.CrumblingBlock> crumblingBlocks) {
+		}
+
+		@Override
+		public void upload(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
+			flushInitializations();
+		}
+
+		@Override
+		public void draw(RenderTarget target) {
 		}
 
 		@Override

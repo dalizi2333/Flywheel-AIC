@@ -78,6 +78,17 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	@Nullable
 	private DynamicUniformStorage<MaterialBlock> materialStorage;
 
+	/**
+	 * C12: upload 阶段产出的本帧材质块 slice，供 draw 阶段（FrameGraph executes）使用。
+	 */
+	@Nullable
+	private GpuBufferSlice[] materialSlices;
+	/**
+	 * C12: upload 阶段产出的本帧 UBO slice，供 draw 阶段（FrameGraph executes）使用。
+	 */
+	@Nullable
+	private GpuBufferSlice[] uboSlices;
+
 	public InstancedDrawManager(InstancingPrograms programs) {
 		programs.acquire();
 		this.programs = programs;
@@ -87,8 +98,8 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	}
 
 	@Override
-	public void render(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
-		super.render(lightStorage, environmentStorage);
+	public void upload(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
+		flushInitializations();
 
 		this.instancers.values()
 				.removeIf(instancer -> {
@@ -151,14 +162,18 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		// UBO 上传必须在 createRenderPass 之前（MC 禁止 pass 内 writeToBuffer）
 		var uboSlices = Uniforms.uploadAll(encoder);
 
-		RenderTarget target;
-		if (Minecraft.useShaderTransparency()) {
-			target = Minecraft.getInstance()
-					.levelRenderer.getItemEntityTarget();
-		} else {
-			target = Minecraft.getInstance()
-					.getMainRenderTarget();
+		this.materialSlices = materialSlices;
+		this.uboSlices = uboSlices;
+	}
+
+	@Override
+	public void draw(RenderTarget target) {
+		if (materialSlices == null || uboSlices == null) {
+			return;
 		}
+
+		var encoder = RenderSystem.getDevice()
+				.createCommandEncoder();
 
 		try (RenderPass pass = encoder.createRenderPass(
 				() -> "Flywheel instancing",

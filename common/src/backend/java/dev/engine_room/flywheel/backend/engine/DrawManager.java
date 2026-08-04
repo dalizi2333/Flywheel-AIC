@@ -11,6 +11,7 @@ import java.util.function.Function;
 
 import org.jetbrains.annotations.Nullable;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.datafixers.util.Pair;
 
 import dev.engine_room.flywheel.api.backend.Engine;
@@ -63,9 +64,12 @@ public abstract class DrawManager<N extends AbstractInstancer<?>> {
 		return ForEachPlan.of(() -> new ArrayList<>(instancers.values()), AbstractInstancer::parallelUpdate);
 	}
 
-	public void render(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
-		// Thread safety: flush is called from the render thread after all visual updates have been made,
-		// so there are no:tm: threads we could be racing with.
+	/**
+	 * C12: 初始化待建 instancer 的资源分配（原 {@code render} 第一段，抽取为受保护方法）。
+	 * <p>Thread safety: flush is called from the render thread after all visual updates have been made,
+	 * so there are no:tm: threads we could be racing with.
+	 */
+	protected void flushInitializations() {
 		for (var init : initializationQueue) {
 			var instancer = init.instancer();
 			if (instancer.instanceCount() > 0) {
@@ -76,6 +80,22 @@ public abstract class DrawManager<N extends AbstractInstancer<?>> {
 		}
 		initializationQueue.clear();
 	}
+
+	/**
+	 * C12: 上传本帧实例/光照/材质数据到 GPU（必须在 FrameGraph pass 创建之前执行，
+	 * CommandEncoder 在 RenderPass 内拒绝 writeToBuffer/mapBuffer）。
+	 *
+	 * @param lightStorage       光照存储
+	 * @param environmentStorage 环境存储
+	 */
+	public abstract void upload(LightStorage lightStorage, EnvironmentStorage environmentStorage);
+
+	/**
+	 * C12: 在 FrameGraph pass 的 executes 内绘制到指定 {@link RenderTarget}。
+	 *
+	 * @param target 由 FrameGraph {@code targetBundle.main} 提供的渲染目标
+	 */
+	public abstract void draw(RenderTarget target);
 
 	public void onRenderOriginChanged() {
 		instancers.values()

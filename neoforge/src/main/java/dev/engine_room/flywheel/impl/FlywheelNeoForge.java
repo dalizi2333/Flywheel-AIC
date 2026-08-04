@@ -5,10 +5,12 @@ import java.util.Optional;
 import org.apache.maven.artifact.versioning.ArtifactVersion;
 import org.jetbrains.annotations.UnknownNullability;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+
 import dev.engine_room.flywheel.api.Flywheel;
 import dev.engine_room.flywheel.api.event.EndClientResourceReloadEvent;
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererEvent;
-import dev.engine_room.flywheel.api.visualization.VisualizationManager;
+import dev.engine_room.flywheel.backend.BackendConfig;
 import dev.engine_room.flywheel.backend.compile.FlwPrograms;
 import dev.engine_room.flywheel.backend.compile.FlwProgramsReloader;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
@@ -37,6 +39,7 @@ import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.ClientResourceLoadFinishedEvent;
+import net.neoforged.neoforge.client.event.FrameGraphSetupEvent;
 import net.neoforged.neoforge.client.event.RegisterDebugEntriesEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -104,17 +107,42 @@ public final class FlywheelNeoForge {
 			BackendManagerImpl.onProgramsReady();
 		});
 		
-		// 26.1.2: renderLevel 重构后 popPush "blockentities"/"destroyProgress" 锚点消失，
-		// afterEntities/beforeCrumbling 经官方 RenderLevelStageEvent.AfterOpaqueFeatures 重挂
-		// （main pass 内 opaque features 绘制完成后、translucent 批次前，语义对应 1.21.1 锚点）
+		// C12: 上传提前到 FrameGraph 建立时（frame.execute 前）执行。
+		// C12: 上传时机由配置项 uploadTiming 控制。
+		// FRAME_START：上传提前到 FrameGraphSetupEvent（frame.execute 前，有约 4% fps 劣化，可选）。
+		// AFTER_OPAQUE（默认）：此监听不做事，上传+绘制一起在 AfterOpaqueFeatures，避开劣化。
+		gameEventBus.addListener((FrameGraphSetupEvent e) -> {
+			if (BackendConfig.INSTANCE.uploadTiming() != BackendConfig.UploadTiming.FRAME_START) {
+				return;
+			}
+			LevelRenderer levelRenderer = Minecraft.getInstance().levelRenderer;
+			if (levelRenderer instanceof LevelRendererDuck duck) {
+				RenderContextImpl ctx = duck.flywheel$getRenderContext();
+				if (ctx != null) {
+					VisualizationManagerImpl manager = VisualizationManagerImpl.get(ctx.level());
+					if (manager != null) {
+						// 上传（frame.execute 前；CommandEncoder 在 RenderPass 内拒绝 writeToBuffer/mapBuffer）
+						manager.beginFrameUpload(ctx);
+					}
+				}
+			}
+		});
+
+		// 26.1.2: renderLevel 重构后 popPush "destroyProgress" 锚点消失，
+		// crumbling 经官方 RenderLevelStageEvent.AfterOpaqueFeatures 重挂
+		// （C12：绘制在 main pass 内 opaque 后执行；AFTER_OPAQUE 默认模式上传+绘制一起做）
 		gameEventBus.addListener((RenderLevelStageEvent.AfterOpaqueFeatures e) -> {
 			LevelRenderer levelRenderer = e.getLevelRenderer();
 			if (levelRenderer instanceof LevelRendererDuck duck) {
 				RenderContextImpl ctx = duck.flywheel$getRenderContext();
 				if (ctx != null) {
-					VisualizationManager manager = VisualizationManager.get(ctx.level());
+					VisualizationManagerImpl manager = VisualizationManagerImpl.get(ctx.level());
 					if (manager != null) {
-						manager.renderDispatcher().afterEntities(ctx);
+						// AFTER_OPAQUE（默认）：上传+绘制一起；FRAME_START：上传已在 FrameGraphSetupEvent 完成
+						if (BackendConfig.INSTANCE.uploadTiming() == BackendConfig.UploadTiming.AFTER_OPAQUE) {
+							manager.beginFrameUpload(ctx);
+						}
+						manager.draw(Minecraft.getInstance().getMainRenderTarget());
 						manager.renderDispatcher().beforeCrumbling(ctx, duck.flywheel$getDestructionProgress());
 					}
 				}
