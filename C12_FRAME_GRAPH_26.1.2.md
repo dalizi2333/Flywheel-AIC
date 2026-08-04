@@ -97,13 +97,23 @@
 
 ## 八、当前状态与劣化决策（2026-08-04 落地记录）
 
-### 已落地（提交 `30b78668`，C12 分支）
+### 已落地（提交 `30b78668`，C12 分支）+ 等价性回退（分支 26.1.2/c12-eq-revert，2026-08-04）
+
+C12 分支原始落地（`30b78668`）：
 
 - **DrawManager**：`render` 拆为 `flushInitializations()`（protected）+ 抽象 `upload(LightStorage, EnvironmentStorage)` + `draw(RenderTarget)`
 - **InstancedDrawManager**：`upload` 上传实例/光照/材质数据并暂存 `materialSlices`/`uboSlices`；`draw(target)` 在 FrameGraph/事件内绘制
 - **EngineImpl**：`render` 拆为 `beginFrameUpload(context)` + `draw(target)`；`render` 保留为兼容委托入口
 - **VisualizationManagerImpl**：新增 `beginFrameUpload/draw`；RenderDispatcher 兼容路径仍可同步上传+绘制
 - **FlywheelNeoForge**：`FrameGraphSetupEvent` 做上传（frame.execute 前）；`AfterOpaqueFeatures` 做 `draw` + `beforeCrumbling`
+
+c12-eq-revert 等价性回退（评审发现：afterEntities 调用被绕过致第三方 Engine 静默 no-op、绘制目标硬编码 main 丢 `useShaderTransparency` 分支、默认路径残留字段暂存+二次 createCommandEncoder 开销）：
+
+- **FlywheelNeoForge**：`AfterOpaqueFeatures` 恢复基线入口 `afterEntities` + `beforeCrumbling`
+- **VisualizationManagerImpl**：`render` 恢复无条件 `engine.render(context)` 多态分发；`draw(RenderTarget)` 删除（零调用方）；`beginFrameUpload` 保留（FRAME_START 专用）
+- **EngineImpl**：`render` 按 `uploadTiming` 分流——AFTER_OPAQUE（默认）恢复基线单块融合路径（Uniforms.update + flush + `DrawManager.render` 单 encoder 无暂存）；FRAME_START 仅 `drawManager.draw(renderTargetForFrame())` 不重传
+- **DrawManager**：恢复 `render` 具体方法（= flushInitializations）；新增 `renderTargetForFrame()` 静态助手（transparency 目标选择，null 回退 main）
+- **InstancedDrawManager**：恢复 `render` 融合路径（单 encoder 上传+绘制）；`upload`/`draw` 保留（FRAME_START）
 
 ### 时序结论（关键发现，已坐实）
 
@@ -122,6 +132,8 @@
 | C12 分支（上传提前 + 绘制分离） | **1150 / 650** |
 
 C12 存在约 4% 劣化，主因是**上传提前占据渲染线程 setup 阶段**（frame.execute 前渲染线程本就在做 chunk 提交等，上传无并行收益，反而拖慢），叠加上传/绘制拆分引入的字段暂存与二次 createCommandEncoder 开销。**功能正确、无报错**（齿轮显示、visualCount 14+、fps 1100+）。
+
+> 2026-08-04（c12-eq-revert）：默认 AFTER_OPAQUE 已恢复基线融合路径（单 encoder、无字段暂存），拆分叠加开销归零；用户实测仍有劣化（未完全回到 1200/680 基线），`uploadTiming` 保留为配置项合入主线（AFTER_OPAQUE 默认 / FRAME_START 可选）。
 
 ### 决策：取消 texel 解码攻坚（2026-08-04 调研后推翻）
 
