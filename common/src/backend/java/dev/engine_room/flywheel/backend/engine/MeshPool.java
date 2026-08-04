@@ -51,7 +51,15 @@ public class MeshPool {
 	 * @return A handle to the allocated model.
 	 */
 	public PooledMesh alloc(Mesh mesh) {
-		return meshes.computeIfAbsent(mesh, this::_alloc);
+		var pooled = meshes.get(mesh);
+		if (pooled == null || pooled.isDeleted()) {
+			// 已删条目可能仍留在 map（flush 只在 dirty 时 processDeletions，而 allDraws 空时
+			// render/upload 提前 return、flush 不跑）——同模型再次 alloc 必须重建，否则
+			// acquire() 抛 "Tried to acquire deleted instance"（runClient 实测：拆光后放置同模型即崩）。
+			pooled = _alloc(mesh);
+			meshes.put(mesh, pooled);
+		}
+		return pooled;
 	}
 
 	private PooledMesh _alloc(Mesh m) {
@@ -103,7 +111,10 @@ public class MeshPool {
 		meshList.removeIf(pooledMesh -> {
 			boolean deleted = pooledMesh.isDeleted();
 			if (deleted) {
-				meshes.remove(pooledMesh.mesh);
+				// 按 key+value 删除：stale 条目与重建条目共享同一 Mesh key（alloc 修复后
+				// 已删条目可能已被同模型重建的新 PooledMesh 覆盖），key 式删除会误删活条目，
+				// 导致每轮“拆→放”周期向 meshList/GPU VBO 泄漏一份顶点数据。
+				meshes.remove(pooledMesh.mesh, pooledMesh);
 			}
 			return deleted;
 		});
