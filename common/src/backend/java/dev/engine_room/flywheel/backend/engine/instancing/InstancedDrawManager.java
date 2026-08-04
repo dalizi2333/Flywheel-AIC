@@ -22,6 +22,7 @@ import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.VertexFormat;
 
 import dev.engine_room.flywheel.api.backend.Engine;
@@ -31,11 +32,13 @@ import dev.engine_room.flywheel.api.material.Transparency;
 import dev.engine_room.flywheel.backend.BackendConfig;
 import dev.engine_room.flywheel.backend.FlwBackend;
 import dev.engine_room.flywheel.backend.Samplers;
+import dev.engine_room.flywheel.backend.compile.ContextShader;
 import dev.engine_room.flywheel.backend.compile.FlwPipelines;
 import dev.engine_room.flywheel.backend.compile.FlwPrograms;
 import dev.engine_room.flywheel.backend.compile.InstancingPrograms;
 import dev.engine_room.flywheel.backend.compile.PipelineCompiler;
 import dev.engine_room.flywheel.backend.engine.AbstractInstancer;
+import dev.engine_room.flywheel.backend.engine.CommonCrumbling;
 import dev.engine_room.flywheel.backend.engine.DrawManager;
 import dev.engine_room.flywheel.backend.engine.GroupKey;
 import dev.engine_room.flywheel.backend.engine.InstancerKey;
@@ -50,14 +53,16 @@ import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.backend.gl.TextureBuffer;
 import dev.engine_room.flywheel.backend.gl.array.GlVertexArray;
 import dev.engine_room.flywheel.backend.gl.shader.GlProgram;
+import dev.engine_room.flywheel.lib.material.SimpleMaterial;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.DynamicUniformStorage;
+import net.minecraft.client.resources.model.ModelBakery;
 
 /**
  * 26.1.2 C 组: Instancing 后端已切换 RenderPipeline 委托路径（RenderPass 绘制）。
  * 实例数据/光照 texel buffer 为 RED8I GpuBuffer；材质参数块（_FlwMaterialUniforms）
- * 每 draw 上传一个对齐 slice；OIT（C10 已接回）为裸 GL 段，crumbling 尚未委托（C9 范围外）。
+ * 每 draw 上传一个对齐 slice；OIT（C10 已接回）为裸 GL 段；crumbling 已委托 RenderPipeline（独立 pass）。
  */
 public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private static final Comparator<InstancedDraw> DRAW_COMPARATOR = Comparator.comparingInt(InstancedDraw::bias)
@@ -101,6 +106,19 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private DynamicUniformStorage<MaterialBlock> materialStorage;
 
 	/**
+	 * crumbling 材质块 buffer（独立于主 materialBuffer：主 buffer 在 allDraws 空时不存在，
+	 * 且 RING_BUFFER 的 endFrame 环形语义不允许帧内二次写入）。BUFFER 模式语义，不经 materialUploadMode 配置。
+	 */
+	@Nullable
+	private GpuBuffer crumblingMaterialBuffer;
+
+	/** crumbling 连续失败帧数（成功帧清零）；达阈值置 {@link #crumblingDisabled}——
+	 * 持续性故障（如 CRUMBLING 变体编译错误）降级，瞬时故障可自愈。 */
+	private static final int CRUMBLING_MAX_FAILURES = 120; // ~2 秒 @60fps
+	private int crumblingFailures;
+	private boolean crumblingDisabled;
+
+	/**
 	 * C12: upload 阶段产出的本帧材质块 slice，供 draw 阶段（FrameGraph executes）使用。
 	 */
 	@Nullable
@@ -110,6 +128,14 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 */
 	@Nullable
 	private GpuBufferSlice[] uboSlices;
+
+	/**
+	 * 单个 crumbling draw 的提交数据。Material 为不可变 {@link SimpleMaterial#build()} 结果
+	 * （可变 Builder 存列表会全部别名到最后一份；材质块打包也必须用 crumbling 派生材质——
+	 * packUberShader 含 fog/cutout 变化）。
+	 */
+	private record CrumblingDraw(GroupKey<?> groupKey, InstancedInstancer<?> instancer, int handleIndex, InstancedDraw draw, int progress, Material material) {
+	}
 
 	public InstancedDrawManager(InstancingPrograms programs) {
 		programs.acquire();
@@ -575,6 +601,88 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		return (size + alignment - 1) / alignment * alignment;
 	}
 
+	/**
+	 * Crumbling 单 draw 提交：镜像 {@link #submitDraw}，差异为 CRUMBLING context 管线、
+	 * 裂纹纹理（_flw_crumblingTex）与单实例（drawIndexed instanceCount=1，_flw_baseInstance 走材质块）。
+	 */
+	private void submitCrumblingDraw(RenderPass pass, CrumblingDraw entry, GpuBufferSlice materialSlice) {
+		var material = entry.material();
+
+		var pipeline = FlwPrograms.PIPELINES.get(entry.groupKey().instanceType(), ContextShader.CRUMBLING, material, PipelineCompiler.OitMode.OFF);
+		pass.setPipeline(pipeline);
+
+		bindTextures(pass, material, Minecraft.getInstance()
+				.getTextureManager()
+				.getTexture(ModelBakery.BREAKING_LOCATIONS.get(entry.progress()))
+				.getTextureView());
+
+		var instancer = entry.instancer();
+		if (instancer.vbo() == null) {
+			return; // 拍平已过滤 vbo==null，防御性检查（与 submitDraw 模式一致）
+		}
+		pass.setUniform(FlwPipelines.INSTANCES_TEXEL_NAME, instancer.vbo()
+				.slice());
+		var lut = light.lut();
+		var sections = light.sections();
+		if (lut != null) {
+			pass.setUniform(FlwPipelines.LIGHT_LUT_TEXEL_NAME, lut.slice());
+		}
+		if (sections != null) {
+			pass.setUniform(FlwPipelines.LIGHT_SECTIONS_TEXEL_NAME, sections.slice());
+		}
+		pass.setUniform(FlwPipelines.MATERIAL_BLOCK_NAME, materialSlice);
+
+		var mesh = entry.draw().mesh();
+		pass.drawIndexed(mesh.baseVertex(), mesh.firstIndex(), mesh.indexCount(), 1);
+	}
+
+	/**
+	 * crumbling 材质块上传——镜像 {@link #uploadMaterialBlocks}（单 buffer + 一次 mapBuffer 零拷贝）。
+	 * 须在 createRenderPass 之前调用。
+	 */
+	private GpuBufferSlice[] uploadCrumblingMaterialBlocks(CommandEncoder encoder, List<CrumblingDraw> crumblingDraws) {
+		int count = crumblingDraws.size();
+		int alignment = RenderSystem.getDevice()
+				.getUniformOffsetAlignment();
+		long alignedSize = alignTo(FlwPipelines.MATERIAL_BLOCK_SIZE, alignment);
+		long total = alignedSize * count;
+
+		if (crumblingMaterialBuffer == null || crumblingMaterialBuffer.size() < total) {
+			if (crumblingMaterialBuffer != null) {
+				crumblingMaterialBuffer.close();
+			}
+			crumblingMaterialBuffer = RenderSystem.getDevice()
+					.createBuffer(() -> "flw_crumbling_material_blocks", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_DST, total);
+		}
+
+		var block = MemoryBlock.malloc(total);
+		block.clear();
+		var slices = new GpuBufferSlice[count];
+		int i = 0;
+		for (var draw : crumblingDraws) {
+			long offset = (long) i * alignedSize;
+			writeCrumblingMaterialBlock(block.ptr() + offset, draw);
+			slices[i] = crumblingMaterialBuffer.slice(offset, FlwPipelines.MATERIAL_BLOCK_SIZE);
+			i++;
+		}
+
+		// mapBuffer 持久映射直写，零拷贝（须在 createRenderPass 之前）
+		try (var mapped = encoder.mapBuffer(crumblingMaterialBuffer, false, true)) {
+			MemoryUtil.memCopy(block.ptr(), MemoryUtil.memAddress(mapped.data()), total);
+		}
+		block.free();
+		return slices;
+	}
+
+	private static void writeCrumblingMaterialBlock(long ptr, CrumblingDraw draw) {
+		MemoryUtil.memPutInt(ptr, MaterialEncoder.packUberShader(draw.material()));
+		MemoryUtil.memPutInt(ptr + 4, MaterialEncoder.packProperties(draw.material()));
+		MemoryUtil.memPutInt(ptr + 8, draw.handleIndex()); // _flw_baseInstance（指定实例）
+		MemoryUtil.memPutInt(ptr + 12, draw.draw().mesh()
+				.baseVertex()); // _flw_baseVertex
+		// embedded 矩阵（mat4/mat3 @16）：FLW_EMBEDDED 未用，保持 0（block.clear() 已清零）
+	}
+
 	private static void bindTextures(RenderPass pass, Material material) {
 		var samplerCache = RenderSystem.getSamplerCache();
 		var gameRenderer = Minecraft.getInstance()
@@ -587,6 +695,16 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		pass.bindTexture("flw_overlayTex", gameRenderer.overlayTexture()
 				.getTextureView(), samplerCache.getClampToEdge(FilterMode.LINEAR));
 		pass.bindTexture("flw_lightTex", gameRenderer.lightmap(), samplerCache.getClampToEdge(FilterMode.LINEAR));
+	}
+
+	/**
+	 * Crumbling 变体：基础绑定（diffuse/overlay/light）+ 裂纹纹理（_flw_crumblingTex）。
+	 * 重载而非参数化——现有 2 参版调用点（submitDraw 两处）零触碰。
+	 */
+	private static void bindTextures(RenderPass pass, Material material, GpuTextureView crumblingTexture) {
+		bindTextures(pass, material);
+		var samplerCache = RenderSystem.getSamplerCache();
+		pass.bindTexture(FlwPipelines.CRUMBLING_TEX_SAMPLER_NAME, crumblingTexture, samplerCache.getClampToEdge(FilterMode.NEAREST, false));
 	}
 
 	@Override
@@ -616,6 +734,10 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		if (materialStorage != null) {
 			materialStorage.close();
 			materialStorage = null;
+		}
+		if (crumblingMaterialBuffer != null) {
+			crumblingMaterialBuffer.close();
+			crumblingMaterialBuffer = null;
 		}
 
 		super.delete();
@@ -647,12 +769,106 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 	@Override
 	public void renderCrumbling(List<Engine.CrumblingBlock> crumblingBlocks) {
-		if (crumblingBlocks.isEmpty()) {
+		if (crumblingBlocks.isEmpty() || crumblingDisabled) {
 			return;
 		}
 
-		// 26.1.2 C 组: crumbling 未委托 RenderPipeline（C9 范围外），跳过
-		FlwBackend.LOGGER.warn("Instancing 后端 crumbling 未委托 RenderPipeline（C9 范围外），跳过 {} 个方块", crumblingBlocks.size());
+		// Sort draw calls into buckets, so we don't have to do as many shader binds.
+		var byType = doCrumblingSort(crumblingBlocks, handle -> {
+			// AbstractInstancer directly implement HandleState, so this check is valid.
+			if (handle instanceof InstancedInstancer<?> instancer) {
+				return instancer;
+			}
+			// This rejects instances that were created by a different engine,
+			// and also instances that are hidden or deleted.
+			return null;
+		});
+
+		if (byType.isEmpty()) {
+			return;
+		}
+
+		// 拍平与提交全部包进 try——帧级降级契约覆盖所有可变步骤（排序/拍平/材质派生/上传/绘制），
+		// 任何 RuntimeException 都不传播到 EngineImpl 的 catch（避免整后端 fallback 循环）。
+		try {
+			// 拍平为逐 draw 列表（slice 索引与提交循环一一对应）；跳过已删 draw/无效 mesh/无实例 buffer。
+			// 每 draw 派生不可变 crumbling 材质（复用 builder：applyCrumblingProperties 内部 copyFrom 全字段覆盖）。
+			var crumblingDraws = new ArrayList<CrumblingDraw>();
+			var crumblingMaterial = SimpleMaterial.builder();
+			for (var groupEntry : byType.entrySet()) {
+				var byProgress = groupEntry.getValue();
+				var groupKey = groupEntry.getKey();
+				for (var progressEntry : byProgress.int2ObjectEntrySet()) {
+					for (var instanceHandlePair : progressEntry.getValue()) {
+						InstancedInstancer<?> instancer = instanceHandlePair.getFirst();
+						if (instancer.vbo() == null) {
+							continue;
+						}
+						var index = instanceHandlePair.getSecond().index;
+						for (InstancedDraw draw : instancer.draws()) {
+							if (draw.deleted() || draw.mesh().isInvalid()) {
+								continue;
+							}
+							CommonCrumbling.applyCrumblingProperties(crumblingMaterial, draw.material());
+							crumblingDraws.add(new CrumblingDraw(groupKey, instancer, index, draw, progressEntry.getIntKey(), crumblingMaterial.build()));
+						}
+					}
+				}
+			}
+
+			if (crumblingDraws.isEmpty()) {
+				return;
+			}
+
+			var device = RenderSystem.getDevice();
+			var encoder = device.createCommandEncoder();
+
+			// 材质块与 UBO 上传必须在 createRenderPass 之前（MC 禁止 pass 内 writeToBuffer）。
+			// uploadAll 幂等（UniformBuffer.uploadGpu 有 needsUpload 守卫），空帧/独立调用自足。
+			var materialSlices = uploadCrumblingMaterialBlocks(encoder, crumblingDraws);
+			var uboSlices = Uniforms.uploadAll(encoder);
+
+			RenderTarget target = DrawManager.renderTargetForFrame();
+
+			try (RenderPass pass = encoder.createRenderPass(
+							() -> "Flywheel crumbling",
+							target.getColorTextureView(),
+							OptionalInt.empty(),
+							target.getDepthTextureView(),
+							OptionalDouble.empty())) {
+				RenderSystem.bindDefaultUniforms(pass);
+				Uniforms.bindToPass(pass, uboSlices);
+
+				var vbo = meshPool.gpuVbo();
+				var ebo = meshPool.gpuEbo();
+				if (vbo == null || ebo == null) {
+					return;
+				}
+				pass.setVertexBuffer(0, vbo);
+				pass.setIndexBuffer(ebo, VertexFormat.IndexType.INT);
+
+				for (int i = 0; i < crumblingDraws.size(); i++) {
+					submitCrumblingDraw(pass, crumblingDraws.get(i), materialSlices[i]);
+				}
+			}
+
+			crumblingFailures = 0; // 成功帧清零
+		} catch (RuntimeException e) {
+			// crumbling 是原版功能且失败面窄（pipeline 编译一次性、pass 全托管）——帧级降级：
+			// 不传播到 EngineImpl 的 catch（避免整后端 fallback 循环）。
+			// 持续性失败（computeIfAbsent 不缓存编译失败）下：首帧 ERROR 完整堆栈，后续帧 WARN 计数，
+			// 连续失败超阈值置 crumblingDisabled（引擎重建复位）——避免每帧堆栈刷屏，
+			// 同时区别于 C10 oitDisabled 的一次性永久禁用（这里给瞬时故障自愈机会）。
+			if (crumblingFailures == 0) {
+				FlwBackend.LOGGER.error("crumbling 渲染失败，连续失败 {} 帧后禁用（下帧重试）", CRUMBLING_MAX_FAILURES, e);
+			} else if (crumblingFailures % 20 == 0) {
+				FlwBackend.LOGGER.warn("crumbling 渲染失败（第 {} 次，连续 {} 帧后禁用）", crumblingFailures + 1, CRUMBLING_MAX_FAILURES);
+			}
+			if (++crumblingFailures >= CRUMBLING_MAX_FAILURES) {
+				FlwBackend.LOGGER.error("crumbling 连续失败 {} 帧，禁用（引擎重建后复位）", CRUMBLING_MAX_FAILURES);
+				crumblingDisabled = true;
+			}
+		}
 	}
 
 	@Override
