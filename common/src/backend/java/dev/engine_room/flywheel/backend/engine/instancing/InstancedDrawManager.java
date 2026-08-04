@@ -181,7 +181,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 			for (var draw : allDraws) {
 				if (draw.material()
-								.transparency() == Transparency.ORDER_INDEPENDENT) {
+								.transparency() == Transparency.ORDER_INDEPENDENT && BackendConfig.INSTANCE.oitEnabled()) {
 					oitDraws.add(draw);
 				} else {
 					draws.add(draw);
@@ -270,20 +270,20 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 			for (var draw : allDraws) {
 				if (draw.material()
-						.transparency() == Transparency.ORDER_INDEPENDENT) {
+						.transparency() == Transparency.ORDER_INDEPENDENT && BackendConfig.INSTANCE.oitEnabled()) {
 					oitDraws.add(draw);
 				} else {
 					draws.add(draw);
 				}
 			}
-
+		
 			needSort = false;
 		}
-
+		
 		if (allDraws.isEmpty()) {
 			return;
 		}
-
+		
 		var device = RenderSystem.getDevice();
 		var encoder = device.createCommandEncoder();
 
@@ -427,7 +427,8 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			submitOitDraws(PipelineCompiler.OitMode.EVALUATE);
 			oitFramebuffer.composite();            // 回主目标
 			// 无 VSync 时 GPU 执行与 swap 竞争导致撕裂（26.1.2 无帧同步 fence）——OIT 段后同步，
-			// 保证本帧 OIT 内容在 swap 前完成（等效 1.21.1 浅流水线行为；非 OIT 场景零影响）
+			// 保证本帧 OIT 内容在 swap 前完成（等效 1.21.1 浅流水线行为；非 OIT 场景零影响）。
+			// 劣化实测：OIT 缓冲半分辨率后 GPU 等待大幅缩短（750→~1080，见 OitFramebuffer 半分辨率注记）
 			GL11.glFinish();
 		} catch (RuntimeException e) {
 			// 反射/mixin 取句柄失败、OIT 程序惰性编译失败等——仅 OIT 降级，非 OIT 渲染不受影响

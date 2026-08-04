@@ -139,7 +139,9 @@ public class FlwPipelines {
 		case GLINT -> new ColorTargetState(Optional.of(BlendFunction.GLINT), writeMask);
 		case CRUMBLING -> new ColorTargetState(Optional.of(new BlendFunction(SourceFactor.DST_COLOR, DestFactor.SRC_COLOR, SourceFactor.ONE, DestFactor.ZERO)), writeMask);
 		case TRANSLUCENT -> new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), writeMask);
-		case ORDER_INDEPENDENT -> throw new UnsupportedOperationException("RenderPipeline 委托路径不支持 OIT 材质: " + material.transparency());
+		// OIT 材质默认走委托路径 = 按 TRANSLUCENT 渲染（BackendConfig.oitEnabled 开启时
+		// ORDER_INDEPENDENT 不进委托路径，走 OitFramebuffer 裸 GL 四阶段）
+		case ORDER_INDEPENDENT -> new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), writeMask);
 		};
 	}
 

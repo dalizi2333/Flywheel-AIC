@@ -6,6 +6,18 @@ public interface BackendConfig {
 	BackendConfig INSTANCE = FlwBackend.config();
 
 	/**
+	 * 是否启用真 OIT（ORDER_INDEPENDENT 材质的裸 GL 四阶段渲染）。
+	 *
+	 * <p>默认 {@code false}（不支持 OIT）：ORDER_INDEPENDENT 材质按 TRANSLUCENT
+	 * 走 RenderPipeline 委托路径（零额外 GPU 开销，无撕裂/同步问题；复杂透明场景
+	 * 可能出现排序 artifact，API 契约允许）。OIT 实现（OitFramebuffer 四阶段）
+	 * 保留，配置开启时恢复真 OIT。</p>
+	 *
+	 * @return 当前 OIT 支持开关。
+	 */
+	boolean oitEnabled();
+
+	/**
 	 * How smooth/accurate our flw_light impl is.
 	 *
 	 * @return The current light smoothness setting.
