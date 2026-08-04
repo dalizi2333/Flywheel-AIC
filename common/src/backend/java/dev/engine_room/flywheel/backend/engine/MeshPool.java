@@ -228,6 +228,9 @@ public class MeshPool {
 		 * RenderPipeline 委托路径经 pass.drawIndexed，不经此方法。
 		 */
 		public void draw(int instanceCount) {
+			if (instanceCount <= 0) {
+				return; // 0 实例必须跳过（else 分支的 glDrawElementsBaseVertex 会画 1 个实例）
+			}
 			if (instanceCount > 1) {
 				GL32.glDrawElementsInstancedBaseVertex(GL32.GL_TRIANGLES, mesh.indexCount(), GL32.GL_UNSIGNED_INT, firstIndexByteOffset(), instanceCount, baseVertex);
 			} else {

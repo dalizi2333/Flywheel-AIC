@@ -10,10 +10,13 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderPass;
@@ -211,7 +214,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		}
 
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
-		renderOitDraws();
+		renderOitDraws(target);
 	}
 
 	@Override
@@ -310,7 +313,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		}
 
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
-		renderOitDraws();
+		renderOitDraws(target);
 	}
 
 	private void submitDraw(RenderPass pass, InstancedDraw drawCall, GpuBufferSlice materialSlice) {
@@ -345,19 +348,38 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	/**
 	 * C10: OIT 四阶段裸 GL 绘制编排（在非 OIT RenderPass 之后执行，两个入口——render/draw——共用）。
 	 * 前置条件：upload 阶段已就绪（实例/光照/mesh 上传、UBO uploadAll、材质块上传）。
-	 * 状态切换：入口显式 viewport + 禁用 scissor（RenderPass 残留可能非 (0,0,W,H)，全屏 quad 依赖）；
+	 * 状态切换：入口快照 MC lastPipeline 状态（cull/depth/blend/polygonOffset/colorMask）并显式
+	 * viewport + 禁用 scissor——MC applyPipelineState 有 lastPipeline 短路（同 pipeline 复用不重设），
+	 * 不能依赖"重置为默认值"恢复，finally 按快照经 GlStateManager 恢复（缓存与 GL 同步）。
 	 * finally 显式恢复 blend equation——26.1.2 无 equation 缓存、MC applyPipelineState 假定 FUNC_ADD，
 	 * 异常残留 GL_MAX 会跨帧污染 MC 透明渲染。
 	 * 降级：OIT 段异常仅置 oitDisabled 跳过 OIT（打一次 ERROR），不触发整后端 fallback。
+	 *
+	 * @param target 本帧绘制目标（与 RenderPass 入口一致，OIT composite 回主目标后恢复）
 	 */
-	private void renderOitDraws() {
+	private void renderOitDraws(RenderTarget target) {
 		if (oitDraws.isEmpty() || oitDisabled) {
 			return;
 		}
 
-		RenderTarget target = DrawManager.renderTargetForFrame();
+		// 快照进入时的 GL 状态（OIT 段是插在 MC pass 之间的裸 GL 段，恢复目标 = 进入时状态）
+		boolean cullEnabled = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+		boolean depthTestEnabled = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+		boolean depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+		int depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
+		boolean blendEnabled = GL11.glIsEnabled(GL11.GL_BLEND);
+		boolean polygonOffsetEnabled = GL11.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL);
+		int colorMask;
+		try (var stack = MemoryStack.stackPush()) {
+			var colorWrite = stack.malloc(4);
+			GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, colorWrite);
+			colorMask = (colorWrite.get(0) != 0 ? ColorTargetState.WRITE_RED : 0) | (colorWrite.get(1) != 0 ? ColorTargetState.WRITE_GREEN : 0)
+					| (colorWrite.get(2) != 0 ? ColorTargetState.WRITE_BLUE : 0) | (colorWrite.get(3) != 0 ? ColorTargetState.WRITE_ALPHA : 0);
+		}
+
 		GL32.glViewport(0, 0, target.width, target.height);
-		GL11.glDisable(GL11.GL_SCISSOR_TEST);
+		// 经 GlStateManager 禁用（同步缓存；MC 每 pass 按 isScissorEnabled 重设 scissor，缓存同步即自愈）
+		GlStateManager._disableScissorTest();
 
 		try {
 			Uniforms.bindAll();                    // UBO 0/2/3/4 + fog 1（需 uploadAll 已执行）
@@ -384,13 +406,63 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			// 必须：26.1.2 无 blend equation 缓存、MC applyPipelineState 假定 FUNC_ADD，
 			// 异常残留 GL_MAX 会污染本帧及后续帧所有 MC 透明渲染
 			GL14.glBlendEquation(GL14.GL_FUNC_ADD);
-			MaterialRenderState.reset();
+			// 按快照恢复（经 GlStateManager，缓存与 GL 同步）
+			if (cullEnabled) {
+				GlStateManager._enableCull();
+			} else {
+				GlStateManager._disableCull();
+			}
+			if (depthTestEnabled) {
+				GlStateManager._enableDepthTest();
+			} else {
+				GlStateManager._disableDepthTest();
+			}
+			GlStateManager._depthFunc(depthFunc);
+			GlStateManager._depthMask(depthMask);
+			if (blendEnabled) {
+				GlStateManager._enableBlend();
+			} else {
+				GlStateManager._disableBlend();
+			}
+			if (polygonOffsetEnabled) {
+				GlStateManager._enablePolygonOffset();
+			} else {
+				GlStateManager._disablePolygonOffset();
+			}
+			GlStateManager._colorMask(colorMask);
 			TextureBinder.resetLightAndOverlay();
+			unbindOitTextures();
 			// 异常路径保险：回主目标 + viewport/scissor 复位（composite 正常路径已回主目标）
-			OitFramebuffer.bindRenderTarget(Minecraft.getInstance().getMainRenderTarget());
+			try {
+				OitFramebuffer.bindRenderTarget(Minecraft.getInstance().getMainRenderTarget());
+			} catch (RuntimeException e) {
+				// bindRenderTarget 内部 DSA 反射失败会再抛——吞掉避免逃逸到 EngineImpl 触发整后端 fallback
+				FlwBackend.LOGGER.error("OIT 段后恢复主渲染目标失败", e);
+			}
 			GL32.glViewport(0, 0, target.width, target.height);
-			GL11.glDisable(GL11.GL_SCISSOR_TEST);
+			GlStateManager._disableScissorTest();
 		}
+	}
+
+	/**
+	 * C10: 解绑 OIT 段占用的纹理单元（T4-T9，经 GlStateManager 同步缓存）。
+	 * 裸 GL 绑定绕过 GlStateManager 缓存，若不解绑，MC 同单元重绑同 id 时会被缓存短路跳过 GL 调用。
+	 */
+	private static void unbindOitTextures() {
+		Samplers.INSTANCE_BUFFER.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.LIGHT_LUT.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.LIGHT_SECTIONS.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.DEPTH_RANGE.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.COEFFICIENTS.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.NOISE.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.DIFFUSE.makeActive();
+		GlStateManager._bindTexture(0);
 	}
 
 	/**
@@ -423,7 +495,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	/**
 	 * C10: OIT 材质块上传（普通 uniform，非 _FlwMaterialUniforms UBO；不经 materialUploadMode 配置）。
 	 */
-	public static void uploadMaterialUniform(GlProgram program, Material material) {
+	private static void uploadMaterialUniform(GlProgram program, Material material) {
 		int packedFogAndCutout = MaterialEncoder.packUberShader(material);
 		int packedMaterialProperties = MaterialEncoder.packProperties(material);
 		program.setUVec2("_flw_packedMaterial", packedFogAndCutout, packedMaterialProperties);
@@ -529,12 +601,13 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 		meshPool.delete();
 		instanceTexture.delete();
-		programs.release();
 		vao.delete();
 
 		light.delete();
 
+		// C10: 先删 OIT 帧缓冲（持有 OitPrograms 引用），再 release 程序（与计划 delete 链一致）
 		oitFramebuffer.delete();
+		programs.release();
 
 		if (materialBuffer != null) {
 			materialBuffer.close();

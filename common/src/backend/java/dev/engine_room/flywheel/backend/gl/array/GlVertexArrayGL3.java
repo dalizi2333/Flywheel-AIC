@@ -83,7 +83,7 @@ public class GlVertexArrayGL3 extends GlVertexArray {
 	}
 
 	private void maybeUpdateAttributes() {
-		for (int attribIndex = attributeDirty.nextSetBit(0); attribIndex < MAX_ATTRIB_BINDINGS && attribIndex >= 0; attribIndex = attributeDirty.nextSetBit(attribIndex + 1)) {
+		for (int attribIndex = attributeDirty.nextSetBit(0); attribIndex < MAX_ATTRIBS && attribIndex >= 0; attribIndex = attributeDirty.nextSetBit(attribIndex + 1)) {
 			updateAttribute(attribIndex);
 		}
 		attributeDirty.clear();

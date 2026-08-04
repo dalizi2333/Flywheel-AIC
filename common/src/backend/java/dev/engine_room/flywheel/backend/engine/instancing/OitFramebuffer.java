@@ -59,9 +59,14 @@ public class OitFramebuffer {
 
 		if (Minecraft.useShaderTransparency()) {
 			renderTarget = Minecraft.getInstance().levelRenderer.getItemEntityTarget();
-
-			renderTarget.copyDepthFrom(Minecraft.getInstance()
-					.getMainRenderTarget());
+			if (renderTarget == null) {
+				// 26.1.2: itemEntity target 可能尚在重建（分辨率/资源重载窗口），回退主目标（与 DrawManager.renderTargetForFrame 一致）
+				renderTarget = Minecraft.getInstance()
+						.getMainRenderTarget();
+			} else {
+				renderTarget.copyDepthFrom(Minecraft.getInstance()
+						.getMainRenderTarget());
+			}
 		} else {
 			renderTarget = Minecraft.getInstance()
 					.getMainRenderTarget();
@@ -185,6 +190,10 @@ public class OitFramebuffer {
 		RenderTarget compositeTarget;
 		if (Minecraft.useShaderTransparency()) {
 			compositeTarget = Minecraft.getInstance().levelRenderer.getItemEntityTarget();
+			if (compositeTarget == null) {
+				// 与 prepare() 一致：itemEntity target 重建窗口回退主目标
+				compositeTarget = Minecraft.getInstance().getMainRenderTarget();
+			}
 		} else {
 			compositeTarget = Minecraft.getInstance().getMainRenderTarget();
 		}
