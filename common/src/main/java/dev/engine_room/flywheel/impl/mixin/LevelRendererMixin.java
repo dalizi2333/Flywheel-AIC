@@ -21,6 +21,7 @@ import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.blaze3d.vertex.PoseStack;
 
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
+import dev.engine_room.flywheel.backend.engine.uniform.FogUniforms;
 import dev.engine_room.flywheel.impl.FlwImplXplat;
 import dev.engine_room.flywheel.impl.LevelRendererDuck;
 import dev.engine_room.flywheel.impl.ProjectionMatrixCapture;
@@ -59,6 +60,10 @@ abstract class LevelRendererMixin implements LevelRendererDuck {
 	// 26.1.2: renderLevel 签名重构（LightTexture 参数删除，新增 resourceAllocator/cameraState/terrainFog 等），注入点改为 HEAD
 	@Inject(method = "renderLevel", at = @At("HEAD"))
 	private void flywheel$beginRender(GraphicsResourceAllocator resourceAllocator, DeltaTracker deltaTracker, boolean renderOutline, CameraRenderState cameraState, Matrix4fc modelViewMatrix, GpuBufferSlice terrainFog, Vector4f fogColor, boolean shouldRenderSky, ChunkSectionsToRender chunkSectionsToRender, CallbackInfo ci) {
+		// 26.1.2: fog 在 framegraph 区块 pass 内才 setShaderFog，引擎渲染（HEAD）时拿不到——
+		// 直接用 renderLevel 签名自带的 terrainFog 参数作为本帧雾效数据源（OIT 裸 GL 段经 FogUniforms 绑定）
+		FogUniforms.setFog(terrainFog);
+
 		// 26.1.2: cameraState.projectionMatrix 不含视角摇晃/传送门/晕眩（这些被乘进
 		// GameRenderer.renderLevel 局部投影，见 ProjectionMatrixCapture），优先用捕获的最终投影
 		Matrix4f projectionMatrix = ProjectionMatrixCapture.get();

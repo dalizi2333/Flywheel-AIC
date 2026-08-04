@@ -3,6 +3,7 @@ package dev.engine_room.flywheel.backend.engine.uniform;
 import java.nio.ByteBuffer;
 
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.system.MemoryUtil;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
@@ -11,6 +12,7 @@ import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 
+import dev.engine_room.flywheel.backend.mixin.GlBufferAccessor;
 import dev.engine_room.flywheel.lib.math.MoreMath;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 
@@ -69,6 +71,18 @@ public class UniformBuffer {
 		}
 
 		return gpuBuffer.slice();
+	}
+
+	/**
+	 * C10: 裸 GL OIT 路径的 UBO 绑定（glBindBufferRange 到本 buffer 索引）。
+	 * 需在 {@link #uploadGpu} 之后调用（gpuBuffer 已就绪且最新，句柄每帧解析）；
+	 * RenderPipeline 委托路径经 {@link #uploadGpu} + setUniform，不经此方法。
+	 */
+	public void bind() {
+		if (gpuBuffer == null) {
+			return;
+		}
+		GL32.glBindBufferRange(GL32.GL_UNIFORM_BUFFER, index, ((GlBufferAccessor) gpuBuffer).flywheel$handle(), 0, gpuBuffer.size());
 	}
 
 	public void deleteGpu() {
