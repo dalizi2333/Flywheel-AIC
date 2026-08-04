@@ -51,6 +51,8 @@ public class FlwPipelines {
 	public static final String INSTANCES_TEXEL_NAME = "_flw_instances";
 	public static final String LIGHT_LUT_TEXEL_NAME = "_flw_lightLut";
 	public static final String LIGHT_SECTIONS_TEXEL_NAME = "_flw_lightSections";
+	/** crumbling 裂纹纹理 sampler（shader common.frag 的 _FLW_CRUMBLING 分支声明，带下划线，勿按 flw_* 风格改名）。 */
+	public static final String CRUMBLING_TEX_SAMPLER_NAME = "_flw_crumblingTex";
 	/** 材质块大小：uvec2(8) + int(4) + uint(4) + mat4(64) + mat3(48) = 128B。 */
 	public static final int MATERIAL_BLOCK_SIZE = 128;
 
@@ -91,7 +93,7 @@ public class FlwPipelines {
 		shaderSource.register(vertexId, vertex.source());
 		shaderSource.register(fragmentId, fragment.source());
 
-		var pipeline = RenderPipeline.builder()
+		var builder = RenderPipeline.builder()
 				.withLocation(Identifier.fromNamespaceAndPath("flywheel", vertex.name()))
 				.withVertexShader(vertexId)
 				.withFragmentShader(fragmentId)
@@ -107,8 +109,14 @@ public class FlwPipelines {
 				.withUniform(LIGHT_SECTIONS_TEXEL_NAME, UniformType.TEXEL_BUFFER, TextureFormat.RED8I)
 				.withSampler("flw_diffuseTex")
 				.withSampler("flw_overlayTex")
-				.withSampler("flw_lightTex")
-				.withCull(material.backfaceCulling())
+				.withSampler("flw_lightTex");
+		// crumbling 变体专用 sampler（shader common.frag 的 _FLW_CRUMBLING 分支引用）。
+		// 条件声明：非 crumbling pipeline 对象逐字节不变（零回归），且避免 MC 编译期
+		// "does not use sampler" 警告噪音（GlProgram.setupUniforms 仅 warn，但污染日志）。
+		if (key.contextShader() == ContextShader.CRUMBLING) {
+			builder.withSampler(CRUMBLING_TEX_SAMPLER_NAME);
+		}
+		var pipeline = builder.withCull(material.backfaceCulling())
 				.withColorTargetState(colorTargetState(material))
 				.withDepthStencilState(depthStencilState(material))
 				.build();
