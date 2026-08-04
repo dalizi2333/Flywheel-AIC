@@ -1,0 +1,22 @@
+package dev.engine_room.flywheel.testmodel;
+
+import java.util.Set;
+
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/**
+ * Block entity registrations for the test model mod.
+ */
+public final class TestModelBlockEntities {
+	public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, "flywheel_testmodelmod");
+
+	/** Minimal block entity hosting {@link TestModelBlockEntityVisual}. */
+	public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<TestModelBlockEntity>> TEST_BLOCK = BLOCK_ENTITIES.register("test_model_block",
+			id -> new BlockEntityType<>(TestModelBlockEntity::new, Set.of(TestModelBlocks.TEST_BLOCK.get())));
+
+	private TestModelBlockEntities() {
+	}
+}

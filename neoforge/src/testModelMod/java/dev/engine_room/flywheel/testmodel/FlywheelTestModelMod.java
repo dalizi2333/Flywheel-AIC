@@ -4,12 +4,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
+import dev.engine_room.flywheel.lib.visualization.SimpleBlockEntityVisualizer;
 import dev.engine_room.flywheel.lib.visualization.SimpleEntityVisualizer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
@@ -36,9 +38,12 @@ public class FlywheelTestModelMod {
 		LOGGER.info("Starting {} (render mode: {})", NAME, RENDER_MODE);
 
 		TestModelItems.ITEMS.register(modEventBus);
+		TestModelBlocks.BLOCKS.register(modEventBus);
+		TestModelBlockEntities.BLOCK_ENTITIES.register(modEventBus);
 		modEventBus.addListener((BuildCreativeModeTabContentsEvent e) -> {
 			if (e.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
 				e.accept(TestModelItems.TEST_MODEL.get());
+				e.accept(TestModelBlocks.TEST_BLOCK_ITEM.get());
 			}
 		});
 
@@ -54,6 +59,16 @@ public class FlywheelTestModelMod {
 		SimpleEntityVisualizer.builder(EntityType.ARMOR_STAND)
 				.factory(TestModelVisual::new)
 				.apply();
+
+		// Block entity visual: OIT material gear + crumbling instances on the test block.
+		// Registered on FMLClientSetupEvent: DeferredHolder values are not bound during
+		// mod construction (they bind on the RegisterEvent), so accessing
+		// TestModelBlockEntities.TEST_BLOCK.get() in the constructor would throw.
+		modEventBus.addListener((FMLClientSetupEvent e) -> {
+			SimpleBlockEntityVisualizer.builder(TestModelBlockEntities.TEST_BLOCK.get())
+					.factory(TestModelBlockEntityVisual::new)
+					.apply();
+		});
 
 		NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> this.onClientTick());
 	}
