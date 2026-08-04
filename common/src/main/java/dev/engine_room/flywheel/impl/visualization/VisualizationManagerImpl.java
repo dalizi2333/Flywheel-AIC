@@ -9,6 +9,8 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+
 import dev.engine_room.flywheel.api.backend.BackendManager;
 import dev.engine_room.flywheel.api.backend.Engine;
 import dev.engine_room.flywheel.api.backend.RenderContext;
@@ -310,7 +312,30 @@ public class VisualizationManagerImpl implements VisualizationManager {
 	 */
 	private void render(RenderContext context) {
 		taskExecutor.syncUntil(frameFlag::isRaised);
-		lateInit().engine.render(context);
+		if (lateInit().engine instanceof EngineImpl impl) {
+			impl.beginFrameUpload(context);
+			impl.draw(Minecraft.getInstance().getMainRenderTarget());
+		}
+	}
+
+	/**
+	 * C12: 上传阶段（由 FrameGraphSetupEvent 回调、frame.execute 前调用）。
+	 * 等待本帧异步 framePlan 完成，再上传实例/光照/材质数据到 GPU。
+	 */
+	public void beginFrameUpload(RenderContext context) {
+		taskExecutor.syncUntil(frameFlag::isRaised);
+		if (lateInit().engine instanceof EngineImpl impl) {
+			impl.beginFrameUpload(context);
+		}
+	}
+
+	/**
+	 * C12: 绘制阶段（由 FrameGraph pass 的 executes 内调用，绘制到 FrameGraph 提供的 target）。
+	 */
+	public void draw(RenderTarget target) {
+		if (lateInit().engine instanceof EngineImpl impl) {
+			impl.draw(target);
+		}
 	}
 
 	private void renderCrumbling(RenderContext context, Long2ObjectMap<SortedSet<BlockDestructionProgress>> destructionProgress) {

@@ -20,6 +20,8 @@ import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.backend.gl.GlStateTracker;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
@@ -85,12 +87,37 @@ public class EngineImpl implements Engine {
 		lightStorage.onLightUpdate(sectionPos.asLong());
 	}
 
+	/**
+	 * C12: 兼容入口（公开 API）。C12 后绘制由 FrameGraph 驱动，此方法委托给
+	 * {@link #beginFrameUpload} + {@link #draw} 绘制到主渲染目标（供手动驱动的 RenderDispatcher 兼容路径使用）。
+	 */
 	@Override
 	public void render(RenderContext context) {
+		beginFrameUpload(context);
+		draw(Minecraft.getInstance().getMainRenderTarget());
+	}
+
+	/**
+	 * C12: 上传阶段（由 FrameGraphSetupEvent 回调、frame.execute 前调用）。
+	 * 更新 uniform、flush 环境、上传实例/光照/材质数据到 GPU。
+	 */
+	public void beginFrameUpload(RenderContext context) {
 		try (var state = GlStateTracker.getRestoreState()) {
 			Uniforms.update(context);
 			environmentStorage.flush();
-			drawManager.render(lightStorage, environmentStorage);
+			drawManager.upload(lightStorage, environmentStorage);
+		} catch (Exception e) {
+			FlwBackend.LOGGER.error("Falling back", e);
+			triggerFallback();
+		}
+	}
+
+	/**
+	 * C12: 绘制阶段（由 FrameGraph pass 的 executes 内调用，绘制到 FrameGraph 提供的 target）。
+	 */
+	public void draw(RenderTarget target) {
+		try (var state = GlStateTracker.getRestoreState()) {
+			drawManager.draw(target);
 		} catch (Exception e) {
 			FlwBackend.LOGGER.error("Falling back", e);
 			triggerFallback();
