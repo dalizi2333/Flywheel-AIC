@@ -2,6 +2,8 @@ package dev.engine_room.flywheel.backend.engine;
 
 import java.util.List;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+
 import dev.engine_room.flywheel.api.backend.Engine;
 import dev.engine_room.flywheel.api.backend.RenderContext;
 import dev.engine_room.flywheel.api.instance.Instance;
@@ -12,6 +14,7 @@ import dev.engine_room.flywheel.api.model.Model;
 import dev.engine_room.flywheel.api.task.Plan;
 import dev.engine_room.flywheel.api.visualization.VisualEmbedding;
 import dev.engine_room.flywheel.api.visualization.VisualizationContext;
+import dev.engine_room.flywheel.backend.BackendConfig;
 import dev.engine_room.flywheel.backend.FlwBackend;
 import dev.engine_room.flywheel.backend.engine.embed.EmbeddedEnvironment;
 import dev.engine_room.flywheel.backend.engine.embed.Environment;
@@ -20,8 +23,6 @@ import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.backend.gl.GlStateTracker;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.client.Camera;
-import net.minecraft.client.Minecraft;
-import com.mojang.blaze3d.pipeline.RenderTarget;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
@@ -88,13 +89,25 @@ public class EngineImpl implements Engine {
 	}
 
 	/**
-	 * C12: 兼容入口（公开 API）。C12 后绘制由 FrameGraph 驱动，此方法委托给
-	 * {@link #beginFrameUpload} + {@link #draw} 绘制到主渲染目标（供手动驱动的 RenderDispatcher 兼容路径使用）。
+	 * 26.1.2 C12-eq-revert: 渲染入口（RenderDispatcher.afterEntities 驱动）。
+	 * uploadTiming=AFTER_OPAQUE（默认）：上传+绘制一起走融合路径（单 encoder、无字段暂存），严格等价 dev-aic 基线；
+	 * uploadTiming=FRAME_START：上传已在 FrameGraphSetupEvent 完成，此处仅绘制（避免二次上传）。
 	 */
 	@Override
 	public void render(RenderContext context) {
-		beginFrameUpload(context);
-		draw(Minecraft.getInstance().getMainRenderTarget());
+		try (var state = GlStateTracker.getRestoreState()) {
+			if (BackendConfig.INSTANCE.uploadTiming() == BackendConfig.UploadTiming.AFTER_OPAQUE) {
+				Uniforms.update(context);
+				environmentStorage.flush();
+				drawManager.render(lightStorage, environmentStorage);
+			} else {
+				// FRAME_START：上传已在 FrameGraphSetupEvent 完成，这里只绘制
+				drawManager.draw(DrawManager.renderTargetForFrame());
+			}
+		} catch (Exception e) {
+			FlwBackend.LOGGER.error("Falling back", e);
+			triggerFallback();
+		}
 	}
 
 	/**
