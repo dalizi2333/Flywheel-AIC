@@ -97,6 +97,102 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		light = new InstancedLight();
 	}
 
+	/**
+	 * 26.1.2 C12-eq-revert: 恢复基线融合渲染路径（默认 AFTER_OPAQUE 模式使用）。
+	 * 单 encoder 完成上传+绘制，无字段暂存，严格等价 dev-aic 基线；
+	 * {@link #upload} + {@link #draw} 为 FRAME_START 拆分路径（上传提前到 FrameGraphSetupEvent）。
+	 */
+	@Override
+	public void render(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
+		super.render(lightStorage, environmentStorage);
+
+		this.instancers.values()
+						.removeIf(instancer -> {
+			if (instancer.instanceCount() == 0) {
+				instancer.delete();
+				return true;
+			} else {
+				return false;
+			}
+		});
+
+		// Remove the draw calls for any instancers we deleted.
+		needSort |= allDraws.removeIf(InstancedDraw::deleted);
+
+		if (needSort) {
+			allDraws.sort(DRAW_COMPARATOR);
+
+			draws.clear();
+			oitDraws.clear();
+
+			for (var draw : allDraws) {
+				if (draw.material()
+								.transparency() == Transparency.ORDER_INDEPENDENT) {
+					oitDraws.add(draw);
+				} else {
+					draws.add(draw);
+				}
+			}
+
+			needSort = false;
+		}
+
+		if (allDraws.isEmpty()) {
+			return;
+		}
+
+		// 26.1.2 C 组: OIT 浮点格式墙（TextureFormat 无 RGBA16F/R32F），OIT 材质尚未委托，跳过
+		if (!oitDraws.isEmpty()) {
+			FlwBackend.LOGGER.warn("Instancing 后端 OIT 材质未委托 RenderPipeline（C10 范围），跳过 {} 个 draw", oitDraws.size());
+		}
+
+		var device = RenderSystem.getDevice();
+		var encoder = device.createCommandEncoder();
+
+		for (var instancer : instancers.values()) {
+			instancer.updateBuffer(encoder);
+		}
+
+		meshPool.flush(encoder);
+		light.flush(lightStorage, encoder);
+
+		// 26.1.2 C3: 材质块上传方式由配置决定（BUFFER=单 buffer 无 fence，RING_BUFFER=环形 UBO）
+		GpuBufferSlice[] materialSlices;
+		if (BackendConfig.INSTANCE.materialUploadMode() == BackendConfig.MaterialUploadMode.BUFFER) {
+			materialSlices = uploadMaterialBlocks(encoder);
+		} else {
+			materialSlices = uploadMaterialBlocksRing(encoder);
+		}
+
+		// UBO 上传必须在 createRenderPass 之前（MC 禁止 pass 内 writeToBuffer）
+		var uboSlices = Uniforms.uploadAll(encoder);
+
+		// 绘制目标：等价基线（shader transparency 开启时绘制到 item entity 合成目标，否则主目标）
+		RenderTarget target = DrawManager.renderTargetForFrame();
+
+		try (RenderPass pass = encoder.createRenderPass(
+						() -> "Flywheel instancing",
+						target.getColorTextureView(),
+						OptionalInt.empty(),
+						target.getDepthTextureView(),
+						OptionalDouble.empty())) {
+			RenderSystem.bindDefaultUniforms(pass);
+			Uniforms.bindToPass(pass, uboSlices);
+
+			var vbo = meshPool.gpuVbo();
+			var ebo = meshPool.gpuEbo();
+			if (vbo == null || ebo == null) {
+				return;
+			}
+			pass.setVertexBuffer(0, vbo);
+			pass.setIndexBuffer(ebo, VertexFormat.IndexType.INT);
+
+			for (int i = 0; i < draws.size(); i++) {
+				submitDraw(pass, draws.get(i), materialSlices[i]);
+			}
+		}
+	}
+
 	@Override
 	public void upload(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
 		flushInitializations();

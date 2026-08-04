@@ -5,8 +5,6 @@ import java.util.Optional;
 import org.apache.maven.artifact.versioning.ArtifactVersion;
 import org.jetbrains.annotations.UnknownNullability;
 
-import com.mojang.blaze3d.pipeline.RenderTarget;
-
 import dev.engine_room.flywheel.api.Flywheel;
 import dev.engine_room.flywheel.api.event.EndClientResourceReloadEvent;
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererEvent;
@@ -107,7 +105,6 @@ public final class FlywheelNeoForge {
 			BackendManagerImpl.onProgramsReady();
 		});
 		
-		// C12: 上传提前到 FrameGraph 建立时（frame.execute 前）执行。
 		// C12: 上传时机由配置项 uploadTiming 控制。
 		// FRAME_START：上传提前到 FrameGraphSetupEvent（frame.execute 前，有约 4% fps 劣化，可选）。
 		// AFTER_OPAQUE（默认）：此监听不做事，上传+绘制一起在 AfterOpaqueFeatures，避开劣化。
@@ -130,7 +127,8 @@ public final class FlywheelNeoForge {
 
 		// 26.1.2: renderLevel 重构后 popPush "destroyProgress" 锚点消失，
 		// crumbling 经官方 RenderLevelStageEvent.AfterOpaqueFeatures 重挂
-		// （C12：绘制在 main pass 内 opaque 后执行；AFTER_OPAQUE 默认模式上传+绘制一起做）
+		// （C12-eq-revert：恢复基线入口——上传+绘制经 afterEntities→engine.render 多态分发，
+		// AFTER_OPAQUE 默认模式下在 engine 内一起完成，严格等价 dev-aic；FRAME_START 上传已提前）
 		gameEventBus.addListener((RenderLevelStageEvent.AfterOpaqueFeatures e) -> {
 			LevelRenderer levelRenderer = e.getLevelRenderer();
 			if (levelRenderer instanceof LevelRendererDuck duck) {
@@ -138,11 +136,7 @@ public final class FlywheelNeoForge {
 				if (ctx != null) {
 					VisualizationManagerImpl manager = VisualizationManagerImpl.get(ctx.level());
 					if (manager != null) {
-						// AFTER_OPAQUE（默认）：上传+绘制一起；FRAME_START：上传已在 FrameGraphSetupEvent 完成
-						if (BackendConfig.INSTANCE.uploadTiming() == BackendConfig.UploadTiming.AFTER_OPAQUE) {
-							manager.beginFrameUpload(ctx);
-						}
-						manager.draw(Minecraft.getInstance().getMainRenderTarget());
+						manager.renderDispatcher().afterEntities(ctx);
 						manager.renderDispatcher().beforeCrumbling(ctx, duck.flywheel$getDestructionProgress());
 					}
 				}

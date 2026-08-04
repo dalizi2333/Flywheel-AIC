@@ -118,7 +118,7 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 | C9 | **Instancing 后端**（InstancedDrawManager/InstancedInstancer/MeshPool 绘制） | `RenderPass`：顶点→`setVertexBuffer(0)`+VertexArrayCache；实例数据→texel buffer uniform（`USAGE_UNIFORM_TEXEL_BUFFER`+`setUniform`）；绘制→`drawIndexed(instanceCount, baseVertex)`；texture buffer 纹理对象自建 | ✅ 垂直切片已落地（24e5bae2、ac335ea2、b8a6c8ef、57f28eb1；齿轮 solid 渲染正确验收达成） |
 | C10 | OitFramebuffer（部分） | `GpuTexture` 纹理 + `DirectStateAccess`（MRT/blend MAX 手搓） | 部分委托（2026-08-04：OitFramebuffer 随 indirect 后端移除；OitPrograms 仍由 InstancingPrograms 编译；instancing 路径 OIT 材质仍跳过，C10 范围保留） |
 | C11 | LevelAttached | NeoForge `AttachmentHolder`（`Level extends AttachmentHolder`，`level.getData(attachmentType)`） | ✅ 已完成（2026-08-04：注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；getData 热路径 dev 校验经模拟确认无劣化；卸载时 LevelEvent.Unload 显式 delete+removeData；非 Level 兜底见 D10） |
-| C12 | EngineImpl 渲染调度 | `FrameGraphBuilder.addPass` + `fireFrameGraphSetup` 注入 | 确认 |
+| C12 | EngineImpl 渲染调度 | `uploadTiming` 配置项（AFTER_OPAQUE 默认=等价 dev-aic：afterEntities→engine.render 融合上传+绘制单 encoder；FRAME_START 可选：FrameGraphSetupEvent 提前上传）；FrameGraph 独立 pass 方案因时序结论放弃（见 C12_FRAME_GRAPH_26.1.2.md 第八节） | ✅ 已确认（c12-eq-revert 恢复默认模式基线等价，2026-08-04） |
 | C13 | 实例数据上传（InstancedInstancer.updateBuffer） | `CommandEncoder.mapBuffer`（持久映射零拷贝） | ✅ 已完成（2026-08-03：updateBuffer 增长/局部更新路径改 mapBuffer 零拷贝，现成 TODO 关闭） |
 | C14 | Lighting 方向（LevelUniforms） | `Lighting` UBO + `RenderSystem.setShaderLights/getShaderLights` | 确认 |
 

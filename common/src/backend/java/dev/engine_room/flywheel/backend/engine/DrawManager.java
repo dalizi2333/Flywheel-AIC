@@ -26,6 +26,7 @@ import dev.engine_room.flywheel.backend.engine.embed.EnvironmentStorage;
 import dev.engine_room.flywheel.lib.task.ForEachPlan;
 import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.model.ModelBakery;
 
 public abstract class DrawManager<N extends AbstractInstancer<?>> {
@@ -65,6 +66,16 @@ public abstract class DrawManager<N extends AbstractInstancer<?>> {
 	}
 
 	/**
+	 * 26.1.2 C12-eq-revert: 恢复基线渲染入口。
+	 * 初始化待建 instancer 的资源分配（原 {@code render} 第一段）。
+	 * <p>Thread safety: flush is called from the render thread after all visual updates have been made,
+	 * so there are no:tm: threads we could be racing with.
+	 */
+	public void render(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
+	        flushInitializations();
+	}
+	
+	/**
 	 * C12: 初始化待建 instancer 的资源分配（原 {@code render} 第一段，抽取为受保护方法）。
 	 * <p>Thread safety: flush is called from the render thread after all visual updates have been made,
 	 * so there are no:tm: threads we could be racing with.
@@ -96,6 +107,22 @@ public abstract class DrawManager<N extends AbstractInstancer<?>> {
 	 * @param target 由 FrameGraph {@code targetBundle.main} 提供的渲染目标
 	 */
 	public abstract void draw(RenderTarget target);
+	
+	/**
+	 * 26.1.2 C12-eq-revert: 选择 Flywheel 实例化渲染的绘制目标（恢复基线语义）。
+	 * 开启 shader transparency（改进的透明度）时绘制到 item entity 合成目标，否则主渲染目标。
+	 */
+	public static RenderTarget renderTargetForFrame() {
+	        if (Minecraft.useShaderTransparency()) {
+	                RenderTarget target = Minecraft.getInstance()
+	                                .levelRenderer.getItemEntityTarget();
+	                if (target != null) {
+	                        return target;
+	                }
+	        }
+	        return Minecraft.getInstance()
+	                        .getMainRenderTarget();
+	}
 
 	public void onRenderOriginChanged() {
 		instancers.values()

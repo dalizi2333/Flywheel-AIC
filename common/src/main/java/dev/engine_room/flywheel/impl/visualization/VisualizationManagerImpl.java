@@ -9,8 +9,6 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 
-import com.mojang.blaze3d.pipeline.RenderTarget;
-
 import dev.engine_room.flywheel.api.backend.BackendManager;
 import dev.engine_room.flywheel.api.backend.Engine;
 import dev.engine_room.flywheel.api.backend.RenderContext;
@@ -309,32 +307,24 @@ public class VisualizationManagerImpl implements VisualizationManager {
 
 	/**
 	 * Draw all visuals of the given type.
+	 *
+	 * <p>C12-eq-revert: 恢复基线多态分发——上传+绘制策略由 {@link Engine#render} 决定
+	 * （EngineImpl 内按 uploadTiming 分流：AFTER_OPAQUE 融合上传+绘制，FRAME_START 仅绘制）。
 	 */
 	private void render(RenderContext context) {
 		taskExecutor.syncUntil(frameFlag::isRaised);
-		if (lateInit().engine instanceof EngineImpl impl) {
-			impl.beginFrameUpload(context);
-			impl.draw(Minecraft.getInstance().getMainRenderTarget());
-		}
+		lateInit().engine.render(context);
 	}
 
 	/**
-	 * C12: 上传阶段（由 FrameGraphSetupEvent 回调、frame.execute 前调用）。
+	 * C12: 上传阶段（仅 uploadTiming=FRAME_START 时由 FrameGraphSetupEvent 回调调用）。
 	 * 等待本帧异步 framePlan 完成，再上传实例/光照/材质数据到 GPU。
+	 * 非 EngineImpl 引擎不支持上传/绘制拆分，其渲染经 {@link #render} 多态分发。
 	 */
 	public void beginFrameUpload(RenderContext context) {
 		taskExecutor.syncUntil(frameFlag::isRaised);
 		if (lateInit().engine instanceof EngineImpl impl) {
 			impl.beginFrameUpload(context);
-		}
-	}
-
-	/**
-	 * C12: 绘制阶段（由 FrameGraph pass 的 executes 内调用，绘制到 FrameGraph 提供的 target）。
-	 */
-	public void draw(RenderTarget target) {
-		if (lateInit().engine instanceof EngineImpl impl) {
-			impl.draw(target);
 		}
 	}
 
