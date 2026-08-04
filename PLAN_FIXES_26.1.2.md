@@ -17,27 +17,27 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 只修**影响 Create 渲染功能/正确性**的缺失项；C 组 GPU 委托（实现换底、API 不变、不影响 Create 调用）按依赖链延后。
 
-## 落地状态（2026-08-04 更新）
+## 落地状态（2026-08-05 更新）
 
 | # | 项 | 状态 | 提交 |
 |---|---|---|---|
 | 1 | C14 LevelUniforms 光照 bug | ✅ 已完成 | a1b80078 |
-| 2 | A7 实体渲染拦截 + 生命周期重挂 | ✅ 已完成 | 7b372be6 |
+| 2 | A7 实体渲染拦截 + 生命周期重挂 | ✅ 已完成 | 22c87b85 |
 | 3 | B1 ModelUtil 材质映射重写 | ✅ 已完成 | dc5b77ef |
 | 4 | D2 divisor VAO 评估 | ✅ 已完成（确认死代码并删除） | 827fcc49 |
 | 5 | testModelMod runClient 渲染验证接线 | ✅ 已接线；C10 修复后 engine 创建不再崩 | 3864cbd1、6294a2b4、c29cb331 |
 | 6 | C9 原型垂直切片：Instancing 后端 RenderPipeline 委托 | ✅ 已完成（绘制链路 + 光照质量修复，C9“渲染正确”验收达成） | 24e5bae2、ac335ea2、b8a6c8ef、57f28eb1 |
 | 7 | testMod 审计触发点修复（runTest 挂起） | ✅ 已完成 | 52f7d81c |
 | 8 | runClient 黑屏修复（主渲染目标全黑）+ InternalVertex 崩溃 | ✅ 已完成 | 2b79c9a8 |
-| 9 | C13 + C4 实例/存储层 mapBuffer 零拷贝上传 | ✅ 已完成（全库上传点统一 mapBuffer 零拷贝；C13 现成 TODO 关闭） | 待提交 |
+| 9 | C13 + C4 实例/存储层 mapBuffer 零拷贝上传 | ✅ 已完成（全库上传点统一 mapBuffer 零拷贝；C13 现成 TODO 关闭） | 76a1621c |
 | 10 | C8 程序编译委托 | ✅ 已完成（随 C9：FlwPipelines 用 precompilePipeline；GL 程序路径仅 OIT/indirect，D1 保留） | 随 C9 |
-| 11 | C3 uniform 体系委托（std140 + 配置项） | ✅ 已完成（全局 UBO 写入配置项 `uniformWriterMode` 默认 RAW 无分配；材质块上传配置项 `materialUploadMode` 默认 BUFFER 无 fence；SIZE 用 Std140SizeCalculator 修正） | 待提交 |
+| 11 | C3 uniform 体系委托（std140 + 配置项） | ✅ 已完成（全局 UBO 写入配置项 `uniformWriterMode` 默认 RAW 无分配；材质块上传配置项 `materialUploadMode` 默认 BUFFER 无 fence；SIZE 用 Std140SizeCalculator 修正） | f78b3755、4552246c |
 | 12 | C6 采样器委托 | ✅ 已完成（随 C9：instancing 路径 SamplerCache + bindTexture；TextureBinder 仅 indirect/D1 保留） | 随 C9 |
-| 13 | C11 LevelAttached → AttachmentHolder | ✅ 已完成（2026-08-04：注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；getData 热路径 dev 校验经模拟确认无劣化；卸载 LevelEvent.Unload 显式 delete+removeData；删除 LevelAttached——非 Level 兜底按 R5 方案 B 恢复，见第 15 项） | 待提交 |
-| 14 | C5 + indirect 后端清理 | ✅ 已完成（2026-08-04：instancing 纹理已 MC 原生；INDIRECT 指向 INSTANCING 保留 API 兼容；移除 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码；DepthPyramid 保留静态方法。决策依据：官方实验性（配置仅 OFF/BATCHING/INSTANCING）+ 26.1.2 framegraph 下非功能性 + MC 自带优化使 INDIRECT 反而可能劣化，见第 14 行下注记） | 待提交 |
-| 15 | R5 非 Level 契约兜底（方案 B，接口保留） | 🔧 处理中（2026-08-04 方案已定：Level 走 C11 attachment、非 Level 恢复 `LevelAttached` 兜底，`get/getOrThrow/reset/resetAll` 双路径分叉；见第 12 节 R5） | 待实现 |
-| 16 | C10 OIT 接回（instancing 后端 OIT 材质裸 GL 四阶段渲染） | ✅ 已完成（2026-08-04：OitFramebuffer 恢复至 instancing 包 + 裸 GL 基础设施（VAO/texel/UBO/fog/TextureBinder/GlBufferAccessor）+ 四阶段编排；try/catch/finally 快照状态恢复 + oitDisabled 仅 OIT 降级；详见 C10_OIT_26.1.2.md；runClient OIT 运行验证遗留） | 9fd84151、57eb0322、da2f9234 |
-| 17 | crumbling 接回（instancing 后端破坏裂纹动画 RenderPipeline 委托） | ✅ 已完成（2026-08-04：FlwPipelines 条件声明 `_flw_crumblingTex` sampler；renderCrumbling 自建 RenderPass（doCrumblingSort→拍平→独立 crumblingMaterialBuffer 材质块 baseInstance=handle.index→单实例 drawIndexed）；帧级降级（失败跳过下帧重试，连续 120 帧失败禁用防刷屏，不击穿 fallback）；runClient 裂纹视觉验证遗留（testModelMod 无破坏动画载体，需实体方块破坏场景））。顺带修复 MeshPool.alloc：computeIfAbsent 命中已删 PooledMesh 崩溃（allDraws 空时 flush 提前 return 不清理 + 拆光后放置同模型触发，runClient 实测）——alloc 显式 get+isDeleted 重建 + processDeletions 按 key+value 删除防误删重建条目 | 待提交 |
+| 13 | C11 LevelAttached → AttachmentHolder | ✅ 已完成（2026-08-04：注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；getData 热路径 dev 校验经模拟确认无劣化；卸载 LevelEvent.Unload 显式 delete+removeData；删除 LevelAttached——非 Level 兜底按 R5 方案 B 恢复，见第 15 项） | 2ca30b8f |
+| 14 | C5 + indirect 后端清理 | ✅ 已完成（2026-08-04：instancing 纹理已 MC 原生；INDIRECT 指向 INSTANCING 保留 API 兼容；移除 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码；DepthPyramid 保留静态方法。决策依据：官方实验性（配置仅 OFF/BATCHING/INSTANCING）+ 26.1.2 framegraph 下非功能性 + MC 自带优化使 INDIRECT 反而可能劣化，见第 14 行下注记。注：GlVertexArray/TextureBuffer 已按 C10 于当日恢复，供 OIT 裸 GL 段，见第 16 项） | f96bbbe7、b75afcf8 |
+| 15 | R5 非 Level 契约兜底（方案 B，接口保留） | ✅ 已完成（2026-08-04：Level 走 C11 attachment、非 Level 恢复 `LevelAttached` 兜底，`get/getOrThrow/reset/resetAll` 双路径分叉；见第 12 节 R5） | cdf4aaa8、dfd2ded5 |
+| 16 | C10 OIT 接回（instancing 后端 OIT 材质裸 GL 四阶段渲染） | ✅ 已完成（2026-08-04：OitFramebuffer 恢复至 instancing 包 + 裸 GL 基础设施（VAO/texel/UBO/fog/TextureBinder/GlBufferAccessor）+ 四阶段编排；try/catch/finally 快照状态恢复 + oitDisabled 仅 OIT 降级 + T4-T9 解绑；已知风险：useShaderTransparency 下 composite 深度被 MC copyDepthFrom 覆盖（待 runClient 实证，详见 README C10 OIT 说明节）；runClient OIT 运行验证遗留） | 9fd84151、57eb0322、da2f9234、89b44371 |
+| 17 | crumbling 接回（instancing 后端破坏裂纹动画 RenderPipeline 委托） | ✅ 已完成（2026-08-04：FlwPipelines 条件声明 `_flw_crumblingTex` sampler；renderCrumbling 自建 RenderPass（doCrumblingSort→拍平→独立 crumblingMaterialBuffer 材质块 baseInstance=handle.index→单实例 drawIndexed）；帧级降级（失败跳过下帧重试，连续 120 帧失败禁用防刷屏，不击穿 fallback）；runClient 裂纹视觉验证遗留（testModelMod 无破坏动画载体，需实体方块破坏场景））。顺带修复 MeshPool.alloc：computeIfAbsent 命中已删 PooledMesh 崩溃（allDraws 空时 flush 提前 return 不清理 + 拆光后放置同模型触发，runClient 实测）——alloc 显式 get+isDeleted 重建 + processDeletions 按 key+value 删除防误删重建条目 | 7149cc1e、9d3a6af5 |
 
 验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。2026-08-04 对 76a1621..b75afcf8（C3/C6/C7/C11/C5 + 光照修复批次）做三视角代码评审，发现 #11/#13/#14 等交付项存在残留问题，见第 12 节，处理分支 `26.1.2/review-fixes`。**C9 进世界验证：绘制链路已通**（2026-08-03 runClient 实证：draws=1、instances=12、零编译错误、零 fallback，齿轮 visual 可渲染并旋转）；**光照质量缺陷已修复**（b8a6c8ef：26.1.2 BLOCK 顶点格式移除 NORMAL 导致法线读成垃圾，MeshEmitter 补自定义含 NORMAL 格式；57f28eb1：视角摇晃/传送门/晕眩乘进 GameRenderer 局部投影不再传参，捕获最终投影）——runClient 实测（Sodium/Iris 同载）`/flywheel debug shader diffuse/normals` 世界固定、视角摇晃无相对位移，“渲染正确”验收达成，见第 9 节。
 
@@ -49,7 +49,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **修复（最终方案，5a6eb37d）**：审计触发改回原始设计的事件驱动——监听 `EndClientResourceReloadEvent`（成功路径由 FlywheelNeoForge 转发官方 `ClientResourceLoadFinishedEvent`；失败/回滚路径由 MinecraftMixin 在 `rollbackResourcePacks` 注入补发，即原始设计的"失败路径新注入点"）。两条路径都触发，与 gameLoadFinished 解耦；失败路径打印 error 后照常审计。中间尝试过的延迟 hack（RenderFrameEvent 8s/2s）已废弃。testMod 增加 api sourceSet 编译依赖（事件类在 api 包）。验证：runTest + runTestCompat 均完整退出，初始重载完成即审计（无延迟等待）。
 
-**遗留观察点**：双审计环境 Active backend 为 `flywheel:off`（backend 选择未激活，与退出问题无关，需在 runClient 环境确认是否既有状态）。
+**遗留观察点**：双审计环境 Active backend 为 `flywheel:off`（backend 选择未激活，与退出问题无关）~~需在 runClient 环境确认是否既有状态~~——**已澄清**（见第 8 节：程序未加载时的正常回退，进世界后经 onProgramsReady 恢复）。
 
 ### 8. runClient 黑屏修复（主渲染目标全黑）+ InternalVertex 崩溃 ✅ 已完成
 
@@ -89,7 +89,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验证**：runClient（Sodium/Iris 同载）进世界，`/time set day` → `/time set midnight` 齿轮光照随昼夜正常变化（用户实测确认，2026-08-03）。
 
-### 11. 已知性能劣化：instancing 路径实例 texel 字节解码 ⏸️ 暂缓（待 C12/indirect 迁移）
+### 11. 已知性能劣化：instancing 路径实例 texel 字节解码 ✅ 已定案：接受现状（C12 落地确认无法在 RenderPipeline 路径解决）
 
 **症状**：26.1.2 测试场景（testModelMod 齿轮）渲染性能较 1.21.1 基线可感知偏低（2026-08-03 用户反馈）。第 10 节光照修复本身不引入逐帧开销（仅烘焙期一次性数据变化），劣化在 dev-aic 基线即存在。
 
@@ -108,9 +108,9 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 绑定时绕过声明格式 | `GlCommandEncoder` 每帧按声明格式 `glTexBuffer` 重绑，无稳定注入点 |
 | UBO 装实例数据 | 受 UBO 尺寸上限约束（千实例级），需自研分配管理，工作量≈小半个 C12 |
 
-**结论**：暂缓。原解法的"indirect 后端迁移 RenderPipeline（SSBO 直读结构）"路径已随 indirect 后端移除（2026-08-04，见落地表 #14）取消——INDIRECT 是官方实验性后端，26.1.2 下迁移成本高且 MC 自带优化使 INDIRECT 反而可能劣化，不再作为性能水位目标；解法收敛为 C12（EngineImpl 渲染调度 FrameGraph pass 化）或接受 texel 字节解码现状。量化方法：同场景 `/flywheel backend` 切 INSTANCING vs OFF 对比（OFF = 纯 vanilla/Sodium 渲染基线）。
+**结论**：✅ **已定案（2026-08-04）——接受 RED8I 字节解码现状，取消攻坚**。原解法的"indirect 后端迁移 RenderPipeline（SSBO 直读结构）"路径已随 indirect 后端移除（见落地表第 14 项）取消——INDIRECT 是官方实验性后端，不再作为性能水位目标；C12 已落地（`uploadTiming` 配置项，FrameGraph 独立 pass 路线因时序结论放弃）且**明确不解决 texel 解码**（TextureFormat 硬墙，自建 TBO 需恢复裸 GL 路径、与委托原则相悖，决策见 C12_FRAME_GRAPH_26.1.2.md 第八节）。量化方法：同场景 `/flywheel backend` 切 INSTANCING vs OFF 对比（OFF = 纯 vanilla/Sodium 渲染基线）。
 
-### 12. 代码评审发现项（76a1621..b75afcf8）🔧 处理中（分支 26.1.2/review-fixes）
+### 12. 代码评审发现项（76a1621..b75afcf8）✅ 已完成（1db5b916 合入 dev-aic，R1-R9 全部闭环）
 
 2026-08-04 对 C3/C6（uniform 委托 + 配置项）、C7（GlslPreprocessor 委托）、光照修复、C11（AttachmentHolder）、C5（indirect 清理）批次做三视角评审（完整性/正确性/影响面），发现如下：
 
@@ -121,7 +121,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | R3 | shader 编译错误 `#line` fileId 双重错位：MC preprocessor 编号 0=顶层文件/1..N=import，Flywheel 编号 0=generated source/1 起=文件，`FailedCompilation` 反查错位——import 之后的自身代码错误被谎报为 "bug in Flywheel"，import 内部错误越界被吞 | 警告 | ✅ 已修复（`FlywheelGlslPreprocessor` 按展开顺序收集 import；`SourceFile.remapFileIds` 把 MC 编号改写为 Flywheel 编号，import 登记进 Compilation files 供反查；`FailedCompilation` 越界退化为原始信息而非吞掉） |
 | R4 | import 失败处理契约漂移：循环 import 递归无深度限制（坏资源包可致 StackOverflowError，旧实现 `LoadError.CircularDependency` 优雅报错）；缺失 import 被静默注释推迟到编译期；相对路径/无命名空间语法失效且无日志 | 警告 | ✅ 已修复（单文件 import 展开上限 256，超限抛错经新增 `LoadError.PreprocessError` 在加载期快速失败；缺失/非法 import 打 WARN 日志） |
 | R5 | C11 将 `VisualizationLevel` 公开 API 契约收窄为仅 `Level`：非 `Level` 自定义 level 从 1.21.1 可用变为 `get()/getOrThrow()` ClassCastException、`reset()` 静默 no-op | 警告 | ✅ 已实现（2026-08-04 随 `cdf4aaa8`/`dfd2ded5`：LevelAttached 恢复 + get/getOrThrow/reset/resetAll 双路径；LevelEvent.Unload 仍仅 Level 路径，非 Level 兜底清理走 reset/resetAll，invalidateLevel 为预留保留） |
-| R6 | C5 清理遗漏：`Uniforms.bindAll()` 已无调用者，`UniformBuffer.bind()/delete()`（GlBuffer 路径）成死代码 | 建议 | ✅ 已清理（顺带删除链上全部零引用死代码：FogUniforms/GlBufferAccessor mixin/GlBuffer/GlBufferUsage/TextureBinder；fog 由 RenderPipeline 委托路径的 MC Fog 块覆盖） |
+| R6 | C5 清理遗漏：`Uniforms.bindAll()` 已无调用者，`UniformBuffer.bind()/delete()`（GlBuffer 路径）成死代码 | 建议 | ✅ 已清理（顺带删除链上全部零引用死代码：FogUniforms/GlBufferAccessor mixin/GlBuffer/GlBufferUsage/TextureBinder；fog 由 RenderPipeline 委托路径的 MC Fog 块覆盖。注：FogUniforms/GlBufferAccessor/TextureBinder/bindAll 已随 C10 接回复用于 OIT 裸 GL 段，见落地表第 16 项） |
 | R7 | MIGRATION_26.1.2.md C4/C6/C8 行"仅 indirect/D1 保留"表述与 indirect 已删除现状矛盾 | 建议 | ✅ 已同步（C4：GlBuffer 已删；C6：TextureBinder 已删、Samplers 仍供管线编译期使用；C8：GL 程序仅剩 OIT） |
 | R8 | `Backends.INDIRECT` 别名静默语义漂移：显式配置 indirect 无提示得到 instancing 行为，建议一次性 WARN | 建议 | ✅ 已实现（`BackendManagerImpl.chooseBackend` 命中 indirect 时一次性 WARN） |
 | R9 | C12 上传/绘制拆分行为漂移（d1857d09 评审）：AfterOpaqueFeatures 不再调 `afterEntities`（RenderDispatcher 公开契约绕过）、`render() instanceof EngineImpl` 门控致第三方 Engine 静默 no-op、绘制目标硬编码 main 丢 `useShaderTransparency` 分支、默认路径残留字段暂存+二次 createCommandEncoder 开销（C12 文档实证 4% 劣化组成部分） | 严重 | ✅ 已修复（2026-08-04 分支 `26.1.2/c12-eq-revert`：恢复 afterEntities 入口 + render 多态分发 + EngineImpl 按 uploadTiming 分流 + 融合路径单 encoder 严格等价 dev-aic；FRAME_START 保留可选，详见 C12_FRAME_GRAPH_26.1.2.md 第八节） |
@@ -185,7 +185,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 - C3/C6 挂 RenderPass，在 C9 前物理上无法落地（半委托死代码风险）
 - C9 是 C4+C8+C6+C3 的汇合点，重写面 ≈2000+ 行，OIT 四阶段拆 pass 是最大雷区（依赖 NeoForge NonExhaustiveEnum 扩展，未原型验证）
 - **实施起点**：C10 DSA 修复先行（runClient 解锁前置，OIT 因浮点格式墙无法 RenderPass 化，C10 最终形态=裸 GL + 两级反射修 DSA 获取，见下节硬墙）；随后 C9 原型垂直切片（RenderPipeline 实例驻留 + 实例 texel buffer + RenderPass 绘制）
-- **文档同步**：MIGRATION_26.1.2.md C 组状态标注需从"确认"修正为"待 C9 原型，runClient 阻断中"，避免文档与代码事实不符
+- **文档同步**：MIGRATION_26.1.2.md C 组状态标注需从"确认"修正为"待 C9 原型，runClient 阻断中"，避免文档与代码事实不符（✅ 已完成：2026-08-05 全量修订，C 组状态与落地事实对齐）
 
 ## C9 原型垂直切片方案（2026-08-02 调研产出，垂直切片已落地 24e5bae2，⚠️ 进世界验证失败）
 
@@ -229,7 +229,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 - **common/src/test 单测系列**（17 测试类，`./gradlew :common:test`）：四个修复项与被测对象（MaterialRenderState/LightLut/DrawManager/LightStorage/ReferenceCounted/CpuArena/TransferList/ScatterList/MaterialEncoder/CommonCrumbling）零交集，不会导致失败，**无需放宽**；每步改完跑 `:common:test` 自检（秒级反馈）
 - **runTest/runTestCompat mixin 审计**（CI test job）：仅 A7 涉及一个新注入点（extractVisibleEntities 内 entitiesForRendering 过滤，锚点已源码坐实），仍按约定 `require = 0` 保底——注入失败也不会让 audit 崩；**不动 CI 工作流与 testMod 审计逻辑本身**
-- **runClient 进世界验证**：C 组完成前不纳入验证闭环（进世界即崩为预期，见 C 组决策节）；A7 实体跳过与生命周期重挂的运行时验证、testModelMod 渲染验证均待 C 组落地后一并恢复
+- **runClient 进世界验证**：（2026-08-04 起过期——C 组已全部落地、runClient 闭环已恢复，见实施顺序第 7 项）C 组完成前不纳入验证闭环（进世界即崩为预期，见 C 组决策节）；A7 实体跳过与生命周期重挂的运行时验证、testModelMod 渲染验证均待 C 组落地后一并恢复——✅ 已恢复（C9 验收达成后齿轮渲染实测通过）
 - **japicmp API 棘轮**（CI build job）：四项修复均不改 api 包签名，不影响白名单，棘轮原样保留
 
 ## 实施顺序与依赖
@@ -237,7 +237,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 1-4 已完成（见落地状态表）。后续按 C 组依赖链推进：
 
 5. **C9 原型验证**（OIT pass 拆分 + RenderPipeline 实例驻留）——C 组总前置 ✅ 已完成（b8a6c8ef 光照 + 57f28eb1 视角矩阵后验收达成）
-6. **C9 → C4+C8+C13 → C3/C6**（按依赖链：C3/C6 → C9 → C4+C8 → C13）——**C4/C8/C13 已完成**（2026-08-03）：C4/C8 委托主体随 C9 落地，本批补上 C13 与 C4 的 **mapBuffer 持久映射零拷贝**（全库上传点统一 mapBuffer 直写，C13 现成 TODO 关闭）；C8 用 precompilePipeline 确认完成，GL 程序路径仅 OIT/indirect（D1 保留）。**C3/C6 已完成**（2026-08-03）：C3 全局 UBO 写入做成配置项 **`uniformWriterMode`**（默认 RAW=raw 指针无分配低帧更稳，可选 STD140=MC Std140Builder——实测 std140 有轻微 low 帧劣化故默认改回 RAW 并保留 STD140 选项，顺带修复手算 SIZE 低估 LevelUniforms 112→116）；材质块上传做成配置项 **`materialUploadMode`**（默认 BUFFER=单 buffer mapBuffer 无 fence，可选 RING_BUFFER=DynamicUniformStorage 环形 UBO——实测默认 RING_BUFFER 有 fence 同步点拉低 low 帧故默认改回 BUFFER）；C6 确认 instancing 路径已用 SamplerCache + bindTexture（随 C9），TextureBinder 仅 indirect/D1 保留。**C7/C11 已完成**（2026-08-04）：C7 ShaderSources 委托 GlslPreprocessor（`#include`→`#moj_import`，import 展开扁平源，SourceComponent DSL 保留）；C11 LevelAttached → NeoForge `AttachmentHolder`（注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；**getData 热路径 dev 校验经插桩模拟确认无劣化**；卸载 LevelEvent.Unload 显式 delete+removeData；删除 LevelAttached）。**C5 + indirect 后端清理已完成**（2026-08-04）：instancing 纹理已 MC 原生；**INDIRECT 指向 INSTANCING（保留 `flywheel:indirect` 注册，API 兼容）**；移除整个 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码（决策依据：官方设计中 INDIRECT 即实验性——后端配置仅 OFF/BATCHING/INSTANCING 无 INDIRECT、官方主推 instancing、PR #289 显示其曾是 Intel 兼容麻烦源；26.1.2 framegraph 下 raw GL 无法绑定渲染目标、非功能性，迁移≈重写；且 MC 26.1.2 自带优化使 INDIRECT 反而可能劣化（接口变动致取值麻烦），收益不确定；本非官方分支移除合理，真需要可等官方决策）。**下一批：C12**（EngineImpl 渲染调度 FrameGraph pass 化）；~~C10 OIT 保持（OitPrograms 编译、instancing 跳过 OIT 绘制）~~ **C10 OIT 已接回**（2026-08-04，见落地表 #16）
+6. **C9 → C4+C8+C13 → C3/C6**（按依赖链：C3/C6 → C9 → C4+C8 → C13）——**C4/C8/C13 已完成**（2026-08-03）：C4/C8 委托主体随 C9 落地，本批补上 C13 与 C4 的 **mapBuffer 持久映射零拷贝**（全库上传点统一 mapBuffer 直写，C13 现成 TODO 关闭）；C8 用 precompilePipeline 确认完成，GL 程序路径仅 OIT/indirect（D1 保留）。**C3/C6 已完成**（2026-08-03）：C3 全局 UBO 写入做成配置项 **`uniformWriterMode`**（默认 RAW=raw 指针无分配低帧更稳，可选 STD140=MC Std140Builder——实测 std140 有轻微 low 帧劣化故默认改回 RAW 并保留 STD140 选项，顺带修复手算 SIZE 低估 LevelUniforms 112→116）；材质块上传做成配置项 **`materialUploadMode`**（默认 BUFFER=单 buffer mapBuffer 无 fence，可选 RING_BUFFER=DynamicUniformStorage 环形 UBO——实测默认 RING_BUFFER 有 fence 同步点拉低 low 帧故默认改回 BUFFER）；C6 确认 instancing 路径已用 SamplerCache + bindTexture（随 C9），TextureBinder 仅 indirect/D1 保留。**C7/C11 已完成**（2026-08-04）：C7 ShaderSources 委托 GlslPreprocessor（`#include`→`#moj_import`，import 展开扁平源，SourceComponent DSL 保留）；C11 LevelAttached → NeoForge `AttachmentHolder`（注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；**getData 热路径 dev 校验经插桩模拟确认无劣化**；卸载 LevelEvent.Unload 显式 delete+removeData；删除 LevelAttached）。**C5 + indirect 后端清理已完成**（2026-08-04）：instancing 纹理已 MC 原生；**INDIRECT 指向 INSTANCING（保留 `flywheel:indirect` 注册，API 兼容）**；移除整个 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码（决策依据：官方设计中 INDIRECT 即实验性——后端配置仅 OFF/BATCHING/INSTANCING 无 INDIRECT、官方主推 instancing、PR #289 显示其曾是 Intel 兼容麻烦源；26.1.2 framegraph 下 raw GL 无法绑定渲染目标、非功能性，迁移≈重写；且 MC 26.1.2 自带优化使 INDIRECT 反而可能劣化（接口变动致取值麻烦），收益不确定；本非官方分支移除合理，真需要可等官方决策）。**C12 已完成**（2026-08-04：`uploadTiming` 配置项，默认 AFTER_OPAQUE；FrameGraph 独立 pass 路线因时序结论放弃——pass 排在 clear 前内容被清除，见 C12_FRAME_GRAPH_26.1.2.md 第八节）；~~C10 OIT 保持（OitPrograms 编译、instancing 跳过 OIT 绘制）~~ **C10 OIT 已接回**（2026-08-04，见落地表第 16 项）
 7. C 组落地后恢复 runClient 闭环：testModelMod 进世界渲染验证 + A7 实体跳过/生命周期运行时验证（含 Sodium/Iris 同载）✅ 已恢复（C9 验收达成后齿轮渲染实测通过，A7 的 afterEntities 事件随齿轮绘制隐式验证）
 
 每步独立提交（AGENTS.md 工作流规则：迁移/改动按模块分批，每步独立提交）；改动渲染路径或 mixin 后必须跑 `:neoforge:runTest` + `:neoforge:runTestCompat` 双审计。
@@ -245,9 +245,9 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 ## 风险与缓解
 
 - **C14 常量选择**：Nether 变体与 `cardinalLightType` 分支错配会导致下界光照异常——修复后双审计 + 进世界验证下界光照
-- **A7 事件点渲染时序**：拦截锚点已坐实（extract 阶段过滤 + AfterOpaqueFeatures 事件），剩余风险仅为 Iris 包装 main pass 下的 GL 状态交互与引擎在事件点渲染的实际表现——双审计已过；进世界运行时验证（含 Sodium/Iris 同载）受 C10 阻断，待 C 组落地后与 testModelMod 验证一并恢复
+- **A7 事件点渲染时序**：拦截锚点已坐实（extract 阶段过滤 + AfterOpaqueFeatures 事件）；双审计已过；进世界运行时验证（含 Sodium/Iris 同载）✅ 已恢复（C9 验收达成后齿轮渲染实测通过，A7 的 afterEntities 事件随齿轮绘制隐式验证）
 - **B1 映射语义漂移**：ChunkSectionLayer 三层（SOLID/CUTOUT/TRANSLUCENT）与 RenderType 多类型非一一对应——对照 MC `renderer.rendertype` 与 Create 实际使用的图层，避免材质错配
-- **C 组决策的文档同步**：MIGRATION_26.1.2.md C 组状态标注需从"确认"修正为"待 C9 原型，runClient 阻断中"
+- **C 组决策的文档同步**：MIGRATION_26.1.2.md C 组状态标注——✅ 已同步（2026-08-05 全量修订：C1-C14 状态与落地事实对齐）
 
 ## Rejected Alternatives
 

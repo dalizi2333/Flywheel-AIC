@@ -73,7 +73,7 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 > 性质：迁移规划阶段的原始全量清单（2026-07-31 产出），覆盖 api/ 58 接口 + lib/ 107 类的全部链路。
 > 执行状态：A 组硬阻断已随提交 `2c4ad40b`（工程全量编译通过）与 `18cb8aeb`（审查修复）落地；
 > **B1 PartialModel 运行时落地**（`get()` 现返回 `QuadCollection`，光照/视角修复后渲染正确——b8a6c8ef 修 26.1.2 BLOCK 格式丢 NORMAL、57f28eb1 修视角矩阵，齿轮 solid 实测通过）；
-> **C9 垂直切片验收达成**（齿轮渲染正确，Sodium/Iris 同载实测，见 PLAN_FIXES 落地状态表）；其余 C/D/E 组为方向规划，实际进度以代码为准。
+> **C9 垂直切片验收达成**（齿轮渲染正确，Sodium/Iris 同载实测，见 PLAN_FIXES 落地状态表）；**C 组已全部落地**（C1-C14 状态见下表，均已完成/已确认/已移除）；D1 已移除、D10 已实现；E 组为贯穿性约束，无独立落地项。
 > 文件链接已由绝对路径转为仓库相对路径。
 
 ### A. 编译硬阻断（不修则编译不过，第一优先级，共 10 处）
@@ -82,11 +82,11 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 |---|---|---|---|
 | A1 | [MaterialRenderState](common/src/backend/java/dev/engine_room/flywheel/backend/engine/MaterialRenderState.java) | `RenderSystem.enableBlend/blendFunc/depthFunc/colorMask/depthMask/setShaderTexture/bindTexture/polygonOffset/enableCull` + `platform.GlStateManager.SourceFactor/DestFactor` 全删 | Material → `RenderPipeline`（BlendFunction/DepthStencilState/ColorTargetState）；DepthTest/WriteMask/Transparency 枚举映射 MC 状态对象；polygonOffset 若 Pipeline 表达不了则降级 `opengl.GlStateManager` |
 | A2 | [OitFramebuffer](common/src/backend/java/dev/engine_room/flywheel/backend/engine/indirect/OitFramebuffer.java) | ~20 处 RenderSystem 状态 API + `RenderTarget.bindWrite/getDepthTextureId` + `platform.GlStateManager._glBindFramebuffer` | 手搓（MRT/浮点格式/blend MAX 均无锚点）；纹理创建等 `TextureFormat` 扩展或手搓 LWJGL；FBO 用 `DirectStateAccess.createFrameBufferObject`（需 Mixin 暴露）；`blendEquation(GL_MAX)` 保留 raw GL |
-| A3 | [TextureBinder](common/src/backend/java/dev/engine_room/flywheel/backend/engine/TextureBinder.java) | `gameRenderer.lightTexture()`（LightTexture 类删除）+ `RenderSystem.bindTexture/getShaderTexture` + `setupOverlayColor` | 数据源换 `gameRenderer.lightmap()`（GpuTextureView）+ `overlayTexture().getTextureView()`；instancing 路径绑定归 `RenderPass.bindTexture`，indirect 路径手搓 `_activeTexture/_bindTexture` |
+| A3 | [TextureBinder](common/src/backend/java/dev/engine_room/flywheel/backend/engine/TextureBinder.java) | `gameRenderer.lightTexture()`（LightTexture 类删除）+ `RenderSystem.bindTexture/getShaderTexture` + `setupOverlayColor` | 数据源换 `gameRenderer.lightmap()`（GpuTextureView）+ `overlayTexture().getTextureView()`；instancing 路径绑定归 `RenderPass.bindTexture`；indirect 路径已随 2026-08-04 后端移除；**TextureBinder 经 C10 恢复供 OIT 裸 GL 段**（T1/T2，见 C6 行） |
 | A4 | [NoiseTextures](common/src/backend/java/dev/engine_room/flywheel/backend/NoiseTextures.java) | `RenderSystem.texParameter/bindTexture` | **接回**：`GpuDevice.createTexture(RED8)` + `CommandEncoder.writeToTexture` + `SamplerCache.getRepeat(LINEAR,false)`（零成本） |
 | A5 | [FogUniforms](common/src/backend/java/dev/engine_room/flywheel/backend/engine/uniform/FogUniforms.java) | `RenderSystem` fog 状态 API + `FogShape`（迁移位置） | ✅ 已接回（C10）：裸 GL OIT 段经 FogUniforms 绑 MC fog 块；**数据源为 `renderLevel` 的 `terrainFog` 参数（LevelRendererMixin 接线），禁 `RenderSystem.getShaderFog()`**（framegraph 区块 pass 内才 setShaderFog，引擎渲染时为 stale）；RenderPipeline 委托路径由 bindDefaultUniforms 的 Fog 块覆盖 |
 | A6 | backend [GlProgram](common/src/backend/java/dev/engine_room/flywheel/backend/gl/shader/GlProgram.java) | `blaze3d.shaders.ProgramManager` 删除 | 编译/链接委托 `GlDevice.precompilePipeline(pipeline, customShaderSource)`（接受自定义 ShaderSource，保留 GLSL 生成 DSL） |
-| A7 | impl [LevelRendererMixin](common/src/main/java/dev/engine_room/flywheel/impl/mixin/LevelRendererMixin.java) | `LightTexture` import + `renderLevel` 签名变化 + `renderEntity` 重构 | 改用 NeoForge 官方扩展点：`fireFrameGraphSetup`（FrameGraph pass 注入）+ `SubmitCustomGeometryEvent` + `RenderLevelStageEvent`；`setBlockDirty` 锚点保留 |
+| A7 | impl [LevelRendererMixin](common/src/main/java/dev/engine_room/flywheel/impl/mixin/LevelRendererMixin.java) | `LightTexture` import + `renderLevel` 签名变化 + `renderEntity` 重构 | ✅ 已落地：实体跳过拦截 = `extractVisibleEntities` 阶段对 `entitiesForRendering()` 的 `@ModifyExpressionValue` 过滤（LevelRendererMixin）；生命周期重挂 = `RenderLevelStageEvent.AfterOpaqueFeatures`（afterEntities/beforeCrumbling）；`SubmitCustomGeometryEvent` 为 VertexConsumer 顶点流接口，接不了裸 GL 引擎已弃用；`setBlockDirty` 锚点保留 |
 | A8 | [RenderSystemMixin](common/src/backend/java/dev/engine_room/flywheel/backend/mixin/RenderSystemMixin.java) | `initRenderer(IZ)V` 签名变 + `setShaderFogStart/End/Shape/Color` 全删 | `GlCompat.init()` 挂到新初始化流程；fog 监听逻辑删除（FogUniforms 改 UBO） |
 | A9 | [GlStateManagerMixin](common/src/backend/java/dev/engine_room/flywheel/backend/mixin/GlStateManagerMixin.java) | `platform.GlStateManager` 类删除 + `setupLevelDiffuseLighting` 重构 | mixin 目标改 `opengl.GlStateManager`（`_glBindBuffer/_glBindVertexArray/_glUseProgram` 还在）；光源方向改读 `Lighting` UBO（`RenderSystem.setShaderLights/getShaderLights`）或复制常量 |
 | A10 | lib 层 LightTexture 引用 7 文件 | `LightTexture` 类删除 | `FULL_BRIGHT`→`LightCoordsUtil.FULL_BRIGHT`；`FULL_BLOCK`→`LightCoordsUtil.pack(15,0)`；`pack()`→`LightCoordsUtil.pack()`；`getBrightness()`→`Lightmap.getBrightness()`（MC 26.1.2 源码 `net.minecraft.client.renderer.Lightmap` L92） |
@@ -107,27 +107,27 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 
 | # | 链路 | 委托目标 | 状态 |
 |---|---|---|---|
-| C1 | RecyclingPoseStack | `PoseStack` 空壳化（内置 Pose 复用） | 确认 |
+| C1 | RecyclingPoseStack | `PoseStack` 空壳化（内置 Pose 复用） | 已移除（00e8570f：MC 26.1.2 已内置 Pose 复用，无需委托） |
 | C2 | TransformStack | `PoseTransformStack` 已包装 PoseStack | 已委托 |
 | C3 | uniform/*（Uniforms/UniformWriter/UniformBuffer/FrameUniforms/LevelUniforms/FogUniforms/PlayerUniforms） | `DynamicUniforms`+`DynamicUniformStorage`（环形 UBO）+`Std140Builder`+`Std140SizeCalculator` | ✅ 已完成（2026-08-03：全局 UBO 写入做成配置项 `uniformWriterMode`，默认 RAW=raw 指针无分配，可选 STD140=Std140Builder；材质块上传配置项 `materialUploadMode`，默认 BUFFER 无 fence，可选 RING_BUFFER；SIZE 用 Std140SizeCalculator 修正） |
 | C4 | GlBuffer/GlBufferType（存储层） | `GpuDevice.createBuffer`（persistent mapping）+`CommandEncoder.mapBuffer/writeToBuffer` | ✅ 已完成（2026-08-03：存储层上传统一 mapBuffer 持久映射零拷贝；GlBuffer 于 2026-08-04 移除——indirect 删除后仅 UniformBuffer GL 绑定路径引用，该路径随评审修复 R6 一并删除；GlBufferType 保留供状态跟踪） |
 | C5 | GlTexture | `GpuDevice.createTexture` + `CommandEncoder.writeToTexture` | ✅ 已完成（2026-08-04：instancing 纹理已 MC 原生（DynamicTexture/GlTexture）；自研 GlTexture 死代码删除；indirect 后端整体移除，INDIRECT 指向 INSTANCING） |
 | C6 | Samplers（Pipeline 路径）/TextureBinder | `SamplerCache` + `RenderPass.bindTexture(name, view, sampler)` 命名绑定 | ✅ 已完成（随 C9：instancing 路径用 SamplerCache + bindTexture；Samplers 仍供管线编译期 setSamplerBinding 使用；GL 直绑路径 TextureBinder 随 indirect 移除后零引用已删除，**C10 起恢复供 OIT 裸 GL 段使用**（T1/T2，数据源 gameRenderer.lightmap()/overlayTexture()）） |
-| C7 | ShaderSources（加载/import/循环检测） | `GlslPreprocessor`（moj_import/#version/defines/#line） | 确认（保留 SourceComponent DSL） |
+| C7 | ShaderSources（加载/import/循环检测） | `GlslPreprocessor`（moj_import/#version/defines/#line） | ✅ 已完成（99a62cb6 落地：`#include`→`#moj_import`，import 展开扁平源，SourceComponent DSL 保留；R3/R4 评审修复随 1db5b916 合入） |
 | C8 | ProgramLinker/ShaderCache | `GlDevice` 的 shaderCache/pipelineCache + `precompilePipeline` | ✅ 已完成（随 C9：FlwPipelines 用 precompilePipeline；GL 程序路径 = OIT（OitPrograms 由 instancing 管线使用，C10 已接回），indirect 程序已随 2026-08-04 后端移除删除） |
 | C9 | **Instancing 后端**（InstancedDrawManager/InstancedInstancer/MeshPool 绘制） | `RenderPass`：顶点→`setVertexBuffer(0)`+VertexArrayCache；实例数据→texel buffer uniform（`USAGE_UNIFORM_TEXEL_BUFFER`+`setUniform`）；绘制→`drawIndexed(instanceCount, baseVertex)`；texture buffer 纹理对象自建 | ✅ 垂直切片已落地（24e5bae2、ac335ea2、b8a6c8ef、57f28eb1；齿轮 solid 渲染正确验收达成） |
-| C10 | OitFramebuffer（部分） | `GpuTexture` 纹理 + `DirectStateAccess`（MRT/blend MAX 手搓） | ✅ 已接回（2026-08-04，C10_OIT_26.1.2.md）：OitFramebuffer 恢复至 instancing 包（9fd84151）+ 裸 GL 基础设施恢复（57eb0322：GlVertexArray/TextureBuffer/GlBufferAccessor/TextureBinder/FogUniforms/Uniforms.bindAll）+ 四阶段绘制编排（da2f9234：render/draw 双入口、快照恢复、oitDisabled 仅 OIT 降级）。数据通路委托 MC、绘制状态切换层自研（TextureFormat 无浮点格式的硬墙例外）；runClient 运行验证遗留 |
+| C10 | OitFramebuffer（部分） | `GpuTexture` 纹理 + `DirectStateAccess`（MRT/blend MAX 手搓） | ✅ 已接回（2026-08-04）：OitFramebuffer 恢复至 instancing 包（9fd84151）+ 裸 GL 基础设施恢复（57eb0322：GlVertexArray/TextureBuffer/GlBufferAccessor/TextureBinder/FogUniforms/Uniforms.bindAll）+ 四阶段绘制编排（da2f9234/89b44371：render/draw 双入口、快照状态恢复、oitDisabled 仅 OIT 降级、T4-T9 解绑）。数据通路委托 MC、绘制状态切换层自研（TextureFormat 无浮点格式的硬墙例外）；已知风险：useShaderTransparency 下 composite 深度被 MC copyDepthFrom 覆盖（待 runClient 实证）；runClient 运行验证遗留。决策详情见 README C10 OIT 说明节 |
 | C11 | LevelAttached | NeoForge `AttachmentHolder`（`Level extends AttachmentHolder`，`level.getData(attachmentType)`） | ✅ 已完成（2026-08-04：注册 AttachmentType 存 VisualizationManagerImpl，经 FlwImplXplat 暴露；getData 热路径 dev 校验经模拟确认无劣化；卸载时 LevelEvent.Unload 显式 delete+removeData；非 Level 兜底见 D10） |
-| C12 | EngineImpl 渲染调度 | `uploadTiming` 配置项（AFTER_OPAQUE 默认=等价 dev-aic：afterEntities→engine.render 融合上传+绘制单 encoder；FRAME_START 可选：FrameGraphSetupEvent 提前上传）；FrameGraph 独立 pass 方案因时序结论放弃（见 C12_FRAME_GRAPH_26.1.2.md 第八节） | ✅ 已确认（c12-eq-revert 恢复默认模式基线等价，2026-08-04） |
+| C12 | EngineImpl 渲染调度 | `uploadTiming` 配置项（AFTER_OPAQUE 默认=行为等价 dev-aic：afterEntities→engine.render 融合上传+绘制单 encoder；FRAME_START 可选：FrameGraphSetupEvent 提前上传）；FrameGraph 独立 pass 方案因时序结论放弃（见 C12_FRAME_GRAPH_26.1.2.md 第八节） | ✅ 已确认（c12-eq-revert 恢复默认模式，2026-08-04；**注：行为/功能等价 ≠ fps 已回基线——残余劣化未完全回到 1200/680，待归因，见 PLAN_FIXES 第 11 节**） |
 | C13 | 实例数据上传（InstancedInstancer.updateBuffer） | `CommandEncoder.mapBuffer`（持久映射零拷贝） | ✅ 已完成（2026-08-03：updateBuffer 增长/局部更新路径改 mapBuffer 零拷贝，现成 TODO 关闭） |
-| C14 | Lighting 方向（LevelUniforms） | `Lighting` UBO + `RenderSystem.setShaderLights/getShaderLights` | 确认 |
+| C14 | Lighting 方向（LevelUniforms） | `Lighting` UBO + `RenderSystem.setShaderLights/getShaderLights` | ✅ 已完成（a1b80078：**常量复制**自 MC Lighting 的 DIFFUSE_LIGHT_0/1 与 NETHER_DIFFUSE_LIGHT_0/1，按 cardinalLightType 分支写入；UBO 委托方案被否决——裸 GL 反读 GpuBufferSlice 更重） |
 
 ### D. 必须保留（MC 无等价物，D1 移除后 8 项）+ 26.1.2 落地路径
 
 | # | 保留项 | 26.1.2 落地路径 | 风险 |
 |---|---|---|---|
 | D1 | ~~Indirect 全家桶（IndirectBuffers/IndirectDrawManager/cull compute）~~ | **已移除**（2026-08-04，见 C5）：官方实验性设计（后端配置仅 OFF/BATCHING/INSTANCING 无 INDIRECT）+ 26.1.2 framegraph 下 raw GL 无法绑定渲染目标，非功能性；`flywheel:indirect` 注册保留作 API 兼容别名指向 INSTANCING | 无（代码已删） |
-| D2 | divisor VAO（GlVertexArrayDSA/Separate/GL3） | 继续手搓；`GlStateManager` 改 import `opengl` 包（`_glDeleteVertexArrays` 等还在） | 低 |
+| D2 | divisor VAO（GlVertexArrayDSA/Separate/GL3） | 已确认死代码并删除（827fcc49：instancing 走 texel buffer，setDivisor/setBindingDivisor 无业务调用方；GlVertexArray 本体经 C10 恢复供 OIT 裸 GL 段使用） | 无（已删除） |
 | D3 | GLSL 生成 DSL（SourceComponent/InstanceAssembler/PipelineCompiler 生成侧） | 保留；只把编译/链接委托 C8 | 无 |
 | D4 | 可视化调度（VisualizationManager 全系） | mixin 锚点换 NeoForge 官方事件（A7）；核心生命周期纯自研 | 中 |
 | D5 | Plan/TaskExecutor 任务系统 | 纯自研不动 | 无 |
@@ -158,4 +158,4 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 
 1. **`--ignore-missing-classes` WARNING**：japicmp 标准选项——基线/当前 classpath 上缺失的类不参与比较（避免外部依赖差异干扰），非错误。
 2. **`CLASS FILE FORMAT VERSION: 69.0 <- 65.0`**：基线 1.21.1 由 Java 21 编译（class 65），当前 26.1.2 由 Java 25 编译（class 69）。japicmp 将每个类报为 MODIFIED，但不在 `knownApiBreakages` 清单内，棘轮按清单双向比对忽略；含义：**本分支产物需 Java 25 运行**（下游 AIC 已对齐）。
-3. **14 处剩余不兼容**（`📊 x/14`）：全部为 `ResourceLocation`→`Identifier` 改名波及的 API 签名（InstanceType/Material/MaterialShaders/IdRegistry 等），是 26.1.2 官方改名导致的**永久性基线差异**，修复方向见 PLAN_FIXES_26.1.2.md 的 B1 清单；`0/14 已修复`表示无新增不兼容，属预期输出。
+3. **14 处剩余不兼容**（`📊 x/14`）：全部为 `ResourceLocation`→`Identifier` 改名波及的 API 签名（InstanceType/Material/MaterialShaders/IdRegistry 等），是 26.1.2 官方改名导致的**永久性基线差异**，属预期棘轮容忍项；`0/14 已修复`表示无新增不兼容，属预期输出。

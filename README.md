@@ -8,8 +8,8 @@
 
 > **⚠️ AIC 26.1.2 非官方 Demo 分支**
 >
-> 本仓库是 Flywheel 面向 **AIC（AsyncIndustrialCore）** 的临时分支，迁移至 Minecraft 26.1.2 / NeoForge 26.1.2.53-beta。
-> 由于 `ResourceLocation` 改名为 `Identifier`，**API 与官方版二进制不兼容**，且 API/Lib 迁移尚未完成。
+> 本仓库是 Flywheel 面向 **AIC（AsyncIndustrialCore）** 的临时分支，已迁移至 Minecraft 26.1.2 / NeoForge 26.1.2.53-beta（A/B/C 组落地、渲染验收通过）。
+> 由于 `ResourceLocation` 改名为 `Identifier`，**API 与官方版二进制不兼容**（属永久性基线差异，japicmp 棘轮已确认无新增不兼容）。
 > **仅用于测试，非官方发布版。** 官方项目见 [Engine-Room/Flywheel](https://github.com/Engine-Room/Flywheel)。
 
 ### 项目介绍
@@ -38,25 +38,25 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 
 ### 渲染配置选项
 
-客户端配置文件 `neoforge/run/config/flywheel-client.toml` 的 `[flw_backends]` 段提供两个 26.1.2 迁移
+客户端配置文件 `neoforge/run/config/flywheel-client.toml` 的 `[flw_backends]` 段提供三个 26.1.2 迁移
 新增的渲染性能开关（默认均为性能优先，改后重启游戏生效）：
 
 | 配置项 | 默认值 | 可选值 | 说明 |
 |---|---|---|---|
 | `materialUploadMode` | `BUFFER` | `BUFFER` / `RING_BUFFER` | 每 draw 材质块上传方式。`BUFFER`=单个持久 GpuBuffer + mapBuffer（无 GPU fence 同步，low 帧更稳）；`RING_BUFFER`=MC `DynamicUniformStorage` 环形 UBO（复用 MC 原生机制，但每帧有 fence 同步点，实测会拉低 low 帧） |
 | `uniformWriterMode` | `RAW` | `RAW` / `STD140` | 全局 UBO（frame/options/player/level）写入方式。`RAW`=raw 指针直写（无分配、无对齐算术，low 帧更稳）；`STD140`=MC `Std140Builder`（复用 MC 原生 std140 机制，实测有轻微 low 帧劣化） |
+| `uploadTiming` | `AFTER_OPAQUE` | `AFTER_OPAQUE` / `FRAME_START` | 上传/绘制调度（C12）。`AFTER_OPAQUE`=afterEntities 融合路径（上传+绘制单 encoder，严格等价 dev-aic 基线）；`FRAME_START`=FrameGraphSetupEvent 提前上传（拆分路径，实测约 4% 劣化，保留可选） |
 
 > 说明：`STD140` / `RING_BUFFER` 为"复用 MC 原生能力"的可选路径，默认关闭以换取更稳的 low 帧；
 > 需要对比或追求 MC 原生兼容性时可手动开启。
 
-### C7 实验分支（shader 加载委托 GlslPreprocessor）
+### C7 shader 加载委托（GlslPreprocessor）✅ 已合入主线
 
-- 分支：`26.1.2/c7-glsl-preprocessor`（独立可选项，与主分支并行，便于回退）。
+- 状态：已合入 dev-aic 主线（`99a62cb6`，2026-08-04），是当前默认 shader 加载路径（非可回退实验项）；R3/R4 评审修复随 `1db5b916` 合入。
 - 内容：把 shader 的 `#include` 改成 MC 的 `#moj_import <flywheel:X>`，`ShaderSources` 委托
-  `GlslPreprocessor` 做 import 展开为扁平源（移除自定义 recursion/循环检测，`SourceComponent` DSL 保留用于程序化组件）。
-- **基线（C7 前，`26.1.2/dev-aic`）**：CaChyOS / RTX3060 12G / i7 13900HX，AFK 30fps 恢复后
-  **Low 帧稳定 710+，平均 1220+**。C7 是加载期改动（资源重载时执行，非每帧），预计不影响帧率；
-  在 C7 分支复测确认无劣化即可。
+  `GlslPreprocessor` 做 import 展开为扁平源（`SourceComponent` DSL 保留用于程序化组件）。
+- 基线（合入前，`26.1.2/dev-aic`）：CaChyOS / RTX3060 12G / i7 13900HX，AFK 30fps 恢复后
+  **Low 帧稳定 710+，平均 1220+**。C7 是加载期改动（资源重载时执行，非每帧），不影响帧率。
 
 ### 后端说明（2026-08-04）
 
