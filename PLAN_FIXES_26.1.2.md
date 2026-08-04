@@ -37,6 +37,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 | 14 | C5 + indirect 后端清理 | ✅ 已完成（2026-08-04：instancing 纹理已 MC 原生；INDIRECT 指向 INSTANCING 保留 API 兼容；移除 indirect 后端（IndirectDrawManager/IndirectPrograms/OitFramebuffer）+ GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）+ GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码；DepthPyramid 保留静态方法。决策依据：官方实验性（配置仅 OFF/BATCHING/INSTANCING）+ 26.1.2 framegraph 下非功能性 + MC 自带优化使 INDIRECT 反而可能劣化，见第 14 行下注记） | 待提交 |
 | 15 | R5 非 Level 契约兜底（方案 B，接口保留） | 🔧 处理中（2026-08-04 方案已定：Level 走 C11 attachment、非 Level 恢复 `LevelAttached` 兜底，`get/getOrThrow/reset/resetAll` 双路径分叉；见第 12 节 R5） | 待实现 |
 | 16 | C10 OIT 接回（instancing 后端 OIT 材质裸 GL 四阶段渲染） | ✅ 已完成（2026-08-04：OitFramebuffer 恢复至 instancing 包 + 裸 GL 基础设施（VAO/texel/UBO/fog/TextureBinder/GlBufferAccessor）+ 四阶段编排；try/catch/finally 快照状态恢复 + oitDisabled 仅 OIT 降级；详见 C10_OIT_26.1.2.md；runClient OIT 运行验证遗留） | 9fd84151、57eb0322、da2f9234 |
+| 17 | crumbling 接回（instancing 后端破坏裂纹动画 RenderPipeline 委托） | ✅ 已完成（2026-08-04：FlwPipelines 条件声明 `_flw_crumblingTex` sampler；renderCrumbling 自建 RenderPass（doCrumblingSort→拍平→独立 crumblingMaterialBuffer 材质块 baseInstance=handle.index→单实例 drawIndexed）；帧级降级（失败跳过下帧重试，连续 120 帧失败禁用防刷屏，不击穿 fallback）；runClient 裂纹视觉验证遗留（testModelMod 无破坏动画载体，需实体方块破坏场景））。顺带修复 MeshPool.alloc：computeIfAbsent 命中已删 PooledMesh 崩溃（allDraws 空时 flush 提前 return 不清理 + 拆光后放置同模型触发，runClient 实测）——alloc 显式 get+isDeleted 重建 + processDeletions 按 key+value 删除防误删重建条目 | 待提交 |
 
 验证：`:common:test` 全绿；`:neoforge:runTest` + `:neoforge:runTestCompat` 双审计通过（Sodium/Iris 同载）；`:common:japicmpApi` 无新增不兼容（0/14 基线不变）。2026-08-04 对 76a1621..b75afcf8（C3/C6/C7/C11/C5 + 光照修复批次）做三视角代码评审，发现 #11/#13/#14 等交付项存在残留问题，见第 12 节，处理分支 `26.1.2/review-fixes`。**C9 进世界验证：绘制链路已通**（2026-08-03 runClient 实证：draws=1、instances=12、零编译错误、零 fallback，齿轮 visual 可渲染并旋转）；**光照质量缺陷已修复**（b8a6c8ef：26.1.2 BLOCK 顶点格式移除 NORMAL 导致法线读成垃圾，MeshEmitter 补自定义含 NORMAL 格式；57f28eb1：视角摇晃/传送门/晕眩乘进 GameRenderer 局部投影不再传参，捕获最终投影）——runClient 实测（Sodium/Iris 同载）`/flywheel debug shader diffuse/normals` 世界固定、视角摇晃无相对位移，“渲染正确”验收达成，见第 9 节。
 
@@ -74,7 +75,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
 
 **验证**：runClient 进世界 `draws=1 instancers=1 totalInstances=12`，零编译错误、零 fallback；盔甲架被齿轮 visual 替换并正常旋转（testModelMod 设计：`SimpleEntityVisualizer` 默认 `skipVanillaRender=true`，接管所有盔甲架为齿轮，属预期）；`:common:test` + 双审计全过。
 
-**遗留**：① ~~齿轮光照质量缺陷~~ **已修复**（b8a6c8ef：根因为 26.1.2 `DefaultVertexFormat.BLOCK` 移除 NORMAL 元素且 BufferBuilder 仅在 ENTITY 格式下写法线，`blockVerticesToMesh` 复制 31 字节把下一顶点 Position 读成法线——MeshEmitter 改用含 NORMAL 的自定义格式，布局与 NoOverlayVertexView 31B 前缀一致；顺带修复视角摇晃位移 57f28eb1：26.1.2 相机后处理乘进 GameRenderer 局部投影不再传参，捕获最终投影）。runClient 实测光照世界固定、无相对位移，C9“渲染正确”验收达成，交接文档已移除；② indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用，性能动机见第 11 节）——**已于 2026-08-04 移除**（非官方实验性后端，见落地表 #14）；③ ~~OIT/crumbling 未委托（C10 范围）~~ **OIT 已接回**（2026-08-04，见落地表 #16），crumbling 仍未委托（C9 范围外）。
+**遗留**：① ~~齿轮光照质量缺陷~~ **已修复**（b8a6c8ef：根因为 26.1.2 `DefaultVertexFormat.BLOCK` 移除 NORMAL 元素且 BufferBuilder 仅在 ENTITY 格式下写法线，`blockVerticesToMesh` 复制 31 字节把下一顶点 Position 读成法线——MeshEmitter 改用含 NORMAL 的自定义格式，布局与 NoOverlayVertexView 31B 前缀一致；顺带修复视角摇晃位移 57f28eb1：26.1.2 相机后处理乘进 GameRenderer 局部投影不再传参，捕获最终投影）。runClient 实测光照世界固定、无相对位移，C9“渲染正确”验收达成，交接文档已移除；② indirect 后端待迁移 RenderPipeline（当前 `supported=false` 禁用，性能动机见第 11 节）——**已于 2026-08-04 移除**（非官方实验性后端，见落地表 #14）；③ ~~OIT/crumbling 未委托（C10 范围）~~ **OIT 已接回**（2026-08-04，见落地表 #16）；**crumbling 已接回**（2026-08-04，RenderPipeline 委托，见落地表 #17）。
 
 ### 10. 齿轮/测试模型昼夜全亮修复（bufferModel 烘焙光照恒全亮）✅ 已完成
 
@@ -214,7 +215,7 @@ MC 26.1.2 的 blaze3d 是一套完整的声明式 GPU 抽象（GpuDevice/Command
    - ⚠️ **阻断**：CPU 侧 `InstancedInstancer.instanceStride = align16(byteSize)` vs shader 侧 `byteSize`，RED8I 无对齐要求，instance≥1 数据错位
 6. ✅ **顶点/索引**：MeshPool/IndexPool 增 GpuBuffer 副本（GL 路径保留，indirect 共用）
    - ⚠️ **阻断**：全部 7 处 `createBuffer` 缺 `USAGE_COPY_DST`（MC `GlCommandEncoder.writeToBuffer` 无条件校验 usage&8）
-7. ✅ **绘制**：InstancedDrawManager.render → RenderPass（createRenderPass/bindDefaultUniforms/setVertexBuffer/setIndexBuffer/drawIndexed）；OIT/crumbling 未委托（C10 范围）跳过并记日志（**注：OIT 已于 2026-08-04 接回，见落地表 #16**）
+7. ✅ **绘制**：InstancedDrawManager.render → RenderPass（createRenderPass/bindDefaultUniforms/setVertexBuffer/setIndexBuffer/drawIndexed）；OIT/crumbling 当时未委托（C10 范围）跳过并记日志——**均已接回**（OIT 裸 GL 见落地表 #16；crumbling RenderPipeline 委托见落地表 #17）
    - ⚠️ **阻断**：`Uniforms.bindToPass(pass, encoder)` 在 RenderPass 内调用 `encoder.writeToBuffer` → MC 禁止 pass 内 writeToBuffer
 8. ✅ **UBO**：UniformBuffer.uploadGpu + Uniforms.bindToPass（GpuBuffer + setUniform；fog 由 MC bindDefaultUniforms 的 Fog 块覆盖）；C3 完整委托（DynamicUniforms）留待铺开阶段
 
