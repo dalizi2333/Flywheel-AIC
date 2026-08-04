@@ -114,6 +114,7 @@ public class NeoForgeFlwConfig implements FlwConfig {
 		public final ModConfigSpec.EnumValue<LightSmoothness> lightSmoothness;
 		public final ModConfigSpec.EnumValue<BackendConfig.MaterialUploadMode> materialUploadMode;
 		public final ModConfigSpec.EnumValue<BackendConfig.UniformWriterMode> uniformWriterMode;
+		public final ModConfigSpec.EnumValue<BackendConfig.UploadTiming> uploadTiming;
 
 		public NeoForgeBackendConfig(ModConfigSpec.Builder builder) {
 			lightSmoothness = builder.comment("How smooth Flywheel's shader-based lighting should be. May have a large performance impact.")
@@ -124,6 +125,9 @@ public class NeoForgeFlwConfig implements FlwConfig {
 
 			uniformWriterMode = builder.comment("How global UBOs are written. RAW = raw pointer writes (no allocation, no alignment arithmetic, better low-frame time, default). STD140 = MC Std140Builder (reuses MC native std140 mechanism, small per-frame overhead).")
 					.defineEnum("uniformWriterMode", BackendConfig.UniformWriterMode.RAW);
+
+			uploadTiming = builder.comment("When instance data is uploaded. AFTER_OPAQUE = upload+draw together in AfterOpaqueFeatures (default, avoids ~4% fps drop). FRAME_START = upload before frame.execute (C12, uploads instance data early).")
+					.defineEnum("uploadTiming", BackendConfig.UploadTiming.AFTER_OPAQUE);
 		}
 
 		@Override
@@ -139,6 +143,11 @@ public class NeoForgeFlwConfig implements FlwConfig {
 		@Override
 		public BackendConfig.UniformWriterMode uniformWriterMode() {
 			return uniformWriterMode.get();
+		}
+
+		@Override
+		public BackendConfig.UploadTiming uploadTiming() {
+			return uploadTiming.get();
 		}
 	}
 }
