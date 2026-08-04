@@ -14,6 +14,8 @@ import dev.engine_room.flywheel.api.instance.Instance;
 import dev.engine_room.flywheel.api.instance.InstanceWriter;
 import dev.engine_room.flywheel.backend.engine.BaseInstancer;
 import dev.engine_room.flywheel.backend.engine.InstancerKey;
+import dev.engine_room.flywheel.backend.gl.TextureBuffer;
+import dev.engine_room.flywheel.backend.mixin.GlBufferAccessor;
 
 public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 	private final int instanceStride;
@@ -180,5 +182,16 @@ public class InstancedInstancer<I extends Instance> extends BaseInstancer<I> {
 	@Nullable
 	public GpuBuffer vbo() {
 		return vbo;
+	}
+
+	/**
+	 * C10: 裸 GL OIT 路径的实例 texel 绑定（glBindTexture + glTexBuffer，句柄每帧解析）。
+	 * RenderPipeline 委托路径经 {@link #vbo()} + setUniform，不经此方法。
+	 */
+	public void bind(TextureBuffer buffer) {
+		if (vbo == null) {
+			return;
+		}
+		buffer.bind(((GlBufferAccessor) vbo).flywheel$handle());
 	}
 }

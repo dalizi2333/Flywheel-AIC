@@ -33,6 +33,19 @@ public final class Uniforms {
 	}
 
 	/**
+	 * C10: 裸 GL OIT 路径的 UBO 绑定（glBindBufferBase 绑 frame/options/player/level 到 0/2/3/4）。
+	 * 需在 {@link #uploadAll} 之后调用（各 buffer 的 gpuBuffer 已就绪）；fog 数据来自 MC
+	 * FogRenderer（GpuBufferSlice），每帧重新绑定。RenderPipeline 委托路径经 {@link #bindToPass}，不经此方法。
+	 */
+	public static void bindAll() {
+		for (UniformBuffer buffer : ALL_BUFFERS) {
+			buffer.bind();
+		}
+		// fog 数据来自 MC FogRenderer（GPU 侧 GpuBufferSlice），每帧重新绑定
+		FogUniforms.update();
+	}
+
+	/**
 	 * 26.1.2 C 组: RenderPipeline 委托路径的 UBO 上传。
 	 * 必须在 encoder.createRenderPass() 之前调用（MC 禁止 pass 内 writeToBuffer）。
 	 * fog 由 RenderSystem.bindDefaultUniforms 的 Fog 块覆盖（同名同布局）。

@@ -1,0 +1,373 @@
+package dev.engine_room.flywheel.backend.engine.instancing;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL46;
+
+import com.mojang.blaze3d.opengl.DirectStateAccess;
+import com.mojang.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.opengl.GlTexture;
+import com.mojang.blaze3d.opengl.GlTextureView;
+import com.mojang.blaze3d.pipeline.ColorTargetState;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.GpuDevice;
+import com.mojang.blaze3d.systems.RenderSystem;
+
+import dev.engine_room.flywheel.backend.NoiseTextures;
+import dev.engine_room.flywheel.backend.Samplers;
+import dev.engine_room.flywheel.backend.compile.OitPrograms;
+import dev.engine_room.flywheel.backend.gl.GlCompat;
+import dev.engine_room.flywheel.backend.gl.GlTextureUnit;
+import net.minecraft.client.Minecraft;
+
+public class OitFramebuffer {
+	public static final float[] CLEAR_TO_ZERO = {0, 0, 0, 0};
+	public static final int[] DEPTH_RANGE_DRAW_BUFFERS = {GL46.GL_COLOR_ATTACHMENT0};
+	public static final int[] RENDER_TRANSMITTANCE_DRAW_BUFFERS = {GL46.GL_COLOR_ATTACHMENT1, GL46.GL_COLOR_ATTACHMENT2, GL46.GL_COLOR_ATTACHMENT3, GL46.GL_COLOR_ATTACHMENT4};
+	public static final int[] ACCUMULATE_DRAW_BUFFERS = {GL46.GL_COLOR_ATTACHMENT5};
+	public static final int[] DEPTH_ONLY_DRAW_BUFFERS = {};
+
+	private final OitPrograms programs;
+	private final int vao;
+
+	public int fbo = -1;
+	public int depthBounds = -1;
+	public int coefficients = -1;
+	public int accumulate = -1;
+
+	private int lastWidth = -1;
+	private int lastHeight = -1;
+
+	public OitFramebuffer(OitPrograms programs) {
+		this.programs = programs;
+		if (GlCompat.SUPPORTS_DSA) {
+			vao = GL46.glCreateVertexArrays();
+		} else {
+			vao = GL32.glGenVertexArrays();
+		}
+	}
+
+	/**
+	 * Set up the framebuffer.
+	 */
+	public void prepare() {
+		RenderTarget renderTarget;
+
+		if (Minecraft.useShaderTransparency()) {
+			renderTarget = Minecraft.getInstance().levelRenderer.getItemEntityTarget();
+			if (renderTarget == null) {
+				// 26.1.2: itemEntity target 可能尚在重建（分辨率/资源重载窗口），回退主目标（与 DrawManager.renderTargetForFrame 一致）
+				renderTarget = Minecraft.getInstance()
+						.getMainRenderTarget();
+			} else {
+				renderTarget.copyDepthFrom(Minecraft.getInstance()
+						.getMainRenderTarget());
+			}
+		} else {
+			renderTarget = Minecraft.getInstance()
+					.getMainRenderTarget();
+		}
+
+		maybeResizeFBO(renderTarget.width, renderTarget.height);
+
+		Samplers.COEFFICIENTS.makeActive();
+		// Bind zero to render system to make sure we clear their internal state
+		GlStateManager._bindTexture(0);
+		GL32.glBindTexture(GL32.GL_TEXTURE_2D_ARRAY, coefficients);
+
+		Samplers.DEPTH_RANGE.makeActive();
+		GlStateManager._bindTexture(depthBounds);
+
+		Samplers.NOISE.makeActive();
+		GlStateManager._bindTexture(((GlTexture) NoiseTextures.getBlueNoise()
+				.getTexture()).glId());
+
+		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, fbo);
+		GL32.glFramebufferTexture(GL32.GL_FRAMEBUFFER, GL32.GL_DEPTH_ATTACHMENT, ((GlTextureView) renderTarget.getDepthTextureView()).texture().glId(), 0);
+	}
+
+	/**
+	 * Render out the min and max depth per fragment.
+	 */
+	public void depthRange() {
+		// No depth writes, but we'll still use the depth test.
+		GlStateManager._depthMask(false);
+		GlStateManager._colorMask(ColorTargetState.WRITE_ALL);
+		GlStateManager._enableBlend();
+		GlStateManager._blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE);
+		GL14.glBlendEquation(GL14.GL_MAX);
+
+		var far = Minecraft.getInstance().gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.depthFar;
+
+		if (GlCompat.SUPPORTS_DSA) {
+			GL46.glNamedFramebufferDrawBuffers(fbo, DEPTH_RANGE_DRAW_BUFFERS);
+			GL46.glClearNamedFramebufferfv(fbo, GL46.GL_COLOR, 0, new float[]{-far, -far, 0, 0});
+		} else {
+			GL32.glDrawBuffers(DEPTH_RANGE_DRAW_BUFFERS);
+			GL11.glClearColor(-far, -far, 0, 0);
+			GlStateManager._clear(GL32.GL_COLOR_BUFFER_BIT);
+		}
+	}
+
+	/**
+	 * Generate the coefficients to the transmittance function.
+	 */
+	public void renderTransmittance() {
+		// No depth writes, but we'll still use the depth test
+		GlStateManager._depthMask(false);
+		GlStateManager._colorMask(ColorTargetState.WRITE_ALL);
+		GlStateManager._enableBlend();
+		GlStateManager._blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE);
+		GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+
+		if (GlCompat.SUPPORTS_DSA) {
+			GL46.glNamedFramebufferDrawBuffers(fbo, RENDER_TRANSMITTANCE_DRAW_BUFFERS);
+
+			GL46.glClearNamedFramebufferfv(fbo, GL46.GL_COLOR, 0, CLEAR_TO_ZERO);
+			GL46.glClearNamedFramebufferfv(fbo, GL46.GL_COLOR, 1, CLEAR_TO_ZERO);
+			GL46.glClearNamedFramebufferfv(fbo, GL46.GL_COLOR, 2, CLEAR_TO_ZERO);
+			GL46.glClearNamedFramebufferfv(fbo, GL46.GL_COLOR, 3, CLEAR_TO_ZERO);
+		} else {
+			GL32.glDrawBuffers(RENDER_TRANSMITTANCE_DRAW_BUFFERS);
+			GL11.glClearColor(0, 0, 0, 0);
+			GlStateManager._clear(GL32.GL_COLOR_BUFFER_BIT);
+		}
+	}
+
+	/**
+	 * If any fragment has its transmittance fall off to zero, search the transmittance
+	 * function to determine at what depth that occurs and write out to the depth buffer.
+	 */
+	public void renderDepthFromTransmittance() {
+		// Only write to depth, not color.
+		GlStateManager._depthMask(true);
+		GlStateManager._colorMask(ColorTargetState.WRITE_NONE);
+		GlStateManager._disableBlend();
+		GlStateManager._depthFunc(GL32.GL_ALWAYS);
+
+		if (GlCompat.SUPPORTS_DSA) {
+			GL46.glNamedFramebufferDrawBuffers(fbo, DEPTH_ONLY_DRAW_BUFFERS);
+		} else {
+			GL32.glDrawBuffers(DEPTH_ONLY_DRAW_BUFFERS);
+		}
+
+		programs.getOitDepthProgram()
+				.bind();
+
+		drawFullscreenQuad();
+	}
+
+	/**
+	 * Sample the transmittance function and accumulate.
+	 */
+	public void accumulate() {
+		// No depth writes, but we'll still use the depth test
+		GlStateManager._depthMask(false);
+		GlStateManager._colorMask(ColorTargetState.WRITE_ALL);
+		GlStateManager._enableBlend();
+		GlStateManager._blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE);
+		GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+
+		if (GlCompat.SUPPORTS_DSA) {
+			GL46.glNamedFramebufferDrawBuffers(fbo, ACCUMULATE_DRAW_BUFFERS);
+
+			GL46.glClearNamedFramebufferfv(fbo, GL46.GL_COLOR, 0, CLEAR_TO_ZERO);
+		} else {
+			GL32.glDrawBuffers(ACCUMULATE_DRAW_BUFFERS);
+			GL11.glClearColor(0, 0, 0, 0);
+			GlStateManager._clear(GL32.GL_COLOR_BUFFER_BIT);
+		}
+	}
+
+	/**
+	 * Composite the accumulated luminance onto the main framebuffer.
+	 */
+	public void composite() {
+		RenderTarget compositeTarget;
+		if (Minecraft.useShaderTransparency()) {
+			compositeTarget = Minecraft.getInstance().levelRenderer.getItemEntityTarget();
+			if (compositeTarget == null) {
+				// 与 prepare() 一致：itemEntity target 重建窗口回退主目标
+				compositeTarget = Minecraft.getInstance().getMainRenderTarget();
+			}
+		} else {
+			compositeTarget = Minecraft.getInstance().getMainRenderTarget();
+		}
+
+		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, targetFbo(compositeTarget));
+
+		// The composite shader writes out the closest depth to gl_FragDepth.
+		// depthMask = true: OIT stuff renders on top of other transparent stuff.
+		// depthMask = false: other transparent stuff renders on top of OIT stuff.
+		// If Neo gets wavelet OIT we can use their hooks to be correct with everything.
+		GlStateManager._depthMask(true);
+		GlStateManager._colorMask(ColorTargetState.WRITE_ALL);
+		GlStateManager._enableBlend();
+
+		// We rely on the blend func to achieve:
+		// final color = (1 - transmittance_total) * sum(color_f * alpha_f * transmittance_f) / sum(alpha_f * transmittance_f)
+		//                      + color_dst * transmittance_total
+		//
+		// Though note that the alpha value we emit in the fragment shader is actually (1. - transmittance_total).
+		// The extra inversion step is so we can have a sane alpha value written out for the fabulous blit shader to consume.
+		GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+		GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+		GlStateManager._depthFunc(GL32.GL_ALWAYS);
+
+		GlTextureUnit.T0.makeActive();
+		GlStateManager._bindTexture(accumulate);
+
+		programs.getOitCompositeProgram()
+				.bind();
+
+		drawFullscreenQuad();
+
+		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, targetFbo(Minecraft.getInstance().getMainRenderTarget()));
+	}
+
+	/**
+	 * 26.1.2: RenderTarget 不再暴露 FBO id，通过 GlTextureView.getFbo 获取。
+	 * 26.1.2 的 GpuDevice 是 wrapper 类（持有 GpuDeviceBackend backend），DirectStateAccess
+	 * 在 backend 实现 GlDevice（package-private）上，需两级反射（惰性缓存 Field/Method + setAccessible）。
+	 */
+	private static Field backendField;
+	private static Method directStateAccess;
+
+	private static DirectStateAccess directStateAccess() {
+		try {
+			if (backendField == null) {
+				backendField = GpuDevice.class.getDeclaredField("backend");
+				backendField.setAccessible(true);
+
+				var backend = backendField.get(RenderSystem.getDevice());
+				directStateAccess = backend.getClass()
+						.getDeclaredMethod("directStateAccess");
+				directStateAccess.setAccessible(true);
+			}
+			return (DirectStateAccess) directStateAccess.invoke(backendField.get(RenderSystem.getDevice()));
+		} catch (ReflectiveOperationException e) {
+			throw new RuntimeException("Failed to access DirectStateAccess", e);
+		}
+	}
+
+	private static int targetFbo(RenderTarget target) {
+		return ((GlTextureView) target.getColorTextureView()).getFbo(directStateAccess(), target.getDepthTexture());
+	}
+
+	/**
+	 * C10: 把 MC RenderTarget 绑回 GL_FRAMEBUFFER（OIT 段异常路径状态恢复用）。
+	 */
+	public static void bindRenderTarget(RenderTarget target) {
+		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, targetFbo(target));
+	}
+
+	public void delete() {
+		deleteTextures();
+		GL32.glDeleteVertexArrays(vao);
+	}
+
+	private void drawFullscreenQuad() {
+		// Empty VAO, the actual full screen triangle is generated in the vertex shader
+		GlStateManager._glBindVertexArray(vao);
+
+		GL32.glDrawArrays(GL32.GL_TRIANGLES, 0, 3);
+	}
+
+	private void deleteTextures() {
+		if (depthBounds != -1) {
+			GL32.glDeleteTextures(depthBounds);
+		}
+		if (coefficients != -1) {
+			GL32.glDeleteTextures(coefficients);
+		}
+		if (accumulate != -1) {
+			GL32.glDeleteTextures(accumulate);
+		}
+		if (fbo != -1) {
+			GL32.glDeleteFramebuffers(fbo);
+		}
+
+		// We sometimes get the same texture ID back when creating new textures,
+		// so bind zero to clear the GlStateManager
+		Samplers.COEFFICIENTS.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.DEPTH_RANGE.makeActive();
+		GlStateManager._bindTexture(0);
+	}
+
+	private void maybeResizeFBO(int width, int height) {
+		if (lastWidth == width && lastHeight == height) {
+			return;
+		}
+
+		lastWidth = width;
+		lastHeight = height;
+
+		deleteTextures();
+
+		if (GlCompat.SUPPORTS_DSA) {
+			fbo = GL46.glCreateFramebuffers();
+
+			depthBounds = GL46.glCreateTextures(GL46.GL_TEXTURE_2D);
+			coefficients = GL46.glCreateTextures(GL46.GL_TEXTURE_2D_ARRAY);
+			accumulate = GL46.glCreateTextures(GL46.GL_TEXTURE_2D);
+
+			GL46.glTextureStorage2D(depthBounds, 1, GL32.GL_RG32F, width, height);
+			GL46.glTextureStorage3D(coefficients, 1, GL32.GL_RGBA16F, width, height, 4);
+			GL46.glTextureStorage2D(accumulate, 1, GL32.GL_RGBA16F, width, height);
+
+			GL46.glNamedFramebufferTexture(fbo, GL32.GL_COLOR_ATTACHMENT0, depthBounds, 0);
+			GL46.glNamedFramebufferTextureLayer(fbo, GL32.GL_COLOR_ATTACHMENT1, coefficients, 0, 0);
+			GL46.glNamedFramebufferTextureLayer(fbo, GL32.GL_COLOR_ATTACHMENT2, coefficients, 0, 1);
+			GL46.glNamedFramebufferTextureLayer(fbo, GL32.GL_COLOR_ATTACHMENT3, coefficients, 0, 2);
+			GL46.glNamedFramebufferTextureLayer(fbo, GL32.GL_COLOR_ATTACHMENT4, coefficients, 0, 3);
+			GL46.glNamedFramebufferTexture(fbo, GL32.GL_COLOR_ATTACHMENT5, accumulate, 0);
+		} else {
+			fbo = GL46.glGenFramebuffers();
+
+			depthBounds = GL32.glGenTextures();
+			coefficients = GL32.glGenTextures();
+			accumulate = GL32.glGenTextures();
+
+			GlTextureUnit.T0.makeActive();
+			GlStateManager._bindTexture(0);
+
+			GL32.glBindTexture(GL32.GL_TEXTURE_2D, depthBounds);
+			GL32.glTexImage2D(GL32.GL_TEXTURE_2D, 0, GL32.GL_RG32F, width, height, 0, GL46.GL_RGBA, GL46.GL_BYTE, 0);
+
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_MIN_FILTER, GL32.GL_NEAREST);
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_MAG_FILTER, GL32.GL_NEAREST);
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_WRAP_S, GL32.GL_CLAMP_TO_EDGE);
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_WRAP_T, GL32.GL_CLAMP_TO_EDGE);
+
+			GL32.glBindTexture(GL32.GL_TEXTURE_2D_ARRAY, coefficients);
+			GL32.glTexImage3D(GL32.GL_TEXTURE_2D_ARRAY, 0, GL32.GL_RGBA16F, width, height, 4, 0, GL46.GL_RGBA, GL46.GL_BYTE, 0);
+
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D_ARRAY, GL32.GL_TEXTURE_MIN_FILTER, GL32.GL_NEAREST);
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D_ARRAY, GL32.GL_TEXTURE_MAG_FILTER, GL32.GL_NEAREST);
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D_ARRAY, GL32.GL_TEXTURE_WRAP_S, GL32.GL_CLAMP_TO_EDGE);
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D_ARRAY, GL32.GL_TEXTURE_WRAP_T, GL32.GL_CLAMP_TO_EDGE);
+
+			GL32.glBindTexture(GL32.GL_TEXTURE_2D, accumulate);
+			GL32.glTexImage2D(GL32.GL_TEXTURE_2D, 0, GL32.GL_RGBA16F, width, height, 0, GL46.GL_RGBA, GL46.GL_BYTE, 0);
+
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_MIN_FILTER, GL32.GL_NEAREST);
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_MAG_FILTER, GL32.GL_NEAREST);
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_WRAP_S, GL32.GL_CLAMP_TO_EDGE);
+			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_WRAP_T, GL32.GL_CLAMP_TO_EDGE);
+
+			GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, fbo);
+
+			GL46.glFramebufferTexture(GL32.GL_FRAMEBUFFER, GL32.GL_COLOR_ATTACHMENT0, depthBounds, 0);
+			GL46.glFramebufferTextureLayer(GL32.GL_FRAMEBUFFER, GL32.GL_COLOR_ATTACHMENT1, coefficients, 0, 0);
+			GL46.glFramebufferTextureLayer(GL32.GL_FRAMEBUFFER, GL32.GL_COLOR_ATTACHMENT2, coefficients, 0, 1);
+			GL46.glFramebufferTextureLayer(GL32.GL_FRAMEBUFFER, GL32.GL_COLOR_ATTACHMENT3, coefficients, 0, 2);
+			GL46.glFramebufferTextureLayer(GL32.GL_FRAMEBUFFER, GL32.GL_COLOR_ATTACHMENT4, coefficients, 0, 3);
+			GL46.glFramebufferTexture(GL32.GL_FRAMEBUFFER, GL32.GL_COLOR_ATTACHMENT5, accumulate, 0);
+		}
+	}
+}

@@ -62,7 +62,7 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 
 - **INSTANCING** 是唯一活跃后端（GPU 实例化，已委托 MC RenderPipeline）。
 - **INDIRECT**（compute cull + glDrawElementsIndirect）在 26.1.2 framegraph 下非功能性（raw GL 无法绑定渲染目标），已移除其专属代码；`flywheel:indirect` 注册项保留作 **API 兼容，实际指向 INSTANCING**。
-- 顺带清理了 indirect 死后端遗留的 GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）、GlVertexArray/GlFence/GlPrimitive/GlTexture/TextureBuffer/GlException/GlError 死代码。
+- 顺带清理了 indirect 死后端遗留的 GlBuffer 并行缓冲（MeshPool/IndexPool vbo/ebo）、GlFence/GlPrimitive/GlTexture/GlException/GlError 死代码；**GlVertexArray / TextureBuffer 已按 C10 部分恢复**（仅 OIT 裸 GL 段使用，见下节）。
 
 **为什么移除 INDIRECT（决策依据）**：
 
@@ -70,6 +70,11 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 2. **26.1.2 下非功能性**：MC 26.1.2 渲染走 framegraph（RenderPass 体系），INDIRECT 依赖 raw GL（SSBO + glDrawElementsIndirect）无法把渲染目标挂进 RenderPass，迁移到可用状态接近重写（接口变动导致部分取值也变得麻烦）。
 3. **Minecraft 自带优化使 INDIRECT 反而可能劣化**：26.1.2 的 GpuDevice/framegraph 是完整的声明式 GPU 抽象，自带大量优化；对比已委托 RenderPipeline 的 INSTANCING，INDIRECT 的 raw GL 优势几乎不剩，迁移成本高、收益不确定——甚至可能更慢。
 4. **本分支是非官方分支**：INDIRECT 保留与否不影响 AIC 的功能与性能验收，移除是合理取舍；真需要 INDIRECT 可等官方完成 26.1.2 迁移后的决策，届时从官方分支跟进。
+
+### C10 OIT 说明（2026-08-04）
+
+- **OIT 材质（`Transparency.ORDER_INDEPENDENT`）仍靠自研裸 GL**：26.1.2 的 `TextureFormat` 仅 6 种、无 RGBA16F/R32F，OIT 四阶段 MRT 与 `blend MAX` 在 RenderPipeline 中无法表达，故 C10 以裸 GL 段接回（OitFramebuffer 浮点 MRT + 自研 VAO/texel 绑定 + `GlBufferAccessor` 取 MC `GpuBuffer` 原始句柄）。这是委托原则的**计划内硬墙例外**：实例/光照/材质/编译等数据通路均已委托 MC，仅绘制阶段状态切换层自研，且失败时仅 OIT 降级、不影响非 OIT 委托路径。
+- **维护预期**：本临时分支使命结束后**不会积极维护**该自研裸 GL 段；若未来 NeoForge 通过 `@NonExhaustiveEnum` 扩展 `TextureFormat` 浮点格式（官方预留机制），OIT 纹理创建与 composite 后处理可局部接回 RenderPipeline，届时 C10 应能**整体委托原生能力**——需维护时从本分支跟进即可。
 
 ### 使用 Qoder 打开项目
 

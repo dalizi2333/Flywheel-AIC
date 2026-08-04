@@ -7,7 +7,10 @@ import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 
+import dev.engine_room.flywheel.backend.Samplers;
 import dev.engine_room.flywheel.backend.engine.LightStorage;
+import dev.engine_room.flywheel.backend.gl.TextureBuffer;
+import dev.engine_room.flywheel.backend.mixin.GlBufferAccessor;
 import dev.engine_room.flywheel.lib.memory.MemoryBlock;
 
 /**
@@ -20,8 +23,13 @@ public class InstancedLight {
 	private GpuBuffer lut;
 	@Nullable
 	private GpuBuffer sections;
+	/** C10: 裸 GL OIT 路径的 texel 绑定纹理（RenderPipeline 委托路径经 setUniform，不经此类）。 */
+	private final TextureBuffer lutTexture;
+	private final TextureBuffer sectionsTexture;
 
 	public InstancedLight() {
+		lutTexture = new TextureBuffer();
+		sectionsTexture = new TextureBuffer();
 	}
 
 	@Nullable
@@ -32,6 +40,20 @@ public class InstancedLight {
 	@Nullable
 	public GpuBuffer sections() {
 		return sections;
+	}
+
+	/**
+	 * C10: 裸 GL OIT 路径的光照 texel 绑定（T5/T6，句柄每帧解析，适配 lut/sections 重建）。
+	 */
+	public void bind() {
+		if (lut != null) {
+			Samplers.LIGHT_LUT.makeActive();
+			lutTexture.bind(((GlBufferAccessor) lut).flywheel$handle());
+		}
+		if (sections != null) {
+			Samplers.LIGHT_SECTIONS.makeActive();
+			sectionsTexture.bind(((GlBufferAccessor) sections).flywheel$handle());
+		}
 	}
 
 	public void flush(LightStorage light, CommandEncoder encoder) {
@@ -103,5 +125,7 @@ public class InstancedLight {
 			sections.close();
 			sections = null;
 		}
+		lutTexture.delete();
+		sectionsTexture.delete();
 	}
 }
