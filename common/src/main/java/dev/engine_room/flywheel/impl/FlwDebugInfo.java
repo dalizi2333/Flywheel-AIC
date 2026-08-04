@@ -71,8 +71,8 @@ public final class FlwDebugInfo {
 				.append(Component.literal("\n\nClick to open an issue on GitHub")
 						.withStyle(Style.EMPTY.withUnderlined(true)
 								.withColor(ChatFormatting.BLUE)
-								.withClickEvent(new ClickEvent.OpenUrl(java.net.URI.create("https://github.com/Engine-Room/Flywheel/issues")))
-								.withHoverEvent(new HoverEvent.ShowText(Component.literal("Opens URL:\nhttps://github.com/Engine-Room/Flywheel/issues")))));
+								.withClickEvent(new ClickEvent.OpenUrl(java.net.URI.create("https://github.com/dalizi2333/Flywheel-AIC/issues")))
+								.withHoverEvent(new HoverEvent.ShowText(Component.literal("Opens URL:\nhttps://github.com/dalizi2333/Flywheel-AIC/issues")))));
 
 	}
 
