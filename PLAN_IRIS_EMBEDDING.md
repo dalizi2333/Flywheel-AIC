@@ -49,11 +49,14 @@
   - `ShaderPackMixin`：解析 colorwheel.properties（首发只解析 OIT 键存 holder，P3 消费）
 - 验证：runTest（无 Iris）确认 mixin 未注入且审计通过；runTestCompat（有 Iris 无 pack）确认注入正常
 
-### S3 — 嵌入点契约与顶点布局
+### S3 — 嵌入点契约与顶点布局（✅ 已完成，EmbedProgram 随 S2 提前落地）
 
-- `common/src/backend/java/dev/engine_room/flywheel/backend/iris/EmbedProgram.java`（枚举，对照 Colorwheel `shaderpack/ClrwlProgramId.java` L12-23）：11 个 program（6 gbuffers + 5 shadow），**契约字符串 1:1 保留**（`clrwl_gbuffers`/`clrwl_gbuffers_additive`/`clrwl_gbuffers_glint`/`clrwl_gbuffers_lightning`/`clrwl_gbuffers_translucent`/`clrwl_gbuffers_damagedblock` + SHADOW 系列），带 base 链（TRANSLUCENT→GBUFFERS）+ Iris `ProgramId` fallback 链（Terrain/Water/ArmorGlint/DamagedBlock/Shadow）+ afterTranslucent/shadow blend OFF 标志 + `fromTransparency(Transparency, isShadow)`（ORDER_INDEPENDENT 暂并入 TRANSLUCENT）
-- `common/src/backend/java/dev/engine_room/flywheel/backend/iris/IrisVertex.java`（对照 Colorwheel `engine/ClrwlVertex.java` L16-28）：10 项布局 position/color/tex/light/normal + entity(SHORT2)/midTexCoord(FLOAT2)/tangent(BYTE4)/midBlock(BYTE4) + overlay(SHORT2 尾置) + `IrisVertexView` + 布局 shader `assets/flywheel/flywheel/internal/iris/vertex_input.vert`（attribute 位置：_flw_aPos(0)…_flw_aNormal(5)、_clrwl_aEntity(6)、_clrwl_aMidTexCoord(7)、_clrwl_aTangent(8)、_clrwl_aMidBlock(9)、_flw_aOverlay(10)）
-- `common/src/backend/java/dev/engine_room/flywheel/backend/engine/iris/IrisMeshPool.java`（对照 Colorwheel `engine/ClrwlMeshPool.java`）：用 IrisVertex 布局，上传时计算 tangent/midUV/meshCenter（Iris NormalHelper，compileOnly 可用）；保留 AIC MeshPool 的 dirty 全量重排 + IndexPool 逻辑；VBO 双路径（GpuBuffer + 裸 GL bind，AIC MeshPool L86-179 已有先例）
+- ✅ `common/src/backend/java/dev/engine_room/flywheel/backend/iris/EmbedProgram.java`：11 个 program（6 gbuffers + 5 shadow），**契约字符串 1:1 保留**（`clrwl_gbuffers`/`clrwl_gbuffers_additive`/`clrwl_gbuffers_glint`/`clrwl_gbuffers_lightning`/`clrwl_gbuffers_translucent`/`clrwl_gbuffers_damagedblock` + SHADOW 系列），带 base 链（TRANSLUCENT→GBUFFERS）+ Iris `ProgramId` fallback 链（Terrain/Water/ArmorGlint/DamagedBlock/Shadow）+ afterTranslucent 标志 + `fromTransparency(Transparency, isShadow)`（ORDER_INDEPENDENT 暂并入 TRANSLUCENT）
+- ✅ `common/src/backend/java/dev/engine_room/flywheel/backend/iris/IrisVertex.java` + `IrisVertexView.java`：10 项布局 position/color/tex/light/normal + entity(SHORT2)/midTexCoord(FLOAT2)/tangent(BYTE4)/midBlock(BYTE4) + overlay(SHORT2 尾置)；**字段偏移在静态初始化时从 LAYOUT 动态解析**（不手写魔法数）
+- ✅ 布局 shader `assets/flywheel/flywheel/internal/iris/vertex_input.vert`（clrwl_vertex* 全局变量名是嵌入点契约，不得改名）
+- ✅ `common/src/backend/java/dev/engine_room/flywheel/backend/engine/iris/IrisMeshPool.java`：基于 AIC MeshPool 改造（GpuBuffer 双路径/IndexPool/ReferenceCounted/draw），上传时计算 meshCenter + tangent/midTexCoord（QuadMesh 用 Iris NormalHelper 真算，IrisVertexFormats.TERRAIN 源只 patchMidUVCoords 防退化三角形）
+- ✅ 布局契约单测 `common/src/test/.../iris/IrisVertexLayoutTest.java`：STRIDE=56、offset 断言（midTexCoord@36）——**Colorwheel 手写 VertexView 的 midU/midV 偏移（38/40）与 LayoutBuilder 实际结果（36）不符，本实现动态解析规避该 bug**
+- ⚠️ attribute location 编号修正：计划原文“(_flw_aPos(0)…_flw_aNormal(5)…_flw_aOverlay(10))”编号自相矛盾（11 个）；实际按 vertex_input.vert 的 in 声明顺序为 0-9（基础 5 项 0-4 + clrwl 扩展 4 项 5-8 + overlay 9）
 
 ### S4 — 着色器编译管线（核心技术风险，尽早打通 mellow 单程序编译）
 
