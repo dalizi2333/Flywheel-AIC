@@ -14,6 +14,7 @@ repowiki:
     - text: "【兼容性描述】兼容层只描述 Sodium 与 Iris；Embeddium 不兼容、不得出现在兼容性清单中；gradle.properties 版本管理描述不含 Fabric/Embeddium。"
     - text: "工作区已从官方基线整理：删除 fabric/、vanillinFabric/、vanillinNeoForge/、common/src/vanillin/ 及对应构建配置。迁移步骤按序：明确目标 → 切换工具链（Loom→ModDev）→ 依赖配置 → 接口迁移 → 运行验证。"
     - text: "迁移必须避免的坑（来自 GLM5.2/Qwen3.8 迁移审查）：MinecraftMixin lambda 注入序号在 26.1.2 变为 lambda$new$4/lambda$reloadResourcePacks$0；缓冲路径须设置 QuadInstance 光照；fogShape 无数据源保持 SPHERE；实体跳过需在 extractVisibleEntities 阶段拦截。详见 MIGRATION_26.1.2.md。"
+    - text: "【零提及约束】Wiki 任何页面不得出现关于 Fabric 的内容：包括 Fabric 平台功能/模块描述、『Fabric 兼容性』说明、『fabric 目录已删除』等历史记录、『不支持 Fabric』『Fabric 待实现』等否定/展望式提及——Fabric 一词不得出现在任何页面正文中；平台相关章节一律只写 NeoForge。"
   documents:
     - title: "26.1.2 迁移目标"
       goal: "记录 Flywheel-AIC 临时分支的迁移目标、范围决策、工作区整理与迁移步骤计划，作为后续迁移工作的唯一权威依据。"
@@ -29,3 +30,4 @@ knowledgecard:
     - text: "迁移目标（用户拍板）：MC 26.1.2 + NeoForge 仅、Sodium/Iris 兼容（完整仓库测试）、无 Embeddium、不保留 Vanillin/Fabric。"
     - text: "【重要】Flywheel-AIC 不做 Fabric 兼容：fabric 目录已从仓库删除，模块边界只有 common 与 neoforge，知识卡片不得生成 Fabric 平台相关模块。"
     - text: "迁移顺序：明确目标 → 工具链（Loom→ModDev）→ 依赖 → 接口 → 验证。MC 26.1.2 已内置 PoseStack 复用/LightCoordsUtil/samplerCache/DynamicUniforms/资源池，无需重复实现。"
+    - text: "【零提及约束】知识卡片内容零 Fabric 提及：不得出现 Fabric 平台描述、兼容性说明、历史删除记录或否定式提及，模块边界只描述 common 与 neoforge。"
