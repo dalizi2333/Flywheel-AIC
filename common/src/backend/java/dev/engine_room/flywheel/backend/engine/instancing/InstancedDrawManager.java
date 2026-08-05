@@ -242,9 +242,10 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		}
 
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
+		this.uboSlices = uboSlices;  // composite RenderPass 委托需要 FRAME_BLOCK slice（render() 路径局部未落字段）
 		renderOitDraws(target);
 	}
-
+	
 	@Override
 	public void upload(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
 		flushInitializations();
@@ -425,7 +426,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			vao.bindForDraw();                     // quad 后重新绑
 			oitFramebuffer.accumulate();
 			submitOitDraws(PipelineCompiler.OitMode.EVALUATE);
-			oitFramebuffer.composite();            // 回主目标
+			oitFramebuffer.composite(uboSlices);       // RenderPass 委托回主目标
 			// 无 VSync 时 GPU 执行与 swap 竞争导致撕裂（26.1.2 无帧同步 fence）——OIT 段后同步，
 			// 保证本帧 OIT 内容在 swap 前完成（等效 1.21.1 浅流水线行为；非 OIT 场景零影响）。
 			// 劣化实测：OIT 缓冲半分辨率后 GPU 等待大幅缩短（750→~1080，见 OitFramebuffer 半分辨率注记）

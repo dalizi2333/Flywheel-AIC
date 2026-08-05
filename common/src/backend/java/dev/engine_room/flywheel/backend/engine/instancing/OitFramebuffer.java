@@ -2,12 +2,15 @@ package dev.engine_room.flywheel.backend.engine.instancing;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL46;
 
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.opengl.DirectStateAccess;
 import com.mojang.blaze3d.opengl.GlStateManager;
 import com.mojang.blaze3d.opengl.GlTexture;
@@ -16,12 +19,16 @@ import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.textures.FilterMode;
 
 import dev.engine_room.flywheel.backend.NoiseTextures;
 import dev.engine_room.flywheel.backend.Samplers;
+import dev.engine_room.flywheel.backend.compile.FlwOitPipelines;
 import dev.engine_room.flywheel.backend.compile.OitPrograms;
+import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.backend.gl.GlCompat;
 import dev.engine_room.flywheel.backend.gl.GlTextureUnit;
+import dev.engine_room.flywheel.backend.gl.OitTexture;
 import net.minecraft.client.Minecraft;
 
 public class OitFramebuffer {
@@ -39,6 +46,10 @@ public class OitFramebuffer {
 	/** 4×2D 系数纹理（替代 2D_ARRAY：RenderPass 采样前置，见 Samplers 注记）。 */
 	public final int[] coefficients = {-1, -1, -1, -1};
 	public int accumulate = -1;
+	// OitTexture 桥包装（RenderPass 委托用 view；GL 生命周期仍归 deleteTextures，包装 close 为 no-op）
+	public OitTexture depthBoundsTexture;
+	public final OitTexture[] coefficientTextures = new OitTexture[4];
+	public OitTexture accumulateTexture;
 
 	private int lastWidth = -1;
 	private int lastHeight = -1;
@@ -193,9 +204,12 @@ public class OitFramebuffer {
 	}
 
 	/**
-	 * Composite the accumulated luminance onto the main framebuffer.
+	 * Composite the accumulated luminance onto the main framebuffer
+	 * （RenderPipeline 委托：全屏 quad 经 MC RenderPass 绘制，脱离裸 GL 状态机）。
+	 *
+	 * @param uboSlices 帧 UBO slice（frame/options/player/level），经 Uniforms.bindToPass 绑定
 	 */
-	public void composite() {
+	public void composite(GpuBufferSlice[] uboSlices) {
 		RenderTarget compositeTarget;
 		if (Minecraft.useShaderTransparency()) {
 			compositeTarget = Minecraft.getInstance().levelRenderer.getItemEntityTarget();
@@ -207,35 +221,22 @@ public class OitFramebuffer {
 			compositeTarget = Minecraft.getInstance().getMainRenderTarget();
 		}
 
-		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, targetFbo(compositeTarget));
-
-		// The composite shader writes out the closest depth to gl_FragDepth.
-		// depthMask = true: OIT stuff renders on top of other transparent stuff.
-		// depthMask = false: other transparent stuff renders on top of OIT stuff.
-		// If Neo gets wavelet OIT we can use their hooks to be correct with everything.
-		GlStateManager._depthMask(true);
-		GlStateManager._colorMask(ColorTargetState.WRITE_ALL);
-		GlStateManager._enableBlend();
-
-		// We rely on the blend func to achieve:
-		// final color = (1 - transmittance_total) * sum(color_f * alpha_f * transmittance_f) / sum(alpha_f * transmittance_f)
-		//                      + color_dst * transmittance_total
-		//
-		// Though note that the alpha value we emit in the fragment shader is actually (1. - transmittance_total).
-		// The extra inversion step is so we can have a sane alpha value written out for the fabulous blit shader to consume.
-		GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-		GL14.glBlendEquation(GL14.GL_FUNC_ADD);
-		GlStateManager._depthFunc(GL32.GL_ALWAYS);
-
-		GlTextureUnit.T0.makeActive();
-		GlStateManager._bindTexture(accumulate);
-
-		programs.getOitCompositeProgram()
-				.bind();
-
-		drawFullscreenQuad();
-
-		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, targetFbo(Minecraft.getInstance().getMainRenderTarget()));
+		var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, false);
+		var encoder = RenderSystem.getDevice().createCommandEncoder();
+		try (var pass = encoder.createRenderPass(() -> "flywheel OIT composite",
+				compositeTarget.getColorTextureView(), OptionalInt.empty(),
+				compositeTarget.getDepthTextureView(), OptionalDouble.empty())) {
+			pass.setPipeline(FlwOitPipelines.composite());
+			RenderSystem.bindDefaultUniforms(pass);
+			Uniforms.bindToPass(pass, uboSlices);
+			pass.bindTexture("_flw_accumulate", accumulateTexture.view(), sampler);
+			pass.bindTexture("_flw_depthRange", depthBoundsTexture.view(), sampler);
+			for (int i = 0; i < 4; i++) {
+				pass.bindTexture("_flw_coefficients" + i, coefficientTextures[i].view(), sampler);
+			}
+			pass.setViewport(0, 0, compositeTarget.width, compositeTarget.height);
+			pass.draw(0, 3);
+		}
 	}
 
 	/**
@@ -289,14 +290,17 @@ public class OitFramebuffer {
 	private void deleteTextures() {
 		if (depthBounds != -1) {
 			GL32.glDeleteTextures(depthBounds);
+			depthBoundsTexture = null;
 		}
 		if (coefficients[0] != -1) {
 			for (int i = 0; i < 4; i++) {
 				GL32.glDeleteTextures(coefficients[i]);
+				coefficientTextures[i] = null;
 			}
 		}
 		if (accumulate != -1) {
 			GL32.glDeleteTextures(accumulate);
+			accumulateTexture = null;
 		}
 		if (fbo != -1) {
 			GL32.glDeleteFramebuffers(fbo);
@@ -340,6 +344,11 @@ public class OitFramebuffer {
 				GL46.glTextureStorage2D(coefficients[i], 1, GL32.GL_RGBA16F, width, height);
 			}
 			GL46.glTextureStorage2D(accumulate, 1, GL32.GL_RGBA16F, width, height);
+			depthBoundsTexture = new OitTexture("flw_oit_depthBounds", width, height, depthBounds);
+			for (int i = 0; i < 4; i++) {
+				coefficientTextures[i] = new OitTexture("flw_oit_coefficients" + i, width, height, coefficients[i]);
+			}
+			accumulateTexture = new OitTexture("flw_oit_accumulate", width, height, accumulate);
 			
 			GL46.glNamedFramebufferTexture(fbo, GL32.GL_COLOR_ATTACHMENT0, depthBounds, 0);
 			for (int i = 0; i < 4; i++) {
@@ -378,11 +387,16 @@ public class OitFramebuffer {
 			
 			GL32.glBindTexture(GL32.GL_TEXTURE_2D, accumulate);
 			GL32.glTexImage2D(GL32.GL_TEXTURE_2D, 0, GL32.GL_RGBA16F, width, height, 0, GL46.GL_RGBA, GL46.GL_BYTE, 0);
-
+			
 			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_MIN_FILTER, GL32.GL_NEAREST);
 			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_MAG_FILTER, GL32.GL_NEAREST);
 			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_WRAP_S, GL32.GL_CLAMP_TO_EDGE);
 			GL32.glTexParameteri(GL32.GL_TEXTURE_2D, GL32.GL_TEXTURE_WRAP_T, GL32.GL_CLAMP_TO_EDGE);
+			depthBoundsTexture = new OitTexture("flw_oit_depthBounds", width, height, depthBounds);
+			for (int i = 0; i < 4; i++) {
+				coefficientTextures[i] = new OitTexture("flw_oit_coefficients" + i, width, height, coefficients[i]);
+			}
+			accumulateTexture = new OitTexture("flw_oit_accumulate", width, height, accumulate);
 
 			GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, fbo);
 			
