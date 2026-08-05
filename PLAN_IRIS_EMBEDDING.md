@@ -58,7 +58,15 @@
 - ✅ 布局契约单测 `common/src/test/.../iris/IrisVertexLayoutTest.java`：STRIDE=56、offset 断言（midTexCoord@36）——**Colorwheel 手写 VertexView 的 midU/midV 偏移（38/40）与 LayoutBuilder 实际结果（36）不符，本实现动态解析规避该 bug**
 - ⚠️ attribute location 编号修正：计划原文“(_flw_aPos(0)…_flw_aNormal(5)…_flw_aOverlay(10))”编号自相矛盾（11 个）；实际按 vertex_input.vert 的 in 声明顺序为 0-9（基础 5 项 0-4 + clrwl 扩展 4 项 5-8 + overlay 9）
 
-### S4 — 着色器编译管线（核心技术风险，尽早打通 mellow 单程序编译）
+### S4 — 着色器编译管线（核心技术风险，尽早打通 mellow 单程序编译）（进行中：分两轮）
+
+**关键决策：不用 glsl-transformer（AGPL）**——Colorwheel 的 ClrwlTransformPatcher 依赖 AGPL 的 glsl-transformer 做 AST 变换（变量替换 + main 改名），不可并入 MIT 项目；AIC 改为**文本级 patcher**（IrisShaderPatcher，词边界正则替换，替换表针对嵌入点契约实际用法），单测覆盖 mellow 真实片段。
+
+**已确认的机制事实**：Iris 的 sourceProvider 已做 include 展开 + JCPP 预处理（ShaderPack 构造 L286-319），S4 拿到的是展开后源；patcher 把 pack main 改名为 `_clrwl_shader_main`，Flywheel 侧 main 调用它（避免双 main 冲突）；attribute 声明删除 + varying 转 in/out（core profile 语法）；`gl_TextureMatrix[0/1]` 替换为 `flw_textureMatrix0/1`（胶水声明默认单位阵）。
+
+✅ 第一轮（本提交）：`IrisShaderKey`（key record，去 debug/OIT 维度）+ `IrisShaderPatcher`（文本 patcher：版本/extension 剥离、变量/矩阵/uniform 替换、attribute 删除、varying 转换、main 改名）+ `IrisShaderPatcherTest`（6 用例，mellow 真实片段）。
+
+⏳ 第二轮（后续提交）：`IrisProgramCompiler`（组件链编排：api_impl + InstanceStruct + instanceType + material + IrisVertex 布局 + iris_compat + BufferTextureInstanceComponent + patched pack + instancing_main）+ `EmbedIrisProgram`（Iris uniforms/samplers/attribs 绑定，Iris 内部 API 唯一收拢点）+ `EmbedPrograms`（per-pipeline 缓存 + brokenShaders 负缓存）+ 胶水 shader 资源（iris_compat.vert/frag、instancing_main.vert/frag，参考 Colorwheel MIT 资源改写）。
 
 - 新包 `common/src/backend/java/dev/engine_room/flywheel/backend/compile/iris/`：
   - `IrisProgramCompiler.java`（对照 Colorwheel `compile/ClrwlPipelineCompiler.java`）：Flywheel instancing 组件链（api_impl.vert + InstanceStructComponent + InstanceType vertex shader + IrisVertex 布局 shader）嫁接 pack 的 clrwl vsh/fsh；define `IS_COLORWHEEL`（保持 shaderpack 兼容）；**走裸 GL 编译路径，不经过 FlwPipelines/RenderPipeline**

@@ -1,0 +1,130 @@
+package dev.engine_room.flywheel.backend.compile.iris;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * IrisShaderPatcher 替换表单测（用例取自 mellow 实际 clrwl shader 片段）。
+ */
+class IrisShaderPatcherTest {
+	@Test
+	void patchesVertexVariables() {
+		String input = """
+				#version 150 compatibility
+
+				out vec2 LightmapCoords;
+				out vec2 texcoord;
+				attribute vec4 mc_Entity;
+				attribute vec2 mc_midTexCoord;
+				attribute vec4 at_tangent;
+
+				void main() {
+				    gl_Position = ftransform();
+				    texcoord = get_texcoord(gl_TextureMatrix[0], gl_MultiTexCoord0);
+				    LightmapCoords = get_lightmap(gl_TextureMatrix[1], gl_MultiTexCoord1);
+				    material = blockEntityId != 65535 ? blockEntityId : 0;
+				    ViewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
+				    glcolor = gl_Color;
+				    Normal = normalize(gl_NormalMatrix * gl_Normal);
+				    Tangent.xyz = gl_NormalMatrix * normalize(at_tangent.xyz + vec3(1e-9,0,0));
+				    float e = mc_Entity.x;
+				    float m = mc_midTexCoord.x;
+				}
+				""";
+
+		String out = IrisShaderPatcher.patchVertex(input);
+
+		org.junit.jupiter.api.Assertions.assertFalse(out.contains("#version"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("void " + IrisShaderPatcher.SHADER_MAIN + "()"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("vec4(flw_vertexTexCoord, 0.0, 1.0)"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("vec4(flw_vertexLight * 240.0, 0.0, 1.0)"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("flw_textureMatrix0"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("flw_textureMatrix1"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("(flw_view * flw_vertexPos).xyz"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("flw_vertexColor"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("normalize(flw_normalMatrix * flw_vertexNormal)"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("clrwl_vertexTangent"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("clrwl_vertexEntity"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("clrwl_vertexMidTexCoord"));
+		// 不误伤其他标识符
+		org.junit.jupiter.api.Assertions.assertFalse(out.contains("textureMatrix0" + "x"));
+	}
+
+	@Test
+	void patchesFragmentVariables() {
+		String input = """
+				#version 150
+
+				layout(location = 0) out vec4 Color;
+
+				void main() {
+				    Color = texture(gtexture, texcoord);
+				    vec4 glcolor = clrwl_vertexColor;
+				    float Dither = dither(gl_FragCoord.xy);
+				    if (transition_to_dh(PlayerPos, false, Dither)) {
+				        discard;
+				    }
+				}
+				""";
+
+		String out = IrisShaderPatcher.patchFragment(input);
+
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texture(flw_diffuseTex, texcoord)"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("flw_vertexColor"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("void " + IrisShaderPatcher.SHADER_MAIN + "()"));
+		// gl_FragCoord 是 core 内置，不替换
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("gl_FragCoord.xy"));
+		// discard 保留
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("discard;"));
+	}
+
+	@Test
+	void doesNotTouchSubstrings() {
+		String input = """
+				void main() {
+				    vec2 texcoord = texture(noisetex, vec2(0.5));
+				    float x = texture2D(gtexture, texcoord).x;
+				    vec4 textureMatrix = vec4(1.0);
+				}
+				""";
+
+		String out = IrisShaderPatcher.patchFragment(input);
+
+		// "tex" 不误伤 texture/texcoord/noisetex/texture2D/textureMatrix
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texture(noisetex"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texcoord = texture"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texture2D"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("textureMatrix"));
+		// gtexture 替换
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texture2D(flw_diffuseTex"));
+	}
+
+	@Test
+	void deletesAttributeDeclarations() {
+		String input = """
+				attribute vec4 mc_Entity;
+				attribute vec2 mc_midTexCoord;
+				void main() { gl_Position = ftransform(); }
+				""";
+
+		String out = IrisShaderPatcher.patchVertex(input);
+
+		org.junit.jupiter.api.Assertions.assertFalse(out.contains("attribute"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("void " + IrisShaderPatcher.SHADER_MAIN + "()"));
+	}
+
+	@Test
+	void convertsVaryingKeyword() {
+		String vertex = "varying vec2 texcoord; void main() { gl_Position = ftransform(); }";
+		String fragment = "varying vec2 texcoord; void main() { gl_FragData[0] = vec4(1.0); }";
+
+		org.junit.jupiter.api.Assertions.assertTrue(IrisShaderPatcher.patchVertex(vertex).contains("out vec2 texcoord;"));
+		org.junit.jupiter.api.Assertions.assertTrue(IrisShaderPatcher.patchFragment(fragment).contains("in vec2 texcoord;"));
+	}
+
+	@Test
+	void mainIsRenamedOnce() {
+		String input = "void main() { gl_Position = ftransform(); }";
+		String out = IrisShaderPatcher.patchVertex(input);
+		org.junit.jupiter.api.Assertions.assertEquals("void " + IrisShaderPatcher.SHADER_MAIN + "() { gl_Position = ftransform(); }", out.trim());
+	}
+}
