@@ -161,8 +161,10 @@ void _flw_main() {
     // The unbalance means our fragment will be considered closer to the screen in the normalization,
     // which helps prevent unnecessary noise as it'll be closer to the edge of our tent function.
     _flw_depthRange_out = vec2(-linearDepth + 1e-5, linearDepth + 1e-2);
-    #else
-    // This section is common to both other passes.
+    #endif
+    // This section is common to the coefficient/accumulate passes
+    // (and the merged depth+coefficient pass, where _FLW_DEPTH_RANGE is also defined).
+    #if defined(_FLW_COLLECT_COEFFS) || defined(_FLW_EVALUATE)
 
     vec2 depthRange = texelFetch(_flw_depthRange, ivec2(gl_FragCoord.xy), 0).rg;
     float delta = depthRange.x + depthRange.y;
