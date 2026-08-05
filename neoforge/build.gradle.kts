@@ -98,7 +98,7 @@ val replaceProperties = listOf(
     "minecraft_maven_version_range",
     "neoforge_version_range",
 ).associateWith { property(it) as String }
-    .plus("flywheel_version" to "${property("flywheel_version")}${if (subproject.buildNumber != null) "-${subproject.buildNumber}" else ""}")
+    .plus("flywheel_version" to "${property("flywheel_version")}${if (subproject.buildNumber != null) ".${subproject.buildNumber}" else ""}")
 
 tasks.withType<ProcessResources>().configureEach {
     inputs.properties(replaceProperties)

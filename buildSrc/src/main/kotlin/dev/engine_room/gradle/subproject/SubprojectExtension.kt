@@ -39,7 +39,7 @@ open class SubprojectExtension(val project: Project) {
     }
 
     private fun setBaseProperties(archiveBase: String, group: String, version: String) {
-        val versionSuffix = if (buildNumber != null) "-${buildNumber}" else ""
+        val versionSuffix = if (buildNumber != null) ".${buildNumber}" else ""
 
         project.group = project.property(group) as String
         project.version = "${project.property(version)}${versionSuffix}"

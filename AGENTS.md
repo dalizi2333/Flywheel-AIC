@@ -5,7 +5,7 @@ Flywheel 是 Minecraft NeoForge 渲染引擎 mod（GPU instancing 渲染 API）�
 ## 项目身份与边界
 
 - 包前缀 `dev.engine_room.flywheel`（注意是下划线）
-- 当前分支 `26.1.2/bh-fixes`（= `26.1.2/dev-aic`）：**临时分支**，AIC 项目经本地 Maven（`publishToMavenLocal`）依赖本分支产物；官方完成 26.1.2 迁移后本分支使命结束
+- 当前分支 `26.1.2/dev-aic`：**临时分支**，AIC 项目经本地 Maven（`publishToMavenLocal`）依赖本分支产物；官方完成 26.1.2 迁移后本分支使命结束
 - 技术栈：MC 26.1.2 / NeoForge 26.1.2.53-beta / Java 25 / Gradle 9.4.1 / ModDevGradle 2.0.141（见 gradle.properties）
 - 边界（**不做什么**）：
   - 仅 NeoForge：fabric 目录无源码，不做 Fabric 兼容

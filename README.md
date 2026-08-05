@@ -6,11 +6,11 @@
 <br>
 </div>
 
-> **⚠️ AIC 26.1.2 非官方 Demo 分支**
+> **⚠️ AIC 26.1.2 非官方 Alpha 分支**
 >
-> 本仓库是 Flywheel 面向 **AIC（AsyncIndustrialCore）** 的临时分支，已迁移至 Minecraft 26.1.2 / NeoForge 26.1.2.53-beta（A/B/C 组落地、渲染验收通过）。
+> 本仓库是 Flywheel 面向 **AIC（AsyncIndustrialCore）** 的临时分支，已迁移至 Minecraft 26.1.2 / NeoForge 26.1.2.53-beta（A/B/C/D/E 迁移全部落地、渲染验收通过）。
 > 由于 `ResourceLocation` 改名为 `Identifier`，**API 与官方版二进制不兼容**（属永久性基线差异，japicmp 棘轮已确认无新增不兼容）。
-> **仅用于测试，非官方发布版。** 官方项目见 [Engine-Room/Flywheel](https://github.com/Engine-Room/Flywheel)。
+> **Alpha 状态：非官方发布版，仅供 AIC 及协作者使用。** 官方项目见 [Engine-Room/Flywheel](https://github.com/Engine-Room/Flywheel)。
 
 ### 项目介绍
 
@@ -18,7 +18,7 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 引擎为实体与方块实体渲染提供统一的 GPU 实例化路径，开发者可以自定义实例格式并编写着色器来消费数据，
 并借助自定义着色器加载与模板系统隐藏 CPU/GPU 交互的细节。
 
-### 测试本 Demo
+### 测试本 Alpha
 
 环境要求：JDK 25（NeoForge 26.1.2.53-beta 由构建自动提供）。
 

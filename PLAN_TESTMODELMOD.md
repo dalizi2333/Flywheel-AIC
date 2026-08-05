@@ -37,7 +37,7 @@ Create 无法在 26.1.2 运行，需独立测试实体验证 Flywheel 渲染。�
 - **`TestModelIds.java`**（唯一跨分支分叉点）：
   - `id(String path)`：1.21.1 用 `ResourceLocation.fromNamespaceAndPath("flywheel_testmodelmod", path)`；26.1.2 改为 `Identifier.fromNamespaceAndPath(...)`（合并时单点改写）
   - 集中模型选择常量（如 `SHAFT_MODEL = id("block/test_shaft")`），换素材只改这里
-- **`TestModelVisual.java`**：`extends AbstractEntityVisual<ArmorStand> implements SimpleDynamicVisual`（模板：`common/src/vanillin/java/dev/engine_room/vanillin/visuals/ItemDisplayVisual.java`，1.21.1 分支）：
+- **`TestModelVisual.java`**：`extends AbstractEntityVisual<ArmorStand> implements SimpleDynamicVisual`（模板：1.21.1 分支 vanillin 的 `ItemDisplayVisual`，vanillin 源码已随工作区整理移除）：
   - 构造：`instancerProvider().instancer(InstanceTypes.TRANSFORMED, Models.partial(TestModelIds.SHAFT_MODEL)).createInstance()`；`PartialModel.of(...)` 的 location 走 `TestModelIds.id(...)`
   - `beginFrame(Context ctx)`：`instance.setIdentityTransform().translate(getVisualPosition(ctx.partialTick())).rotateYCentered(angle).light(computePackedLight(ctx.partialTick())).setChanged()`；`angle = (entity.getId() * 30 + ctx.partialTick() * 60) % 360`（每帧旋转，肉眼可见）
   - `_delete()`：`instance.delete()`（防孤儿实例）
