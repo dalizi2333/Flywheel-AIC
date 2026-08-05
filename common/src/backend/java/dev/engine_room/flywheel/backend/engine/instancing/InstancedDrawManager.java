@@ -8,6 +8,7 @@ import java.util.OptionalInt;
 
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.system.MemoryStack;
@@ -242,8 +243,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		}
 
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
-		this.uboSlices = uboSlices;  // composite RenderPass 委托需要 FRAME_BLOCK slice（render() 路径局部未落字段）
-		renderOitDraws(target);
+		renderOitDraws(target, uboSlices);
 	}
 	
 	@Override
@@ -342,9 +342,9 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		}
 
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
-		renderOitDraws(target);
+		renderOitDraws(target, uboSlices);
 	}
-
+	
 	private void submitDraw(RenderPass pass, InstancedDraw drawCall, GpuBufferSlice materialSlice) {
 		var material = drawCall.material();
 		var groupKey = drawCall.groupKey;
@@ -386,7 +386,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 *
 	 * @param target 本帧绘制目标（与 RenderPass 入口一致，OIT composite 回主目标后恢复）
 	 */
-	private void renderOitDraws(RenderTarget target) {
+	private void renderOitDraws(RenderTarget target, GpuBufferSlice[] uboSlices) {
 		if (oitDraws.isEmpty() || oitDisabled) {
 			return;
 		}
@@ -429,7 +429,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			oitFramebuffer.composite(uboSlices);       // RenderPass 委托回主目标
 			// 无 VSync 时 GPU 执行与 swap 竞争导致撕裂（26.1.2 无帧同步 fence）——OIT 段后同步，
 			// 保证本帧 OIT 内容在 swap 前完成（等效 1.21.1 浅流水线行为；非 OIT 场景零影响）。
-			// 劣化实测：OIT 缓冲半分辨率后 GPU 等待大幅缩短（750→~1080，见 OitFramebuffer 半分辨率注记）
+			// 代价：glFinish 全局屏障把帧率钳到 GPU 总吞吐（实测 1210→750，见 PLAN_FIXES #16）
 			GL11.glFinish();
 		} catch (RuntimeException e) {
 			// 反射/mixin 取句柄失败、OIT 程序惰性编译失败等——仅 OIT 降级，非 OIT 渲染不受影响
@@ -482,6 +482,16 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 * 裸 GL 绑定绕过 GlStateManager 缓存，若不解绑，MC 同单元重绑同 id 时会被缓存短路跳过 GL 调用。
 	 */
 	private static void unbindOitTextures() {
+		// OIT 段占用：裸 GL T0/T7-T12 + composite RenderPass 经 MC 顺序分配 T0-T5——
+		// 全量解绑防残留（经 GlStateManager 同步缓存；T12 超出 MC 缓存范围走裸 GL）
+		Samplers.DIFFUSE.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.OVERLAY.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.LIGHT.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.CRUMBLING.makeActive();
+		GlStateManager._bindTexture(0);
 		Samplers.INSTANCE_BUFFER.makeActive();
 		GlStateManager._bindTexture(0);
 		Samplers.LIGHT_LUT.makeActive();
@@ -498,10 +508,9 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		GlStateManager._bindTexture(0);
 		Samplers.COEFFICIENTS3.makeActive();
 		GlStateManager._bindTexture(0);
-		Samplers.NOISE.makeActive();
-		GlStateManager._bindTexture(0);
-		Samplers.DIFFUSE.makeActive();
-		GlStateManager._bindTexture(0);
+		// NOISE 在 T12——裸 GL 解绑（MC 缓存不覆盖 T12）
+		GL13.glActiveTexture(GL13.GL_TEXTURE12);
+		GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 	}
 
 	/**
@@ -587,8 +596,12 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 */
 	private GpuBufferSlice[] uploadMaterialBlocksRing(CommandEncoder encoder) {
 		int count = draws.size();
-		// 同 uploadMaterialBlocks：空 draws 跳过（writeUniforms 空数组亦无意义）
+		// 同 uploadMaterialBlocks：空 draws 跳过（writeUniforms 空数组亦无意义）；
+		// 但保持 MC 环形 UBO 每帧 endFrame 轮转语义（跳过会拉长轮转周期、延迟 oldBuffers 释放）
 		if (count == 0) {
+			if (materialStorage != null) {
+				materialStorage.endFrame();
+			}
 			return new GpuBufferSlice[0];
 		}
 		if (materialStorage == null) {

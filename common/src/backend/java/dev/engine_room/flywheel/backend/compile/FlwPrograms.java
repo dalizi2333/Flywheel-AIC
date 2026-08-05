@@ -36,6 +36,9 @@ public final class FlwPrograms {
 	 */
 	static void markForReload() {
 		needsReload = true;
+		// OIT composite 管线缓存随资源重载失效（MC 清 shaderCache 后旧管线重编译用默认源
+		// 找不到 flywheel 源）——重置使重载后首次 composite() 用新 FlwShaderSource 重编译
+		FlwOitPipelines.reset();
 	}
 
 	/**

@@ -49,6 +49,14 @@ public final class FlwOitPipelines {
 		return composite;
 	}
 
+	/**
+	 * 资源重载后调用：MC 清 shaderCache/pipelineCache，旧管线对象重编译会用默认 shader 源
+	 * 找不到 flywheel 源而失效——重置缓存使下次 {@link #composite()} 用新 FlwShaderSource 重编译。
+	 */
+	public static void reset() {
+		composite = null;
+	}
+
 	private static RenderPipeline compileComposite() {
 		var manager = Minecraft.getInstance().getResourceManager();
 
@@ -80,8 +88,10 @@ public final class FlwOitPipelines {
 				// final color = (1 - transmittance_total) * sum(...) / sum(...) + color_dst * transmittance_total
 				// alpha 输出 (1 - transmittance_total)（fabulous blit shader 消费）——与裸 GL composite 一致
 				.withColorTargetState(new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), ColorTargetState.WRITE_ALL))
-				// 写 gl_FragDepth（closest depth）：depthMask = true，OIT 内容叠在其他透明内容之上
-				.withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, true))
+				// 与裸 GL composite 等价：depth test ALWAYS 通过，但 depthMask=false 不写深度
+				// （裸 GL 版继承 accumulate 的 _depthMask(false)）——后续透明内容叠在 OIT 之上；
+				// shader 的 gl_FragDepth 写入被掩码屏蔽
+				.withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
 				.build();
 
 		RenderSystem.getDevice().precompilePipeline(pipeline, shaderSource);

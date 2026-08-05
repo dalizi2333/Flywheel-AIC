@@ -5,7 +5,6 @@ import dev.engine_room.flywheel.backend.compile.core.CompilationHarness;
 import dev.engine_room.flywheel.backend.compile.core.Compile;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.backend.gl.GlCompat;
-import dev.engine_room.flywheel.backend.gl.GlTextureUnit;
 import dev.engine_room.flywheel.backend.gl.shader.GlProgram;
 import dev.engine_room.flywheel.backend.gl.shader.ShaderType;
 import dev.engine_room.flywheel.backend.glsl.GlslVersion;
@@ -15,7 +14,7 @@ import net.minecraft.resources.Identifier;
 
 public class OitPrograms {
 	private static final Identifier FULLSCREEN = ResourceUtil.rl("internal/fullscreen.vert");
-	static final Identifier OIT_COMPOSITE = ResourceUtil.rl("internal/oit_composite.frag");
+	// oit_composite 已由 FlwOitPipelines（RenderPipeline 委托）接管，harness 仅编译 depth 程序
 	static final Identifier OIT_DEPTH = ResourceUtil.rl("internal/oit_depth.frag");
 
 	private static final Compile<Identifier> COMPILE = new Compile<>();
@@ -43,7 +42,6 @@ public class OitPrograms {
 				.postLink((key, program) -> {
 					program.bind();
 					Uniforms.setUniformBlockBindings(program);
-					program.setSamplerBinding("_flw_accumulate", GlTextureUnit.T0);
 					program.setSamplerBinding("_flw_depthRange", Samplers.DEPTH_RANGE);
 					program.setSamplerBinding("_flw_coefficients0", Samplers.COEFFICIENTS0);
 					program.setSamplerBinding("_flw_coefficients1", Samplers.COEFFICIENTS1);
@@ -54,10 +52,6 @@ public class OitPrograms {
 				})
 				.harness("fullscreen", sources);
 		return new OitPrograms(harness);
-	}
-
-	public GlProgram getOitCompositeProgram() {
-		return harness.get(OitPrograms.OIT_COMPOSITE);
 	}
 
 	public GlProgram getOitDepthProgram() {

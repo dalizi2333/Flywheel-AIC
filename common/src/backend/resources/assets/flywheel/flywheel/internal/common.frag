@@ -165,8 +165,7 @@ void _flw_main() {
     // which helps prevent unnecessary noise as it'll be closer to the edge of our tent function.
     _flw_depthRange_out = vec2(-linearDepth + 1e-5, linearDepth + 1e-2);
     #endif
-    // This section is common to the coefficient/accumulate passes
-    // (and the merged depth+coefficient pass, where _FLW_DEPTH_RANGE is also defined).
+    // This section is common to the coefficient/accumulate passes.
     #if defined(_FLW_COLLECT_COEFFS) || defined(_FLW_EVALUATE)
 
     vec2 depthRange = texelFetch(_flw_depthRange, ivec2(gl_FragCoord.xy), 0).rg;

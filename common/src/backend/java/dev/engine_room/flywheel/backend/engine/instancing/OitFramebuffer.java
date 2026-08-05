@@ -6,6 +6,7 @@ import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL46;
@@ -44,7 +45,7 @@ public class OitFramebuffer {
 	public int fbo = -1;
 	public int depthBounds = -1;
 	/** 4×2D 系数纹理（替代 2D_ARRAY：RenderPass 采样前置，见 Samplers 注记）。 */
-	public final int[] coefficients = {-1, -1, -1, -1};
+	private final int[] coefficients = {-1, -1, -1, -1};
 	public int accumulate = -1;
 	// OitTexture 桥包装（RenderPass 委托用 view；GL 生命周期仍归 deleteTextures，包装 close 为 no-op）
 	public OitTexture depthBoundsTexture;
@@ -102,8 +103,11 @@ public class OitFramebuffer {
 		Samplers.DEPTH_RANGE.makeActive();
 		GlStateManager._bindTexture(depthBounds);
 
-		Samplers.NOISE.makeActive();
-		GlStateManager._bindTexture(((GlTexture) NoiseTextures.getBlueNoise()
+		// NOISE 在 T12：MC GlStateManager 仅缓存 T0-T11（TEXTURES[0..11]），
+		// 经缓存访问 T12 会 ArrayIndexOutOfBoundsException——绑定走裸 GL 通路
+		// （postLink 的 sampler 单元绑定不受影响）
+		GL13.glActiveTexture(GL13.GL_TEXTURE12);
+		GL11.glBindTexture(GL11.GL_TEXTURE_2D, ((GlTexture) NoiseTextures.getBlueNoise()
 				.getTexture()).glId());
 
 		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, fbo);
@@ -307,7 +311,24 @@ public class OitFramebuffer {
 		}
 
 		// We sometimes get the same texture ID back when creating new textures,
-		// so bind zero to clear the GlStateManager
+		// so bind zero to clear the GlStateManager（统一解绑 T0-T11 + T12 裸 GL——
+		// 防新纹理复用旧 id 时缓存短路跳过 GL 调用）
+		Samplers.DIFFUSE.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.OVERLAY.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.LIGHT.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.CRUMBLING.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.INSTANCE_BUFFER.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.LIGHT_LUT.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.LIGHT_SECTIONS.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.DEPTH_RANGE.makeActive();
+		GlStateManager._bindTexture(0);
 		Samplers.COEFFICIENTS0.makeActive();
 		GlStateManager._bindTexture(0);
 		Samplers.COEFFICIENTS1.makeActive();
@@ -316,8 +337,8 @@ public class OitFramebuffer {
 		GlStateManager._bindTexture(0);
 		Samplers.COEFFICIENTS3.makeActive();
 		GlStateManager._bindTexture(0);
-		Samplers.DEPTH_RANGE.makeActive();
-		GlStateManager._bindTexture(0);
+		GL13.glActiveTexture(GL13.GL_TEXTURE12);
+		GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 	}
 
 	private void maybeResizeFBO(int width, int height) {
