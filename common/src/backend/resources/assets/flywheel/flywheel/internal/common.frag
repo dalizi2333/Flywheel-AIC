@@ -23,7 +23,10 @@ flat in uvec2 _flw_ids;
 
 uniform sampler2D _flw_depthRange;
 
-uniform sampler2DArray _flw_coefficients;
+uniform sampler2D _flw_coefficients0;
+uniform sampler2D _flw_coefficients1;
+uniform sampler2D _flw_coefficients2;
+uniform sampler2D _flw_coefficients3;
 
 uniform sampler2D _flw_blueNoise;
 
@@ -198,7 +201,8 @@ void _flw_main() {
 
     #ifdef _FLW_EVALUATE
 
-    float transmittance = signal_corrected_transmittance(_flw_coefficients, our_depth, our_transmittance);
+    float transmittance = signal_corrected_transmittance(our_depth, our_transmittance,
+    		_flw_coefficients0, _flw_coefficients1, _flw_coefficients2, _flw_coefficients3);
 
     _flw_accumulate = vec4(color.rgb * color.a, color.a) * transmittance;
 

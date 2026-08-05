@@ -489,7 +489,13 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		GlStateManager._bindTexture(0);
 		Samplers.DEPTH_RANGE.makeActive();
 		GlStateManager._bindTexture(0);
-		Samplers.COEFFICIENTS.makeActive();
+		Samplers.COEFFICIENTS0.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.COEFFICIENTS1.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.COEFFICIENTS2.makeActive();
+		GlStateManager._bindTexture(0);
+		Samplers.COEFFICIENTS3.makeActive();
 		GlStateManager._bindTexture(0);
 		Samplers.NOISE.makeActive();
 		GlStateManager._bindTexture(0);

@@ -45,7 +45,10 @@ public class OitPrograms {
 					Uniforms.setUniformBlockBindings(program);
 					program.setSamplerBinding("_flw_accumulate", GlTextureUnit.T0);
 					program.setSamplerBinding("_flw_depthRange", Samplers.DEPTH_RANGE);
-					program.setSamplerBinding("_flw_coefficients", Samplers.COEFFICIENTS);
+					program.setSamplerBinding("_flw_coefficients0", Samplers.COEFFICIENTS0);
+					program.setSamplerBinding("_flw_coefficients1", Samplers.COEFFICIENTS1);
+					program.setSamplerBinding("_flw_coefficients2", Samplers.COEFFICIENTS2);
+					program.setSamplerBinding("_flw_coefficients3", Samplers.COEFFICIENTS3);
 
 					GlProgram.unbind();
 				})

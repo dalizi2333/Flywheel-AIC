@@ -206,7 +206,10 @@ public final class PipelineCompiler {
 					program.setSamplerBinding("flw_overlayTex", Samplers.OVERLAY);
 					program.setSamplerBinding("flw_lightTex", Samplers.LIGHT);
 					program.setSamplerBinding("_flw_depthRange", Samplers.DEPTH_RANGE);
-					program.setSamplerBinding("_flw_coefficients", Samplers.COEFFICIENTS);
+					program.setSamplerBinding("_flw_coefficients0", Samplers.COEFFICIENTS0);
+					program.setSamplerBinding("_flw_coefficients1", Samplers.COEFFICIENTS1);
+					program.setSamplerBinding("_flw_coefficients2", Samplers.COEFFICIENTS2);
+					program.setSamplerBinding("_flw_coefficients3", Samplers.COEFFICIENTS3);
 					program.setSamplerBinding("_flw_blueNoise", Samplers.NOISE);
 					pipeline.onLink()
 							.accept(program);
