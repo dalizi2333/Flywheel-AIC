@@ -18,6 +18,29 @@ public interface BackendConfig {
 	boolean oitEnabled();
 
 	/**
+	 * 启用 OIT 后选择使用的 OIT 后端（仅 {@link #oitEnabled()} 为 true 时生效）。
+	 *
+	 * <ul>
+	 * <li>{@link #AUTO}（默认）：按运行环境自动选择——无 Iris 用 NATIVE，Iris+shaderpack 用 EMBEDDED。</li>
+	 * <li>{@link #NATIVE}：强制 Flywheel 原生 OitFramebuffer（无 Iris 环境）。</li>
+	 * <li>{@link #EMBEDDED}：强制嵌入点 OIT（Iris + 兼容 shaderpack 环境；尚未实现，
+	 * 当前按 AUTO 语义回退）。</li>
+	 * </ul>
+	 *
+	 * @return 当前 OIT 后端选择。
+	 */
+	OitBackend oitBackend();
+
+	/**
+	 * OIT 后端选择（见 {@link #oitBackend()}）。
+	 */
+	enum OitBackend {
+		AUTO,
+		NATIVE,
+		EMBEDDED
+	}
+
+	/**
 	 * How smooth/accurate our flw_light impl is.
 	 *
 	 * @return The current light smoothness setting.

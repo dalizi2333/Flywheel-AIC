@@ -116,7 +116,8 @@ public class NeoForgeFlwConfig implements FlwConfig {
 		public final ModConfigSpec.EnumValue<BackendConfig.UniformWriterMode> uniformWriterMode;
 		public final ModConfigSpec.EnumValue<BackendConfig.UploadTiming> uploadTiming;
 		public final ModConfigSpec.BooleanValue enableOit;
-		
+		public final ModConfigSpec.EnumValue<BackendConfig.OitBackend> oitBackend;
+
 		public NeoForgeBackendConfig(ModConfigSpec.Builder builder) {
 			lightSmoothness = builder.comment("How smooth Flywheel's shader-based lighting should be. May have a large performance impact.")
 					.defineEnum("lightSmoothness", LightSmoothness.SMOOTH);
@@ -132,6 +133,9 @@ public class NeoForgeFlwConfig implements FlwConfig {
 
 			enableOit = builder.comment("Whether to render ORDER_INDEPENDENT materials with true OIT (raw GL four-pass pipeline). Default false: they are rendered as TRANSLUCENT through the delegated RenderPipeline path (zero extra GPU cost; sorting artifacts possible for complex transparency, API contract permits). True OIT has a ~0.5ms full-screen GPU cost and requires frame sync (tearing) on this branch.")
 					.define("enableOit", false);
+
+			oitBackend = builder.comment("Which OIT backend to use when enableOit is true. AUTO = pick by environment (no Iris: NATIVE; Iris + compatible shaderpack: EMBEDDED). NATIVE = Flywheel's own OitFramebuffer. EMBEDDED = embedded-point OIT (not implemented yet, falls back to AUTO semantics). Only takes effect when enableOit is true.")
+					.defineEnum("oitBackend", BackendConfig.OitBackend.AUTO);
 		}
 
 		@Override
@@ -157,6 +161,11 @@ public class NeoForgeFlwConfig implements FlwConfig {
 		@Override
 		public boolean oitEnabled() {
 			return enableOit.get();
+		}
+
+		@Override
+		public BackendConfig.OitBackend oitBackend() {
+			return oitBackend.get();
 		}
 	}
 }

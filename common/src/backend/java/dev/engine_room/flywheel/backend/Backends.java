@@ -33,6 +33,19 @@ public final class Backends {
 			.supported(() -> GlCompat.SUPPORTS_INSTANCING && InstancingPrograms.allLoaded() && !ShadersModHelper.isShaderPackInUse())
 			.register(ResourceUtil.rl("indirect"));
 
+	/**
+	 * PLAN_IRIS_EMBEDDING.md S1：Colorwheel 式 Iris 嵌入点后端（flywheel:iris_instancing）。
+	 * Iris + 兼容 shaderpack（mellow/Steadfast 的 clrwl_* program）激活时，经嵌入点
+	 * instancing 渲染 Flywheel 内容，效果与 shaderpack 匹配。当前为骨架：supported 恒
+	 * false（S7 实装判定），engineFactory 占位（S5 替换为 IrisEmbeddingEngine），行为零变化。
+	 */
+	public static final Backend IRIS_INSTANCING = SimpleBackend.builder()
+			.engineFactory(level -> new EngineImpl(level, new InstancedDrawManager(InstancingPrograms.get()), 256))
+			// 优先级高于 INSTANCING（500）；supported 以 isShaderPackInUse() 互斥，不会同时选中
+			.priority(600)
+			.supported(() -> false)
+			.register(ResourceUtil.rl("iris_instancing"));
+
 	private Backends() {
 	}
 
@@ -42,5 +55,6 @@ public final class Backends {
 		// the backends unregistered, defaulting the runtime to 'flywheel:off'.
 		Backend.REGISTRY.getIdOrThrow(INSTANCING);
 		Backend.REGISTRY.getIdOrThrow(INDIRECT);
+		Backend.REGISTRY.getIdOrThrow(IRIS_INSTANCING);
 	}
 }
