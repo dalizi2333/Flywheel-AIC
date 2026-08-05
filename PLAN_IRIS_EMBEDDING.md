@@ -32,7 +32,7 @@
 
 - `common/src/backend/java/dev/engine_room/flywheel/backend/BackendConfig.java`：新增 `enum OitBackend { AUTO, NATIVE, EMBEDDED }` 与 `OitBackend oitBackend()`（默认 AUTO；EMBEDDED 未实现时按 AUTO 语义回退，UI 标注未实现）；`oitEnabled()` 保持总开关语义不变
 - `neoforge/src/main/java/dev/engine_room/flywheel/impl/NeoForgeFlwConfig.java`：按 L121-134 既有模式加 `ModConfigSpec.EnumValue<OitBackend> oitBackend`（注释说明：仅 enableOit=true 时生效）
-- `common/src/backend/java/dev/engine_room/flywheel/backend/Backends.java`：注册 `flywheel:iris_instancing`（priority 600 > INSTANCING 的 500），supported() 暂恒 false（S8 实装）；INSTANCING/INDIRECT 的 `!isShaderPackInUse()` 门控保留（互斥保证）
+- `common/src/backend/java/dev/engine_room/flywheel/backend/Backends.java`：注册 `flywheel:iris_instancing`（priority 400 < INSTANCING 的 500，supported() 暂恒 false（S8 实装）；INSTANCING/INDIRECT 的 `!isShaderPackInUse()` 门控保留（互斥保证））。priority 取 400 而非 600 的原因：`BackendManagerImpl.defaultBackend()` 取 priority 最高者且不看 supported，若高于 500 会把无 pack 环境的默认后端顶成 iris_instancing（每次选择都回退告警）；两后端 supported 互斥，priority 顺序不影响选择结果
 - 验证：`:common:test` + 双审计（确认注册但不选中、无回归）
 
 ### S2 — Iris 桥接层（解决 sourceSet 约束）

@@ -20,6 +20,8 @@ config = "flywheel.backend.mixins.json"
 config = "flywheel.impl.mixins.json"
 [[mixins]]
 config = "flywheel.impl.neoforge.mixins.json"
+[[mixins]]
+config = "flywheel.iris.mixins.json"
 
 [[dependencies.${ flywheel_id }]]
 modId = "minecraft"

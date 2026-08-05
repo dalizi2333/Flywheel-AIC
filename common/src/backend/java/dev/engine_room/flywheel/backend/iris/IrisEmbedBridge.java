@@ -1,0 +1,102 @@
+package dev.engine_room.flywheel.backend.iris;
+
+import org.jetbrains.annotations.Nullable;
+
+import dev.engine_room.flywheel.api.internal.DependencyInjection;
+
+/**
+ * PLAN_IRIS_EMBEDDING.md S2：Iris 嵌入点能力桥（backend → main 跨 sourceSet 桥）。
+ * <p>
+ * backend sourceSet 的编译 classpath 不含 main（依赖方向 api→lib→backend→main），
+ * 而 Iris 相关状态（当前 shaderpack、ProgramSet、兼容性判定）在 main 侧。本接口由
+ * main 侧 {@code IrisEmbedBridgeImpl} 实现并经 {@link DependencyInjection} 静态注入；
+ * 无 Iris 或未激活时方法返回安全默认值（false/null），不抛异常。
+ * <p>
+ * 实现方不得在字段/构造器中直接引用 Iris 类（runTest 无 Iris 环境类加载安全性），
+ * 所有 Iris 类型交互收敛在方法体内。
+ */
+public interface IrisEmbedBridge {
+	IrisEmbedBridge INSTANCE = DependencyInjection.load(IrisEmbedBridge.class, "dev.engine_room.flywheel.impl.compat.iris.IrisEmbedBridgeImpl");
+
+	/**
+	 * Iris 已加载且正在使用 shaderpack。
+	 *
+	 * @return 嵌入点后端 {@code supported()} 的判定输入之一。
+	 */
+	boolean isShaderPackInUse();
+
+	/**
+	 * 当前 shaderpack 是否提供嵌入点 program（存在 clrwl_gbuffers）。
+	 *
+	 * @return true 表示 pack 原生支持嵌入点标准。
+	 */
+	boolean hasClrwlSupport();
+
+	/**
+	 * 当前 shaderpack 是否处于 fallback 模式（无 clrwl_gbuffers，经 Iris 标准 program
+	 * 链渲染嵌入内容）。
+	 *
+	 * @return fallback 模式标志。
+	 */
+	boolean isFallbackMode();
+
+	/**
+	 * 当前 Iris {@code ProgramSet}（无则 null）。
+	 * <p>
+	 * 调用方自行 cast 到 {@code net.irisshaders.iris.shaderpack.programs.ProgramSet}，
+	 * 并配合 {@code ProgramSetAccessor} 取嵌入点 program 源。
+	 *
+	 * @return 当前维度的 ProgramSet，或 null。
+	 */
+	@Nullable
+	Object getProgramSet();
+
+	/**
+	 * 当前 Iris {@code ShaderPack}（无则 null）。
+	 *
+	 * @return 当前 shaderpack，或 null。
+	 */
+	@Nullable
+	Object getShaderPack();
+
+	/**
+	 * Iris 渲染管线销毁回调（切换/关闭 shaderpack 时触发）。S5 引擎接线前为 no-op。
+	 */
+	void onIrisPipelineDestroy();
+
+	final class Noop implements IrisEmbedBridge {
+		public static final Noop INSTANCE = new Noop();
+
+		private Noop() {
+		}
+
+		@Override
+		public boolean isShaderPackInUse() {
+			return false;
+		}
+
+		@Override
+		public boolean hasClrwlSupport() {
+			return false;
+		}
+
+		@Override
+		public boolean isFallbackMode() {
+			return false;
+		}
+
+		@Override
+		public Object getProgramSet() {
+			return null;
+		}
+
+		@Override
+		public Object getShaderPack() {
+			return null;
+		}
+
+		@Override
+		public void onIrisPipelineDestroy() {
+		}
+	}
+}

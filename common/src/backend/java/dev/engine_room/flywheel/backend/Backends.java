@@ -38,11 +38,13 @@ public final class Backends {
 	 * Iris + 兼容 shaderpack（mellow/Steadfast 的 clrwl_* program）激活时，经嵌入点
 	 * instancing 渲染 Flywheel 内容，效果与 shaderpack 匹配。当前为骨架：supported 恒
 	 * false（S7 实装判定），engineFactory 占位（S5 替换为 IrisEmbeddingEngine），行为零变化。
+	 * <p>priority 400 低于 INSTANCING（500）：defaultBackend() 取 priority 最高者且不看
+	 * supported，若高于 500 会把无 pack 环境的默认后端顶成 iris_instancing（每次选择都
+	 * 回退告警）。两者 supported 互斥（isShaderPackInUse），priority 顺序不影响选择结果。
 	 */
 	public static final Backend IRIS_INSTANCING = SimpleBackend.builder()
 			.engineFactory(level -> new EngineImpl(level, new InstancedDrawManager(InstancingPrograms.get()), 256))
-			// 优先级高于 INSTANCING（500）；supported 以 isShaderPackInUse() 互斥，不会同时选中
-			.priority(600)
+			.priority(400)
 			.supported(() -> false)
 			.register(ResourceUtil.rl("iris_instancing"));
 
