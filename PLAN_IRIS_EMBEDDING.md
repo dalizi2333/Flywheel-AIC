@@ -1,0 +1,156 @@
+# Colorwheel 式 Iris 嵌入点支持（Flywheel-AIC 内置）
+
+本计划为第二个 alpha 版的更新内容（PLAN_FIXES_26.1.2.md 随第一个 alpha 完结归档）。
+
+## 目标与范围
+
+- **首发（P1）**：Iris + mellow/Steadfast 激活时，Flywheel 不透明+透明内容经嵌入点 instancing 渲染，效果与 shaderpack 匹配（透明走 clrwl_gbuffers_translucent 或 fallback gbuffers_water）
+- **P2**：shadow pass 支持（Steadfast clrwl_shadow / mellow clrwl_shadow 已存在）
+- **P3（后续）**：OIT-EMBEDDED（enableOit=true + OitBackend=EMBEDDED 时启用，复用 AIC 的 McGuire 2018 shader 资产，缓冲写 pack colortex0）
+- **不做**：fallback-mode 合成源、Colorwheel 的告警聊天 UI、Steadfast 代码/shader 复制（GPLv3，仅运行时兼容）
+
+## 已确认的关键约束（调研结论）
+
+1. **IrisApi.assignPipeline 不适用**：Iris 拦截 RenderPipeline 编译替换为原版顶点格式程序，Flywheel 实例格式无法消费 → 必须自编译裸 GL 程序（Colorwheel 路线，iris-git `MixinShaderManager_Overrides` L53-75 验证）
+2. **backend sourceSet 看不到 main**（common/build.gradle.kts L48 compileClasspath 仅 api+lib）→ Iris 能力必须经桥接接口暴露
+3. **顶点布局不兼容**：Flywheel InternalVertex（overlay@3，6 项）vs 嵌入点 Iris terrain 扩展布局（10 项：+entity/midTexCoord/tangent/midBlock，overlay 尾置）→ 需独立 IrisMeshPool
+4. **mellow 无 clrwl_gbuffers_translucent**：靠 program 的 base/fallback 链（→gbuffers_water）
+5. **Iris mixin 需条件加载**：runTest 无 Iris 环境，Iris 类不在 classpath
+6. Iris 依赖坐标已有：`maven.modrinth:YL57xq9U:BO8hxvMR`（common compileOnly + neoforge compatMain 运行时），编译期与 runTestCompat 运行期同一 jar
+7. mixin 锚点已在 iris-git 26.1 验证存在：`NeoLambdas.NEO_RENDER_MAIN_PASS = "lambda$addMainPass$1"`、`ShadowRenderer` 的 `"build blockentities"`（L574）/`"translucent terrain"`（L592）
+
+## 分支与提交策略（AGENTS.md 工作流）
+
+- 单一分支 `26.1.2/iris-embed`，按 P1/P2 分阶段提交，每步独立提交（中文提交信息，说明改动+验证结果）
+- 渲染路径/mixin 改动后必须跑 `:neoforge:runTest` + `:neoforge:runTestCompat` 双审计（无头环境加 `xvfb-run -a`）
+- 提交需用户明确批准；合并回 `26.1.2/dev-aic` 需用户确认
+- 代码规范：tab 缩进、无通配符导入、导入顺序 `$* | java.** | javax.** | org.** | com.** | *`；参考重写（MIT 的 Colorwheel/mellow 可借鉴，Steadfast 仅运行时兼容）
+
+## P1 实施步骤
+
+### S1 — 配置面与后端注册骨架（行为零变化）
+
+- `common/src/backend/java/dev/engine_room/flywheel/backend/BackendConfig.java`：新增 `enum OitBackend { AUTO, NATIVE, EMBEDDED }` 与 `OitBackend oitBackend()`（默认 AUTO；EMBEDDED 未实现时按 AUTO 语义回退，UI 标注未实现）；`oitEnabled()` 保持总开关语义不变
+- `neoforge/src/main/java/dev/engine_room/flywheel/impl/NeoForgeFlwConfig.java`：按 L121-134 既有模式加 `ModConfigSpec.EnumValue<OitBackend> oitBackend`（注释说明：仅 enableOit=true 时生效）
+- `common/src/backend/java/dev/engine_room/flywheel/backend/Backends.java`：注册 `flywheel:iris_instancing`（priority 600 > INSTANCING 的 500），supported() 暂恒 false（S8 实装）；INSTANCING/INDIRECT 的 `!isShaderPackInUse()` 门控保留（互斥保证）
+- 验证：`:common:test` + 双审计（确认注册但不选中、无回归）
+
+### S2 — Iris 桥接层（解决 sourceSet 约束）
+
+- 新建 `common/src/backend/java/dev/engine_room/flywheel/backend/iris/IrisEmbedBridge.java`（接口）：能力查询（当前 pack 是否含 clrwl_gbuffers/fallback 模式、取 ProgramSource 文本、colorwheel.properties 只读视图）、gbuffers FBO 创建/销毁/变更信号、pipeline destroy 回调；无 Iris 时 Noop 实现（backend 内）
+- 桥实现放 main sourceSet（可见 IrisCompat/Iris 类），经 `FlwLibLink` 同款静态 link 模式注入 backend
+- 新建 `common/src/main/resources/flywheel.iris.mixins.json`（独立于 impl/backend mixins.json）+ MixinConfigPlugin：`ModList.get().isLoaded("iris")` 为 false 时 shouldApplyMixin 返回 false；在 `neoforge/src/main/resources/META-INF/neoforge.mods.toml` 登记
+- mixin 包 `common/src/main/java/dev/engine_room/flywheel/impl/compat/iris/mixin/`，移植最小集（参考 Colorwheel `mixin/iris/`，require 策略：构造器锚点 require=1，字符串锚点 require=0 保底）：
+  - `ProgramSetMixin`：注入构造，经 Iris readProgramSource 读 clrwl_* 源 + fallback 模式判定（无 clrwl_gbuffers → fallback 模式，用 Iris 标准 program 链）
+  - `ProgramSourceMixin`：暴露 source 访问（#version/#extension 解析）
+  - `ShaderPackSourceNamesMixin`：clrwl_* 文件名加入 Iris include 图白名单
+  - `IrisRenderingPipelineMixin`：createSolid/TranslucentGbuffersFramebuffer 访问器 + consumeFramebufferChanged + destroy() HEAD 注入（→ 桥回调清理缓存）
+  - `StandardMacrosMixin`：注入 `HAS_COLORWHEEL` define（与 mellow/Steadfast 现有代码兼容，不可改名）
+  - `ShaderPackMixin`：解析 colorwheel.properties（首发只解析 OIT 键存 holder，P3 消费）
+- 验证：runTest（无 Iris）确认 mixin 未注入且审计通过；runTestCompat（有 Iris 无 pack）确认注入正常
+
+### S3 — 嵌入点契约与顶点布局
+
+- `common/src/backend/java/dev/engine_room/flywheel/backend/iris/EmbedProgram.java`（枚举，对照 Colorwheel `shaderpack/ClrwlProgramId.java` L12-23）：11 个 program（6 gbuffers + 5 shadow），**契约字符串 1:1 保留**（`clrwl_gbuffers`/`clrwl_gbuffers_additive`/`clrwl_gbuffers_glint`/`clrwl_gbuffers_lightning`/`clrwl_gbuffers_translucent`/`clrwl_gbuffers_damagedblock` + SHADOW 系列），带 base 链（TRANSLUCENT→GBUFFERS）+ Iris `ProgramId` fallback 链（Terrain/Water/ArmorGlint/DamagedBlock/Shadow）+ afterTranslucent/shadow blend OFF 标志 + `fromTransparency(Transparency, isShadow)`（ORDER_INDEPENDENT 暂并入 TRANSLUCENT）
+- `common/src/backend/java/dev/engine_room/flywheel/backend/iris/IrisVertex.java`（对照 Colorwheel `engine/ClrwlVertex.java` L16-28）：10 项布局 position/color/tex/light/normal + entity(SHORT2)/midTexCoord(FLOAT2)/tangent(BYTE4)/midBlock(BYTE4) + overlay(SHORT2 尾置) + `IrisVertexView` + 布局 shader `assets/flywheel/flywheel/internal/iris/vertex_input.vert`（attribute 位置：_flw_aPos(0)…_flw_aNormal(5)、_clrwl_aEntity(6)、_clrwl_aMidTexCoord(7)、_clrwl_aTangent(8)、_clrwl_aMidBlock(9)、_flw_aOverlay(10)）
+- `common/src/backend/java/dev/engine_room/flywheel/backend/engine/iris/IrisMeshPool.java`（对照 Colorwheel `engine/ClrwlMeshPool.java`）：用 IrisVertex 布局，上传时计算 tangent/midUV/meshCenter（Iris NormalHelper，compileOnly 可用）；保留 AIC MeshPool 的 dirty 全量重排 + IndexPool 逻辑；VBO 双路径（GpuBuffer + 裸 GL bind，AIC MeshPool L86-179 已有先例）
+
+### S4 — 着色器编译管线（核心技术风险，尽早打通 mellow 单程序编译）
+
+- 新包 `common/src/backend/java/dev/engine_room/flywheel/backend/compile/iris/`：
+  - `IrisProgramCompiler.java`（对照 Colorwheel `compile/ClrwlPipelineCompiler.java`）：Flywheel instancing 组件链（api_impl.vert + InstanceStructComponent + InstanceType vertex shader + IrisVertex 布局 shader）嫁接 pack 的 clrwl vsh/fsh；define `IS_COLORWHEEL`（保持 shaderpack 兼容）；**走裸 GL 编译路径，不经过 FlwPipelines/RenderPipeline**
+  - `EmbedIrisProgram.java`（对照 Colorwheel `compile/ClrwlProgram.java` L93-220，**Iris 内部 API 调用唯一收拢点**）：Iris `ProgramUniforms/ProgramSamplers/ProgramImages` builder + `CommonUniforms.addDynamicUniforms(FogMode.PER_VERTEX)` + `customUniforms.assignTo` + `pipeline.addGbufferOrShadowSamplers`（保留 Flywheel 已占用纹理单元）；flipped supplier 三分（shadow→flippedBeforeShadow / afterTranslucent→flippedAfterTranslucent / 常规→flippedAfterPrepare）；`_FlwMaterialUniforms` 块 glUniformBlockBinding 到专用槽（避开 Iris UBO 槽位）
+  - `EmbedPrograms.java`（对照 Colorwheel `compile/ClrwlInstancedPrograms.java`）：按 IrisRenderingPipeline 实例缓存（`Map<IrisRenderingPipeline, PipelineData>`）；patched source 按 EmbedProgram 共享；brokenShaders 负缓存（编译失败永久跳过 + 一次性日志）；监听 S2 的 destroy 回调释放
+- `IrisShaderKey` = instanceType × materialShaders × fog × cutout × light × transparency × context × isShadow（**去掉 debug/OIT 维度避免组合膨胀**；现实规模 ~200-400 程序、惰性编译）
+
+### S5 — DrawManager + 引擎（复用 AIC 性能资产）
+
+- `common/src/backend/java/dev/engine_room/flywheel/backend/engine/iris/IrisInstancedDrawManager.java`（extends `DrawManager<InstancedInstancer<?>>`，对照 Colorwheel `instancing/ClrwlInstancedDrawManager.java`）：
+  - 复用 AIC `InstancedInstancer`（实例 VBO 增量上传 + 裸 GL texel buffer bind L191-196）、`InstancedLight`、`TextureBuffer`/`GlVertexArray`
+  - 排序分流：solidDraws/translucentDraws/oitDraws（首发 ORDER_INDEPENDENT 并入 translucentDraws，注释留 OitBackend.EMBEDDED 分支位）；DRAW_COMPARATOR 按 bias→meshIndex→材质（最小化 program 切换）
+  - 提交循环：prevProgram/prevFramebuffer 变更才 rebind；**材质参数走材质块 UBO**——复用 AIC `uploadMaterialBlocks`（BUFFER/RING_BUFFER 双模式），draw 时 `glBindBufferRange` 单调用替代 Colorwheel 每 draw ~10 次 glUniform（参考重写的实质性能优势）；embedded 矩阵启用材质块 @16 预留槽（writeMaterialBlock L633，EmbeddedEnvironment.flush 已产出数据）
+  - 全局 UBO：主 pass 复用 `Uniforms.update/bindAll`（槽 0-4）；shadow pass 新建 `IrisShadowFrameUniforms`（阴影 modelView/projection/frustum，绑槽 0）
+  - GL 状态纪律：所有裸 GL 段包 `GlStateTracker.getRestoreState()` + program unbind（ProgramUniforms.clearActiveUniforms/ProgramSamplers.clearActiveSamplers）+ framebuffer 绑定恢复 + blend equation 复位（InstancedDrawManager L389-478 的 OIT 段范式）
+  - OIT 预留接口：`IrisOitContract`（prepare/depthRange/transmittance/accumulate/composite，对照 Colorwheel `ClrwlOitFramebuffers` L35-79 契约），首发无实现，getOitFramebuffers 返回 Optional.empty() + TODO 锚点
+- `common/src/backend/java/dev/engine_room/flywheel/backend/engine/iris/IrisEmbeddingEngine.java`（extends `EngineImpl`，对照 Colorwheel `engine/ClrwlEngine.java` L153-165 分派）：覆写 render(RenderContext)——ShadowRenderContext→renderSolid/renderTranslucent(true)；TranslucentRenderContext→renderTranslucent(false)；常规→renderSolid(false)（主 solid 走 Flywheel 现有 afterEntities 入口，零新 hook）；beginFrame 捕获当前 ShaderPack/dimension/ProgramSet；异常走 EngineImpl 既有 triggerFallback
+- 新增 RenderContext 类型（backend sourceSet）：`ShadowRenderContext`（含 ShadowRenderingPhase SOLID/TRANSLUCENT）、`TranslucentRenderContext`
+
+### S6 — 渲染时机钩子（替代 Colorwheel 的 flw mixin，内置化的最大简化）
+
+- 半透明 pass：新增 LevelRendererMixin（neoforge 或 common main），目标 `NeoLambdas.NEO_RENDER_MAIN_PASS`（"lambda$addMainPass$1"，priority 高于 Iris 的 2000），`@At(CONSTANT "translucentTerrain")` 前注入 → 经桥转发 `engine.render(TranslucentRenderContext)`
+- 主 solid：FlywheelNeoForge L132-142 的 AfterOpaqueFeatures 入口不变（EngineImpl 分派自动处理）
+- uploadTiming 适配：AFTER_OPAQUE（默认）下 solid 融合、translucent 锚点复用已上传数据（materialSlices/uboSlices 字段暂存机制照 InstancedDrawManager L126-131）；FRAME_START 模式下锚点只 draw
+
+### S7 — 回退链与生命周期
+
+- supported() 实装（Backends.java）：`GlCompat.SUPPORTS_INSTANCING && IrisCompat.ACTIVE（经桥）&& isShaderPackInUse() && （pack 含 clrwl programs || fallback 模式）&& 程序可编译`；不兼容 → flywheel:off（与现状一致，不黑屏）
+- pack 热切换：桥监听 Iris.reload → levelRenderer.allChanged → `BackendManagerImpl.onReloadLevelRenderer`（既有 L123-126）重选后端 + engine 重建
+- Iris pipeline destroy：桥回调 → 清单 pipeline 的 PipelineData（FBO + 程序缓存），仿 ClrwlEngine.onIrisPipelineDestroy L202-205
+- 帧级降级：单程序编译失败 → brokenShaders 跳过；锚点段异常 → 本相位禁用计数（参照 crumblingDisabled L902-910 模式），持续故障才整后端 fallback
+- `IrisInstancedDrawManager.delete()` 完备性：instancer/irisMeshPool/instanceTexture/light + PipelineData 全量释放 + InstancingPrograms.release()
+
+### S8 — 验证（每步之后）
+
+- 每步：`:common:test` + `:neoforge:runTest` + `:neoforge:runTestCompat`
+- 渲染验证矩阵（`xvfb-run -a ./gradlew :neoforge:runClient`，client run 自带 Iris+testModelMod）：
+  - 无 Iris → flywheel:instancing（无回归）
+  - Iris 无 pack → flywheel:instancing
+  - mellow（fallback translucent）/ Steadfast（原生 translucent program）→ flywheel:iris_instancing，testModelMod 齿轮/盔甲架带 shaderpack 效果，`/flywheel backend` 确认，日志无 fallback
+  - 无 clrwl 的第三方 pack → flywheel:off 不黑屏
+  - shaderpack 热切换/关闭 → 后端切换正常
+- 可选：testModelMod 诊断日志（FlywheelTestModelMod.java L79-90）追加当前 backend id
+
+## P2 实施步骤（shadow pass）
+
+- `ShadowRendererMixin`（S2 已预留注册位）：注入 `"build blockentities"`（SOLID）与 `"translucent terrain"`（TRANSLUCENT）锚点（require=0 保底）
+- S5 的 IrisShadowFrameUniforms 实装（阴影 frustum 平面，视锥剔除用阴影 frustum，提供 `_flw_frustumCull` 宏开关防误杀）
+- `PackShadowDirectivesMixin`：shouldRenderFlywheelShadow 门控 + shadow blend OFF
+- 验证：mellow（oit.shadow.shadowcolor0=frontmost）/ Steadfast（oit.shadow=false）分别审计阴影下的 Flywheel 内容
+
+## P3 实施步骤（OIT-EMBEDDED，后续迭代）
+
+- 消费 S2 已解析的 colorwheel.properties OIT 键（mellow/Steadfast 均 coefficientRanks=3、colortex0 override）
+- `IrisOitFramebuffers`（对照 Colorwheel `engine/ClrwlOitFramebuffers.java`）：depthBounds + 系数 2D_ARRAY（rank=3）+ accumulate 写 pack colortex0 + composite 全屏 quad 到 Iris GlFramebuffer（blend override 按 pack 声明）
+- shader 资产复用 AIC 的 McGuire 2018 实现（OitPrograms/FlwOitPipelines 的 GLSL，**非 RenderPass 委托路径**——Iris 是裸 GL framebuffer）
+- 移植 AIC 优化：scissor/clear、GpuFence（与目标 framebuffer 无关的部分）
+- 配置接线：enableOit=true + OitBackend∈{AUTO(有 Iris), EMBEDDED} 时启用；环境不匹配 → 委托路径 + 日志
+- 文档：本计划记录首次编译现象（与 AIC OIT 委托同款说明）
+
+## 依赖关系
+
+```
+S1（配置/注册）→ S2（桥接/mixin，签名先定稿）→ S3（契约/布局）
+S2 + S3 → S4（编译，关键路径，尽早打通 mellow 单程序）→ S5（DrawManager/引擎）
+S3 与 S4 可部分并行；S5 → S6（钩子）→ S7（回退/生命周期）
+S8 贯穿每步；P2 依赖 P1 完成；P3 依赖 P1+P2
+```
+
+## 风险与缓解
+
+| 风险 | 缓解 |
+|---|---|
+| framegraph 下裸 GL 状态污染（MC/Iris/Flywheel 三方混用） | AIC OIT 段已验证的快照/恢复范式；裸 GL 收敛到 3 个锚点；异常→triggerFallback |
+| Iris 内部 API 漂移（addGbufferOrShadowSamplers 等无稳定承诺） | Iris 内部调用收拢到 EmbedIrisProgram 单类；版本钉 gradle.properties iris_version；升级时唯一点检对象；字符串锚点 require=0 |
+| runTest 无 Iris 环境 mixin 崩溃 | 独立 flywheel.iris.mixins.json + MixinConfigPlugin 门控，双审计两态分别验证 |
+| 程序组合爆炸/首帧卡顿 | 惰性编译；patched source 按 EmbedProgram 共享；key 去 debug/OIT 维度；brokenShaders 负缓存；pipeline destroy 即释放 |
+| attribute 位置错误（overlay@10 ≠ 原生@3） | 布局集中在 IrisVertex 单一定义；编译期断言 location 常量；runClient 目视审计 |
+| mellow 无 translucent program | base 链回退（TRANSLUCENT→GBUFFERS→Iris gbuffers_water），测试矩阵分别覆盖 |
+| GPLv3 污染（Steadfast） | 仅运行时兼容；代码按 Colorwheel（MIT）设计干净室重写、自有命名（clrwl_* 契约字符串是跨 mod 标准除外） |
+| 双后端切换资源泄漏 | delete() 链完备性测试；onIrisPipelineDestroy 精确释放单 pipeline 缓存 |
+| AIC 临时分支过度设计 | 首发砍掉 fallback-mode 合成源/告警 UI/视锥剔除（AIC 差异化优化放 P2 后评估）；够用就好 |
+
+## Rejected Alternatives
+
+1. **IrisApi.assignPipeline 公开 API 路线**：Iris 拦截 RenderPipeline 编译并替换为原版顶点格式程序，Flywheel 实例格式（texel buffer instancing）无法被消费——机制性不可行（Agent C 经 iris-git 源码验证）
+2. **iris-flw-compat 的 shader 合并路线（glsl-transformer）**：Flywheel 1.x shader 已复杂到 1000+ 行（作者自认 0.6 方案不再适用）；且 glsl-transformer 是 AGPL-3.0，不能并入 MIT 项目
+3. **直接移植 Colorwheel 代码**：用户选择参考重写——Colorwheel 的独立 mod 冗余（Xplat/SafeFlw/独立配置/8 个 flw mixin）与 AIC 分层架构不符，重写可获得材质块 UBO 等性能优势
+4. **复用现有 MeshPool**：顶点布局不兼容（InternalVertex 6 项 vs 嵌入点 10 项），必须独立 IrisMeshPool
+5. **MVP 只 opaque**：透明内容（Create 机壳/玻璃等）是常见渲染内容，缺失价值太低；改为 opaque+translucent 首发、shadow 放 P2 的折中
+6. **OitBackend 单枚举含 OFF（兼任总开关）**：用户定案为 enableOit（总开关）+ OitBackend（AUTO/NATIVE/EMBEDDED）双配置，职责更清晰
+
+## 关键参考文件
+
+- Flywheel-AIC：`Backends.java`（注册点）、`engine/EngineImpl.java`（引擎基类）、`engine/instancing/InstancedDrawManager.java`（裸 GL 范式 + 性能资产）、`backend/InternalVertex.java`（布局对照）、`impl/compat/IrisCompat.java`（桥接蓝本）
+- Colorwheel 26.1/dev：`compile/ClrwlProgram.java`（Iris 集成机制蓝本）、`shaderpack/ClrwlProgramId.java`（契约）、`instancing/ClrwlInstancedDrawManager.java`（提交模式）、`mixin/iris/ProgramSetMixin.java`（源加载）、`engine/ClrwlEngine.java`（分派）
+- iris-git 26.1：`pipeline/IrisRenderingPipeline.java`、`shadows/ShadowRenderer.java`（锚点）、`NeoLambdas.java`、`api/v0/IrisApi.java`（公开 API 边界）
+- shaderpack：`Shaders/mellow/shaders/program/clrwl_*` + `colorwheel.properties`（MIT，可深入参考）；`Shaders/Steadfast/shaders/clrwl_*`（仅契约参考，不复制）
