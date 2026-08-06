@@ -6,6 +6,7 @@ import dev.engine_room.flywheel.backend.compile.InstancingPrograms;
 import dev.engine_room.flywheel.backend.compile.iris.EmbedPrograms;
 import dev.engine_room.flywheel.backend.engine.EngineImpl;
 import dev.engine_room.flywheel.backend.engine.instancing.InstancedDrawManager;
+import dev.engine_room.flywheel.backend.engine.iris.IrisEmbeddingEngine;
 import dev.engine_room.flywheel.backend.engine.iris.IrisInstancedDrawManager;
 import dev.engine_room.flywheel.backend.gl.GlCompat;
 import dev.engine_room.flywheel.backend.iris.IrisEmbedBridge;
@@ -47,7 +48,7 @@ public final class Backends {
 	 * （Iris + shaderpack + pack 含 clrwl_gbuffers）。
 	 */
 	public static final Backend IRIS_INSTANCING = SimpleBackend.builder()
-			.engineFactory(level -> new EngineImpl(level, new IrisInstancedDrawManager(EmbedPrograms.build()), 256))
+			.engineFactory(level -> new IrisEmbeddingEngine(level, new IrisInstancedDrawManager(EmbedPrograms.build()), 256))
 			.priority(400)
 			.supported(() -> GlCompat.SUPPORTS_INSTANCING && IrisEmbedBridge.INSTANCE.isShaderPackInUse() && IrisEmbedBridge.INSTANCE.hasClrwlSupport())
 			.register(ResourceUtil.rl("iris_instancing"));

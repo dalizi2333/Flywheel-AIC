@@ -12,7 +12,13 @@ in vec4 _clrwl_aTangent;
 in vec4 _clrwl_aMidBlock;
 in vec2 _flw_aOverlay;
 
-void _flw_layoutVertex() {
+// 嵌入点扩展顶点数据（本函数赋值；pack 的 clrwl vsh 消费）——声明必须在赋值前
+vec2 clrwl_vertexEntity;
+vec2 clrwl_vertexMidTexCoord;
+vec4 clrwl_vertexTangent;
+vec4 clrwl_vertexMidMesh;
+
+void _clrwl_layoutVertex() {
     flw_vertexPos = vec4(_flw_aPos, 1.0);
     flw_vertexColor = _flw_aColor;
     flw_vertexTexCoord = _flw_aTexCoord;

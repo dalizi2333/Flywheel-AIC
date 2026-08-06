@@ -17,6 +17,7 @@ import dev.engine_room.flywheel.api.backend.Engine;
 import dev.engine_room.flywheel.api.instance.Instance;
 import dev.engine_room.flywheel.api.instance.InstanceType;
 import dev.engine_room.flywheel.api.material.Material;
+import dev.engine_room.flywheel.api.material.Transparency;
 import dev.engine_room.flywheel.backend.FlwBackend;
 import dev.engine_room.flywheel.backend.Samplers;
 import dev.engine_room.flywheel.backend.compile.ContextShader;
@@ -67,13 +68,20 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	private final TextureBuffer instanceTexture;
 
 	private final List<IrisDraw> allDraws = new ArrayList<>();
-	private final List<IrisDraw> draws = new ArrayList<>();
+	private final List<IrisDraw> solidDraws = new ArrayList<>();
+	private final List<IrisDraw> translucentDraws = new ArrayList<>();
 	private boolean needSort;
 
 	/**
 	 * 当前 pipeline 的 gbuffers framebuffer（per-program；pipeline destroy 时清空重建）。
 	 */
 	private final Map<EmbedProgram, GlFramebuffer> framebuffers = new EnumMap<>(EmbedProgram.class);
+
+	/**
+	 * 程序缓存（per-pipeline；持久复用——每帧新建+释放会导致每帧重编译，严重卡顿）。
+	 */
+	@Nullable
+	private EmbedPrograms.PipelineProgramCache programCache;
 
 	public IrisInstancedDrawManager(EmbedPrograms programs) {
 		this.programs = programs;
@@ -103,10 +111,28 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		if (needSort) {
 			allDraws.sort(DRAW_COMPARATOR);
 
-			draws.clear();
-			draws.addAll(allDraws);
+			splitDraws();
 			needSort = false;
 		}
+
+		if (allDraws.isEmpty()) {
+			return;
+		}
+
+		// AFTER_OPAQUE（默认）模式：EngineImpl.render 调 drawManager.render——
+		// 上传+绘制一体（与 AIC InstancedDrawManager.render 同语义）
+		var encoder = RenderSystem.getDevice()
+				.createCommandEncoder();
+
+		for (var instancer : instancers.values()) {
+			instancer.updateBuffer(encoder);
+		}
+
+		meshPool.flush(encoder);
+		light.flush(lightStorage, encoder);
+		Uniforms.uploadAll(encoder);
+
+		renderIris(solidDraws);
 	}
 
 	@Override
@@ -129,8 +155,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		if (needSort) {
 			allDraws.sort(DRAW_COMPARATOR);
 
-			draws.clear();
-			draws.addAll(allDraws);
+			splitDraws();
 			needSort = false;
 		}
 
@@ -147,6 +172,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 		meshPool.flush(encoder);
 		light.flush(lightStorage, encoder);
+		Uniforms.uploadAll(encoder);
 	}
 
 	@Override
@@ -155,22 +181,51 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			return;
 		}
 
-		renderIris();
+		renderIris(solidDraws);
+	}
+
+	/**
+	 * 半透明提交（S6：RenderLevelStageEvent.AfterTranslucentFeatures 时机——
+	 * translucent 地形之前，与 Colorwheel 的 translucentTerrain 注入位置语义一致）。
+	 */
+	public void renderTranslucent() {
+		if (translucentDraws.isEmpty()) {
+			return;
+		}
+
+		renderIris(translucentDraws);
+	}
+
+	private void splitDraws() {
+		solidDraws.clear();
+		translucentDraws.clear();
+
+		for (var draw : allDraws) {
+			var transparency = draw.material()
+					.transparency();
+
+			if (transparency == Transparency.TRANSLUCENT || transparency == Transparency.ORDER_INDEPENDENT) {
+				translucentDraws.add(draw);
+			} else {
+				solidDraws.add(draw);
+			}
+		}
 	}
 
 	/**
 	 * 裸 GL 绘制到 Iris gbuffers framebuffer（状态快照/恢复纪律参考 InstancedDrawManager
 	 * 的 OIT 段；异常仅本帧降级，不触发整后端 fallback）。
 	 */
-	private void renderIris() {
+	private void renderIris(List<IrisDraw> draws) {
 		Object pipelineObj = IrisEmbedBridge.INSTANCE.getPipeline();
 
 		if (!(pipelineObj instanceof IrisRenderingPipeline pipeline)) {
 			return;
 		}
 
-		var programCache = programs.createPipelineProgramsCache();
-
+		if (programCache == null) {
+			programCache = programs.createPipelineProgramsCache();
+		}
 		try (var state = GlStateTracker.getRestoreState()) {
 			// framebuffer 尺寸变更（窗口 resize）→ 重建
 			if (IrisEmbedBridge.INSTANCE.consumeFramebufferChanged()) {
@@ -219,8 +274,6 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			}
 		} catch (RuntimeException e) {
 			FlwBackend.LOGGER.error("Iris 嵌入点渲染失败（本帧降级）", e);
-		} finally {
-			programCache.delete();
 		}
 	}
 
@@ -300,6 +353,11 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	 */
 	public void onIrisPipelineDestroy() {
 		deleteFramebuffers();
+
+		if (programCache != null) {
+			programCache.delete();
+			programCache = null;
+		}
 	}
 
 	private void deleteFramebuffers() {
@@ -373,9 +431,10 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		}
 
 		public boolean deleted() {
-			// instancer.delete() 置 vbo=null（InstancedInstancer 无 isDeleted）——
-			// 以此作为 draw 的删除标志（removeEmptyInstancers 删除 instancer 后生效）
-			return instancer.vbo() == null;
+			// vbo 在 updateBuffer 时才创建（init 是空方法）——不能以 vbo==null 判断删除，
+			// 否则首帧（上传前）draw 全被误删。与 removeEmptyInstancers 同语义：
+			// 空 instancer 的 draw 删除（非空 instancer 的 draw 保留）
+			return instancer.instanceCount() == 0;
 		}
 
 		public void delete() {

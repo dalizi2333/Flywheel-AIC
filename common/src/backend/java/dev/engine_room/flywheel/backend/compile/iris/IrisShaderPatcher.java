@@ -75,6 +75,16 @@ public final class IrisShaderPatcher {
 	private static final Pattern VERSION_LINE = Pattern.compile("^\\s*#version\\b.*$", Pattern.MULTILINE);
 	private static final Pattern EXTENSION_LINE = Pattern.compile("^\\s*#extension\\b.*$", Pattern.MULTILINE);
 	private static final Pattern ATTRIBUTE_DECLARATION = Pattern.compile("^\\s*attribute\\s+[^;]+;\\s*$", Pattern.MULTILINE);
+	/**
+	 * entityColor 的 uniform 声明删除（pack 的 all_the_uniforms 风格）：引用替换为
+	 * clrwl_overlayColor（胶水提供），声明必须移除防重复声明冲突。
+	 */
+	private static final Pattern ENTITY_COLOR_DECLARATION = Pattern.compile("^\\s*uniform\\s+vec4\\s+entityColor\\s*;\\s*$", Pattern.MULTILINE);
+	/**
+	 * gtexture 的 sampler2D 声明删除（pack 的 all_the_uniforms 风格）：引用替换为
+	 * flw_diffuseTex（api_impl.frag 提供声明），声明必须移除防重复声明冲突。
+	 */
+	private static final Pattern GTEXTURE_DECLARATION = Pattern.compile("^\\s*uniform\\s+sampler2D\\s+gtexture\\s*;\\s*$", Pattern.MULTILINE);
 	private static final Pattern MAIN_FUNCTION = Pattern.compile("\\bvoid\\s+main\\s*\\(\\s*\\)");
 
 	private IrisShaderPatcher() {
@@ -97,6 +107,12 @@ public final class IrisShaderPatcher {
 	private static String patch(String source, String varyingKeyword) {
 		String out = VERSION_LINE.matcher(source).replaceAll("");
 		out = EXTENSION_LINE.matcher(out).replaceAll("");
+
+		// entityColor uniform 声明删除必须先于引用替换（声明形式是 entityColor，
+		// 替换后变成 clrwl_overlayColor 就匹配不到了）
+		out = ENTITY_COLOR_DECLARATION.matcher(out).replaceAll("");
+		// gtexture 声明删除同理（替换后变成 flw_diffuseTex 匹配不到）
+		out = GTEXTURE_DECLARATION.matcher(out).replaceAll("");
 
 		for (var replacement : IDENTIFIER_REPLACEMENTS) {
 			out = replacement.applyTo(out);

@@ -122,6 +122,20 @@ class IrisShaderPatcherTest {
 	}
 
 	@Test
+	void deletesEntityColorDeclaration() {
+		String input = """
+				uniform vec4 entityColor;
+				void main() { gl_FragColor = entityColor; }
+				""";
+
+		String out = IrisShaderPatcher.patchFragment(input);
+
+		// uniform 声明删除（防与胶水的 clrwl_overlayColor 冲突）；引用替换
+		org.junit.jupiter.api.Assertions.assertFalse(out.contains("uniform vec4 entityColor"));
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("clrwl_overlayColor"));
+	}
+
+	@Test
 	void mainIsRenamedOnce() {
 		String input = "void main() { gl_Position = ftransform(); }";
 		String out = IrisShaderPatcher.patchVertex(input);

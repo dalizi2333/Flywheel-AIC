@@ -1,11 +1,16 @@
 // PLAN_IRIS_EMBEDDING.md S4: 嵌入点片元胶水（拼接在 pack 的 patched clrwl fsh 之前）。
 // 提供 pack 契约函数：clrwl_computeFragment / clrwl_computeDiscard / clrwl_getDebugColor，
 // 内部经 Flywheel 材质/光照管线（flw_materialFragment/flw_shaderLight）。
-#moj_import <flywheel:internal/depth.glsl>
-#moj_import <flywheel:internal/diffuse.glsl>
-#moj_import <flywheel:internal/colorizer.glsl>
+// 注意：不 import diffuse/depth/colorizer——pack 展开源自带同名函数（mellow 的
+// lib），重复定义冲突；diffuse 实现内联并加 clrwl_ 前缀避让。
 
 vec4 clrwl_overlayColor = vec4(0.0);
+
+// 嵌入点扩展顶点数据（vsh 传入的全局变量，pack 的 clrwl fsh 消费）
+vec2 clrwl_vertexEntity;
+vec2 clrwl_vertexMidTexCoord;
+vec4 clrwl_vertexTangent;
+vec4 clrwl_vertexMidMesh;
 
 // pack 的 main 经 patcher 改名；前向声明供 _clrwl_main 调用（定义拼接在后方）
 void _clrwl_shader_main();
@@ -13,6 +18,29 @@ void _clrwl_shader_main();
 void _clrwl_main()
 {
     _clrwl_shader_main();
+}
+
+// 材质雾过滤：AIC 用 UberShaderComponent 按材质生成 switch（flw_fogFilter）；
+// 嵌入点首发恒等（pack 自带雾处理，材质雾过滤列入后续迭代）
+vec4 flw_fogFilter(vec4 color) {
+    return color;
+}
+
+// 内联 diffuse（AIC diffuse.glsl 同款实现，clrwl_ 前缀防与 pack 同名函数冲突）
+float clrwl_diffuse(vec3 normal) {
+    vec3 n2 = normal * normal * vec3(.6, .25, .8);
+    return min(n2.x + n2.y * (3. + normal.y) + n2.z, 1.);
+}
+
+float clrwl_diffuseNether(vec3 normal) {
+    vec3 n2 = normal * normal * vec3(.6, .9, .8);
+    return min(n2.x + n2.y + n2.z, 1.);
+}
+
+float clrwl_diffuseFromLightDirections(vec3 normal) {
+    float light0 = max(0.0, dot(flw_light0Direction, normal));
+    float light1 = max(0.0, dot(flw_light1Direction, normal));
+    return min(1.0, (light0 + light1) * 0.6 + 0.4);
 }
 
 void clrwl_computeDiscard(vec4 color)
@@ -29,17 +57,17 @@ float _clrwl_diffuseFactor()
 {
     if (flw_material.cardinalLightingMode == 2u)
     {
-        return diffuseFromLightDirections(flw_vertexNormal);
+        return clrwl_diffuseFromLightDirections(flw_vertexNormal);
     }
     else if (flw_material.cardinalLightingMode == 1u)
     {
         if (flw_constantAmbientLight == 1u)
         {
-            return diffuseNether(flw_vertexNormal);
+            return clrwl_diffuseNether(flw_vertexNormal);
         }
         else
         {
-            return diffuse(flw_vertexNormal);
+            return clrwl_diffuse(flw_vertexNormal);
         }
     }
     else
@@ -78,9 +106,6 @@ void clrwl_getDebugColor(inout vec4 color)
             break;
         case 2u:
             color = vec4(clrwl_vertexTangent.xyz * .5 + .5, 1.);
-            break;
-        case 4u:
-            color = _flw_id2Color(uint(abs(clrwl_vertexEntity.x)));
             break;
         case 5u:
             color = vec4(sign(flw_vertexTexCoord.x - clrwl_vertexMidTexCoord.x), sign(flw_vertexTexCoord.y - clrwl_vertexMidTexCoord.y), 0.0, 1.);

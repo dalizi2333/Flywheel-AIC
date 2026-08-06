@@ -35,8 +35,12 @@ import net.minecraft.resources.Identifier;
 public class IrisProgramCompiler {
 	private static final Identifier API_IMPL_VERT = ResourceUtil.rl("internal/api_impl.vert");
 	private static final Identifier API_IMPL_FRAG = ResourceUtil.rl("internal/api_impl.frag");
+	private static final Identifier COMPONENTS_HEADER_FRAG = ResourceUtil.rl("internal/components_header.frag");
+	private static final Identifier IRIS_COMMON_VERT = ResourceUtil.rl("internal/iris/common.vert");
 	private static final Identifier IRIS_COMPAT_VERT = ResourceUtil.rl("internal/iris/iris_compat.vert");
 	private static final Identifier IRIS_COMPAT_FRAG = ResourceUtil.rl("internal/iris/iris_compat.frag");
+	private static final Identifier PACKED_MATERIAL_GLSL = ResourceUtil.rl("internal/packed_material.glsl");
+	private static final Identifier INSTANCING_LIGHT_GLSL = ResourceUtil.rl("internal/instancing/light.glsl");
 	private static final Identifier INSTANCING_MAIN_VERT = ResourceUtil.rl("internal/iris/instancing_main.vert");
 	private static final Identifier INSTANCING_MAIN_FRAG = ResourceUtil.rl("internal/iris/instancing_main.frag");
 
@@ -89,6 +93,11 @@ public class IrisProgramCompiler {
 		compilation.appendComponent(sources.get(IRIS_COMPAT_VERT));
 		compilation.appendComponent(new BufferTextureInstanceComponent(instanceType));
 		compilation.appendComponent(new IrisShaderComponent(key.program().programName() + ".vsh", patchedPack));
+		// main.vert 的 import 显式前置（main 必须是最后一个 SourceFile——#line 文件号
+		// 最大，Iris 编译器按文件号解析符号，否则 main 调用 import 中的函数报 undefined）
+		compilation.appendComponent(sources.get(IRIS_COMMON_VERT));
+		compilation.appendComponent(sources.get(PACKED_MATERIAL_GLSL));
+		compilation.appendComponent(sources.get(INSTANCING_LIGHT_GLSL));
 		compilation.appendComponent(sources.get(INSTANCING_MAIN_VERT));
 
 		return compilation.source();
@@ -103,12 +112,16 @@ public class IrisProgramCompiler {
 
 		compilation.define("IS_COLORWHEEL");
 
+		compilation.appendComponent(sources.get(COMPONENTS_HEADER_FRAG));
 		compilation.appendComponent(sources.get(API_IMPL_FRAG));
 		compilation.appendComponent(sources.get(shaders.fragmentSource()));
 		compilation.appendComponent(sources.get(material.light()
 				.source()));
 		compilation.appendComponent(sources.get(IRIS_COMPAT_FRAG));
 		compilation.appendComponent(new IrisShaderComponent(key.program().programName() + ".fsh", patchedPack));
+		// main.frag 的 import 显式前置（同 vertex；common.frag 自带 packed_material import）
+		compilation.appendComponent(sources.get(ResourceUtil.rl("internal/iris/common.frag")));
+		compilation.appendComponent(sources.get(INSTANCING_LIGHT_GLSL));
 		compilation.appendComponent(sources.get(INSTANCING_MAIN_FRAG));
 
 		return compilation.source();

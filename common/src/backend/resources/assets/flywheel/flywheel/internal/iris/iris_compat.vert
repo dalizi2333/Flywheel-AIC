@@ -7,6 +7,9 @@ uniform mat4 flw_textureMatrix1 = mat4(1.0);
 
 vec4 clrwl_overlayColor = vec4(0.0);
 
+// pack 的 gl_NormalMatrix 替换目标（法线已在 _clrwl_main 变换+归一化，单位阵近似）
+mat3 flw_normalMatrix = mat3(1.0);
+
 // pack 的 main 经 patcher 改名；前向声明供 _clrwl_main 调用（定义拼接在后方）
 void _clrwl_shader_main();
 
