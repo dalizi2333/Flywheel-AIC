@@ -133,6 +133,7 @@
 - ✅ 门控（方案偏差）：原计划 `PackShadowDirectivesMixin` 不可行——**ShaderPack.base 与维度 ProgramSet 的 packDirectives 是独立实例**（ProgramSet 构造各自 new PackDirectives），IrisRenderingPipeline 构造 ShadowRenderer 用的是维度 ProgramSet 的 directives，ShaderPackMixin 设置在 base 上的标志不可达 → 改为 ShadowRendererMixin `<init>` 注入经 pipeline.pack（IrisRenderingPipelineAccessor.flywheel$getPack）→ ShaderPackAccessor 读 colorwheel.properties 的 `shadow` 键（默认 true；PackShadowDirectivesMixin/Accessor 已删，避免死代码）
 - ✅ `IrisShaderProperties` 解析 `shadow` 键（默认 true，与 Colorwheel 契约一致）
 - 验证：`:common:test` + `:neoforge:runTest` + `:neoforge:runTestCompat` 通过；runClient + mellow 实测齿轮有投影。Steadfast（oit.shadow=false）实测列入后续（对比 1.21.1 行为时一并验证）
+- ✅ 顶面阴影全黑修复（P2 验收发现）：mellow lighting 用 `gl_NormalMatrix`（patcher → `flw_normalMatrix`）把世界空间法线变换到 view space 计算 shadow bias；P1 的 `flw_normalMatrix = mat3(1.0)`（单位阵）使法线停在世界空间，高角度顺光俯视时顶面 bias 坐标系错误 → shadow 采样全遮蔽 → 顶面全黑。修复：`instancing_main.vert` main 赋值 `flw_normalMatrix = mat3(transpose(inverse(flw_view)))`（与 Colorwheel 的 `clrwl_normal` 同款）；低速旋转实测阴影平滑跟随，确认高速旋转的阴影抖动为正常采样反应（非 bug）
 
 ## P3 实施步骤（OIT-EMBEDDED，后续迭代）
 
