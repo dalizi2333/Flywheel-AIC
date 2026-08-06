@@ -1,7 +1,7 @@
 // PLAN_IRIS_EMBEDDING.md S4: 嵌入点顶点主程序（定义 main，调 _clrwl_main → pack 的
 // _clrwl_shader_main）。材质块编码与 AIC 原生 instancing 一致（uvec2：x 高 32 位
 // fog/cutout 索引，y 材质属性）。
-#moj_import <flywheel:internal/common.vert>
+#moj_import <flywheel:internal/iris/common.vert>
 #moj_import <flywheel:internal/packed_material.glsl>
 #moj_import <flywheel:internal/instancing/light.glsl>
 

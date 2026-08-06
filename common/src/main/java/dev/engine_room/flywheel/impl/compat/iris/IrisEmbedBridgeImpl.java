@@ -5,8 +5,11 @@ import java.util.Optional;
 import dev.engine_room.flywheel.backend.iris.EmbedProgram;
 import dev.engine_room.flywheel.backend.iris.IrisEmbedBridge;
 import dev.engine_room.flywheel.impl.compat.IrisCompat;
+import dev.engine_room.flywheel.impl.compat.iris.accessor.IrisRenderingPipelineAccessor;
 import dev.engine_room.flywheel.impl.compat.iris.accessor.ProgramSetAccessor;
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
 
@@ -91,6 +94,48 @@ public class IrisEmbedBridgeImpl implements IrisEmbedBridge {
 		return accessor.flywheel$getClrwlProgramSource(program)
 				.flatMap(source -> vertex ? source.getVertexSource() : source.getFragmentSource())
 				.orElse(null);
+	}
+
+	@Override
+	public Object createGbuffersFramebuffer(EmbedProgram program) {
+		if (!IrisCompat.ACTIVE) {
+			return null;
+		}
+
+		Object pipelineObj = getPipeline();
+		Object programSet = getProgramSet();
+
+		if (!(pipelineObj instanceof IrisRenderingPipeline pipeline)
+				|| !(pipeline instanceof IrisRenderingPipelineAccessor accessor)
+				|| !(programSet instanceof ProgramSet casted)
+				|| !(casted instanceof ProgramSetAccessor programAccessor)) {
+			return null;
+		}
+
+		return programAccessor.flywheel$getClrwlProgramSource(program)
+				.map(source -> program.afterTranslucent()
+						? accessor.flywheel$createTranslucentGbuffersFramebuffer(source)
+						: accessor.flywheel$createSolidGbuffersFramebuffer(source))
+				.map(framebuffer -> (Object) framebuffer)
+				.orElse(null);
+	}
+
+	@Override
+	public void destroyGbuffersFramebuffer(Object framebuffer) {
+		if (!(getPipeline() instanceof IrisRenderingPipelineAccessor accessor) || !(framebuffer instanceof GlFramebuffer fbo)) {
+			return;
+		}
+
+		accessor.flywheel$destroyGbuffersFramebuffer(fbo);
+	}
+
+	@Override
+	public boolean consumeFramebufferChanged() {
+		if (!(getPipeline() instanceof IrisRenderingPipelineAccessor accessor)) {
+			return false;
+		}
+
+		return accessor.flywheel$consumeFramebufferChanged();
 	}
 
 	@Override

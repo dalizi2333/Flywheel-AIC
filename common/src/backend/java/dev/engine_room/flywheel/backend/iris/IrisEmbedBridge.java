@@ -85,6 +85,25 @@ public interface IrisEmbedBridge {
 	String getProgramFragmentSource(EmbedProgram program);
 
 	/**
+	 * 经 Iris 渲染管线创建某嵌入点 program 的 gbuffers framebuffer（solid 或
+	 * translucent 由 program 的 afterTranslucent 决定）。
+	 *
+	 * @return Iris {@code GlFramebuffer}（Object 避免 Iris 类型泄漏），失败 null。
+	 */
+	@Nullable
+	Object createGbuffersFramebuffer(EmbedProgram program);
+
+	/**
+	 * 销毁经 {@link #createGbuffersFramebuffer} 创建的 framebuffer。
+	 */
+	void destroyGbuffersFramebuffer(Object framebuffer);
+
+	/**
+	 * 消费 Iris 管线的 framebuffer 变更信号（窗口 resize 后为 true）。
+	 */
+	boolean consumeFramebufferChanged();
+
+	/**
 	 * Iris 渲染管线销毁回调（切换/关闭 shaderpack 时触发）。S5 引擎接线前为 no-op。
 	 */
 	void onIrisPipelineDestroy();
@@ -133,6 +152,20 @@ public interface IrisEmbedBridge {
 		@Override
 		public String getProgramFragmentSource(EmbedProgram program) {
 			return null;
+		}
+
+		@Override
+		public Object createGbuffersFramebuffer(EmbedProgram program) {
+			return null;
+		}
+
+		@Override
+		public void destroyGbuffersFramebuffer(Object framebuffer) {
+		}
+
+		@Override
+		public boolean consumeFramebufferChanged() {
+			return false;
 		}
 
 		@Override

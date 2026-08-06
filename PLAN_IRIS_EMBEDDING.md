@@ -70,7 +70,11 @@
 
 **机制要点**：fsh 侧 `_clrwl_main()`（调 pack 的 `_clrwl_shader_main`）在 iris_compat.frag 定义（前向声明）；vsh 侧 `_clrwl_main`（mesh center 变换 + 嵌入矩阵 + 光照 + overlay + 调 pack main）在后续 S5 的嵌入点 common.vert 提供（当前 vsh 链复用 AIC common.vert 的 `_flw_main`——待 S5 引擎接线时替换为嵌入点版，见 S5 备注）。
 
-### S5 — DrawManager + 引擎（复用 AIC 性能资产）（待办）
+### S5 — DrawManager + 引擎（复用 AIC 性能资产）（进行中：S5a 完成，S5b 待办）
+
+✅ S5a（本提交）：嵌入点版 `common.vert`（`_clrwl_main`：mesh center 虚拟顶点变换 + 嵌入矩阵 + midMesh 更新 + fog 距离 + 调 pack main；instancing_main.vert 改 import）+ `IrisInstancedDrawManager`（复用 InstancedInstancer/InstancedLight/Uniforms，裸 GL 绘制到 Iris gbuffers framebuffer，per-program framebuffer 缓存，材质参数首发 uniform 直传）+ `Backends` 接线（engineFactory → IrisInstancedDrawManager，supported 实装：Iris + shaderpack + hasClrwlSupport）+ 桥扩展（create/destroyGbuffersFramebuffer/consumeFramebufferChanged）+ `EmbeddedEnvironment` 加 poseComposed/normalComposed getter。
+
+**待办/已知取舍**：① 材质块 UBO + glBindBufferRange 优化未做（首发 uniform 直传，性能优化列入后续）；② IrisDraw 删除标志用 instancer.vbo()==null（InstancedInstancer 无 isDeleted）；③ translucent 首版同段绘制（S6 挂 translucent 时机）；④ crumbling 不进嵌入点路径；⑤ S6 的 LevelRendererMixin 半透明注入未做——当前嵌入点渲染只覆盖 afterEntities（solid）时机。
 
 - 新包 `common/src/backend/java/dev/engine_room/flywheel/backend/compile/iris/`：
   - `IrisProgramCompiler.java`（对照 Colorwheel `compile/ClrwlPipelineCompiler.java`）：Flywheel instancing 组件链（api_impl.vert + InstanceStructComponent + InstanceType vertex shader + IrisVertex 布局 shader）嫁接 pack 的 clrwl vsh/fsh；define `IS_COLORWHEEL`（保持 shaderpack 兼容）；**走裸 GL 编译路径，不经过 FlwPipelines/RenderPipeline**

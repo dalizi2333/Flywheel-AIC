@@ -87,6 +87,20 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
 		program.setMat3(EmbeddingUniforms.NORMAL_MATRIX, normalComposed);
 	}
 
+	/**
+	 * 组合后的模型矩阵（含父环境；嵌入点程序经此上传，非 GlProgram 无法走 setupDraw）。
+	 */
+	public Matrix4fc poseComposed() {
+		return poseComposed;
+	}
+
+	/**
+	 * 组合后的法线矩阵（含父环境；见 {@link #poseComposed()}）。
+	 */
+	public Matrix3fc normalComposed() {
+		return normalComposed;
+	}
+
 	@Override
 	public int matrixIndex() {
 		return matrixIndex;

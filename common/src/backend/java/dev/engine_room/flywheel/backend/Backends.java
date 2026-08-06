@@ -3,9 +3,12 @@ package dev.engine_room.flywheel.backend;
 import dev.engine_room.flywheel.api.backend.Backend;
 import dev.engine_room.flywheel.backend.compile.FlwPrograms;
 import dev.engine_room.flywheel.backend.compile.InstancingPrograms;
+import dev.engine_room.flywheel.backend.compile.iris.EmbedPrograms;
 import dev.engine_room.flywheel.backend.engine.EngineImpl;
 import dev.engine_room.flywheel.backend.engine.instancing.InstancedDrawManager;
+import dev.engine_room.flywheel.backend.engine.iris.IrisInstancedDrawManager;
 import dev.engine_room.flywheel.backend.gl.GlCompat;
+import dev.engine_room.flywheel.backend.iris.IrisEmbedBridge;
 import dev.engine_room.flywheel.lib.backend.SimpleBackend;
 import dev.engine_room.flywheel.lib.util.ResourceUtil;
 import dev.engine_room.flywheel.lib.util.ShadersModHelper;
@@ -36,16 +39,17 @@ public final class Backends {
 	/**
 	 * PLAN_IRIS_EMBEDDING.md S1：Colorwheel 式 Iris 嵌入点后端（flywheel:iris_instancing）。
 	 * Iris + 兼容 shaderpack（mellow/Steadfast 的 clrwl_* program）激活时，经嵌入点
-	 * instancing 渲染 Flywheel 内容，效果与 shaderpack 匹配。当前为骨架：supported 恒
-	 * false（S7 实装判定），engineFactory 占位（S5 替换为 IrisEmbeddingEngine），行为零变化。
+	 * instancing 渲染 Flywheel 内容，效果与 shaderpack 匹配。
 	 * <p>priority 400 低于 INSTANCING（500）：defaultBackend() 取 priority 最高者且不看
 	 * supported，若高于 500 会把无 pack 环境的默认后端顶成 iris_instancing（每次选择都
 	 * 回退告警）。两者 supported 互斥（isShaderPackInUse），priority 顺序不影响选择结果。
+	 * <p>S5：engineFactory 接 IrisInstancedDrawManager（嵌入点绘制），supported 实装
+	 * （Iris + shaderpack + pack 含 clrwl_gbuffers）。
 	 */
 	public static final Backend IRIS_INSTANCING = SimpleBackend.builder()
-			.engineFactory(level -> new EngineImpl(level, new InstancedDrawManager(InstancingPrograms.get()), 256))
+			.engineFactory(level -> new EngineImpl(level, new IrisInstancedDrawManager(EmbedPrograms.build()), 256))
 			.priority(400)
-			.supported(() -> false)
+			.supported(() -> GlCompat.SUPPORTS_INSTANCING && IrisEmbedBridge.INSTANCE.isShaderPackInUse() && IrisEmbedBridge.INSTANCE.hasClrwlSupport())
 			.register(ResourceUtil.rl("iris_instancing"));
 
 	private Backends() {
