@@ -60,6 +60,31 @@ public interface IrisEmbedBridge {
 	Object getShaderPack();
 
 	/**
+	 * 当前 Iris {@code IrisRenderingPipeline}（无则 null）。
+	 * <p>
+	 * S4 编译管线消费：uniforms/samplers 绑定、flipped 状态、gbuffers framebuffer 创建。
+	 *
+	 * @return 当前渲染管线，或 null。
+	 */
+	@Nullable
+	Object getPipeline();
+
+	/**
+	 * 取当前 shaderpack 某嵌入点 program 的顶点源（经 ProgramSetAccessor，Iris 已
+	 * include 展开 + JCPP 预处理）。
+	 *
+	 * @return 顶点源文本，program 缺失或未激活时 null。
+	 */
+	@Nullable
+	String getProgramVertexSource(EmbedProgram program);
+
+	/**
+	 * 取当前 shaderpack 某嵌入点 program 的片元源（同 {@link #getProgramVertexSource}）。
+	 */
+	@Nullable
+	String getProgramFragmentSource(EmbedProgram program);
+
+	/**
 	 * Iris 渲染管线销毁回调（切换/关闭 shaderpack 时触发）。S5 引擎接线前为 no-op。
 	 */
 	void onIrisPipelineDestroy();
@@ -92,6 +117,21 @@ public interface IrisEmbedBridge {
 
 		@Override
 		public Object getShaderPack() {
+			return null;
+		}
+
+		@Override
+		public Object getPipeline() {
+			return null;
+		}
+
+		@Override
+		public String getProgramVertexSource(EmbedProgram program) {
+			return null;
+		}
+
+		@Override
+		public String getProgramFragmentSource(EmbedProgram program) {
 			return null;
 		}
 

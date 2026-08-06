@@ -7,6 +7,8 @@ import dev.engine_room.flywheel.api.layout.Layout;
 import dev.engine_room.flywheel.api.layout.LayoutBuilder;
 import dev.engine_room.flywheel.backend.LayoutAttributes;
 import dev.engine_room.flywheel.backend.gl.array.VertexAttribute;
+import dev.engine_room.flywheel.lib.util.ResourceUtil;
+import net.minecraft.resources.Identifier;
 
 /**
  * PLAN_IRIS_EMBEDDING.md S3：嵌入点顶点布局（Iris terrain 扩展格式）。
@@ -33,6 +35,8 @@ public final class IrisVertex {
 	public static final List<VertexAttribute> ATTRIBUTES = LayoutAttributes.attributes(LAYOUT);
 
 	public static final int STRIDE = LAYOUT.byteSize();
+
+	public static final Identifier LAYOUT_SHADER = ResourceUtil.rl("internal/iris/vertex_input.vert");
 
 	private IrisVertex() {
 	}

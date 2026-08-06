@@ -59,6 +59,41 @@ public class IrisEmbedBridgeImpl implements IrisEmbedBridge {
 	}
 
 	@Override
+	public Object getPipeline() {
+		if (!IrisCompat.ACTIVE) {
+			return null;
+		}
+
+		return Iris.getPipelineManager().getPipelineNullable();
+	}
+
+	@Override
+	public String getProgramVertexSource(EmbedProgram program) {
+		return getProgramSourceText(program, true);
+	}
+
+	@Override
+	public String getProgramFragmentSource(EmbedProgram program) {
+		return getProgramSourceText(program, false);
+	}
+
+	private String getProgramSourceText(EmbedProgram program, boolean vertex) {
+		if (!IrisCompat.ACTIVE) {
+			return null;
+		}
+
+		Object programSet = getProgramSet();
+
+		if (!(programSet instanceof ProgramSet casted) || !(casted instanceof ProgramSetAccessor accessor)) {
+			return null;
+		}
+
+		return accessor.flywheel$getClrwlProgramSource(program)
+				.flatMap(source -> vertex ? source.getVertexSource() : source.getFragmentSource())
+				.orElse(null);
+	}
+
+	@Override
 	public void onIrisPipelineDestroy() {
 		// S5 引擎接线：清 PipelineData（程序缓存 + framebuffer）
 	}

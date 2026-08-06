@@ -1,0 +1,141 @@
+package dev.engine_room.flywheel.backend.compile.iris;
+
+import java.util.List;
+import java.util.Optional;
+
+import org.jetbrains.annotations.Nullable;
+
+import dev.engine_room.flywheel.api.instance.InstanceType;
+import dev.engine_room.flywheel.api.material.Material;
+import dev.engine_room.flywheel.backend.compile.component.BufferTextureInstanceComponent;
+import dev.engine_room.flywheel.backend.compile.component.InstanceStructComponent;
+import dev.engine_room.flywheel.backend.compile.core.Compilation;
+import dev.engine_room.flywheel.backend.gl.GlCompat;
+import dev.engine_room.flywheel.backend.glsl.GlslVersion;
+import dev.engine_room.flywheel.backend.glsl.ShaderSources;
+import dev.engine_room.flywheel.backend.iris.EmbedProgram;
+import dev.engine_room.flywheel.backend.iris.IrisEmbedBridge;
+import dev.engine_room.flywheel.backend.iris.IrisVertex;
+import dev.engine_room.flywheel.lib.material.CutoutShaders;
+import dev.engine_room.flywheel.lib.util.ResourceUtil;
+import net.minecraft.resources.Identifier;
+
+/**
+ * PLAN_IRIS_EMBEDDING.md S4：嵌入点程序编译器（组件链编排）。
+ * <p>
+ * vertex 链：api_impl → InstanceStruct → instanceType.vsh → material.vsh →
+ * IrisVertex 布局 shader → iris_compat.vert → instance 组装（BufferTexture）→
+ * patched pack vsh → instancing_main.vert。
+ * fragment 链：api_impl.frag → material.fsh → light → iris_compat.frag →
+ * patched pack fsh → instancing_main.frag。
+ * <p>
+ * 编译产物是字符串源码（{@link Compilation#source()}），由 {@link EmbedIrisProgram}
+ * 创建 Iris GL 程序。pack 源缺失（非兼容 pack）返回 null。
+ */
+public class IrisProgramCompiler {
+	private static final Identifier API_IMPL_VERT = ResourceUtil.rl("internal/api_impl.vert");
+	private static final Identifier API_IMPL_FRAG = ResourceUtil.rl("internal/api_impl.frag");
+	private static final Identifier IRIS_COMPAT_VERT = ResourceUtil.rl("internal/iris/iris_compat.vert");
+	private static final Identifier IRIS_COMPAT_FRAG = ResourceUtil.rl("internal/iris/iris_compat.frag");
+	private static final Identifier INSTANCING_MAIN_VERT = ResourceUtil.rl("internal/iris/instancing_main.vert");
+	private static final Identifier INSTANCING_MAIN_FRAG = ResourceUtil.rl("internal/iris/instancing_main.frag");
+
+	public static final List<String> EXTENSIONS = List.of();
+
+	private final ShaderSources sources;
+
+	public IrisProgramCompiler(ShaderSources sources) {
+		this.sources = sources;
+	}
+
+	/**
+	 * 编译单个程序。
+	 *
+	 * @return 程序源码（vertex/geometry/fragment），pack 源缺失时 null。
+	 */
+	@Nullable
+	public EmbeddedSources compile(IrisShaderKey key) {
+		var packVertex = IrisEmbedBridge.INSTANCE.getProgramVertexSource(key.program());
+		var packFragment = IrisEmbedBridge.INSTANCE.getProgramFragmentSource(key.program());
+
+		if (packVertex == null || packFragment == null) {
+			return null;
+		}
+
+		var patchedVertex = IrisShaderPatcher.patchVertex(packVertex);
+		var patchedFragment = IrisShaderPatcher.patchFragment(packFragment);
+
+		var vertex = compileVertex(key, patchedVertex);
+		var fragment = compileFragment(key, patchedFragment);
+
+		return new EmbeddedSources(vertex, Optional.empty(), fragment);
+	}
+
+	private String compileVertex(IrisShaderKey key, String patchedPack) {
+		var instanceType = key.instanceType();
+		var material = key.material();
+		var shaders = material.shaders();
+
+		var compilation = new Compilation();
+		setupCommon(compilation, key);
+
+		compilation.define("IS_COLORWHEEL");
+
+		compilation.appendComponent(sources.get(API_IMPL_VERT));
+		compilation.appendComponent(new InstanceStructComponent(instanceType));
+		compilation.appendComponent(sources.get(instanceType.vertexShader()));
+		compilation.appendComponent(sources.get(shaders.vertexSource()));
+		compilation.appendComponent(sources.get(IrisVertex.LAYOUT_SHADER));
+		compilation.appendComponent(sources.get(IRIS_COMPAT_VERT));
+		compilation.appendComponent(new BufferTextureInstanceComponent(instanceType));
+		compilation.appendComponent(new IrisShaderComponent(key.program().programName() + ".vsh", patchedPack));
+		compilation.appendComponent(sources.get(INSTANCING_MAIN_VERT));
+
+		return compilation.source();
+	}
+
+	private String compileFragment(IrisShaderKey key, String patchedPack) {
+		var material = key.material();
+		var shaders = material.shaders();
+
+		var compilation = new Compilation();
+		setupCommon(compilation, key);
+
+		compilation.define("IS_COLORWHEEL");
+
+		compilation.appendComponent(sources.get(API_IMPL_FRAG));
+		compilation.appendComponent(sources.get(shaders.fragmentSource()));
+		compilation.appendComponent(sources.get(material.light()
+				.source()));
+		compilation.appendComponent(sources.get(IRIS_COMPAT_FRAG));
+		compilation.appendComponent(new IrisShaderComponent(key.program().programName() + ".fsh", patchedPack));
+		compilation.appendComponent(sources.get(INSTANCING_MAIN_FRAG));
+
+		return compilation.source();
+	}
+
+	private void setupCommon(Compilation compilation, IrisShaderKey key) {
+		compilation.version(GlCompat.MAX_GLSL_VERSION);
+
+		if (GlCompat.MAX_GLSL_VERSION.compareTo(GlslVersion.V400) < 0) {
+			// Only define fma if it wouldn't be declared by gpu shader 5
+			compilation.define("fma(a, b, c)", "((a) * (b) + (c))");
+		}
+
+		key.context().onCompile(compilation);
+
+		if (key.material().cutout() != CutoutShaders.OFF) {
+			compilation.define("_FLW_USE_DISCARD");
+		}
+
+		if (key.isShadow()) {
+			compilation.define("CLRWL_IS_SHADOW");
+		}
+	}
+
+	/**
+	 * 编译产物（vertex/geometry/fragment 源码）。
+	 */
+	public record EmbeddedSources(String vertex, Optional<String> geometry, String fragment) {
+	}
+}

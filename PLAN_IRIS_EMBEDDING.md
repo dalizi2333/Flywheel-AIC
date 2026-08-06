@@ -64,9 +64,13 @@
 
 **已确认的机制事实**：Iris 的 sourceProvider 已做 include 展开 + JCPP 预处理（ShaderPack 构造 L286-319），S4 拿到的是展开后源；patcher 把 pack main 改名为 `_clrwl_shader_main`，Flywheel 侧 main 调用它（避免双 main 冲突）；attribute 声明删除 + varying 转 in/out（core profile 语法）；`gl_TextureMatrix[0/1]` 替换为 `flw_textureMatrix0/1`（胶水声明默认单位阵）。
 
-✅ 第一轮（本提交）：`IrisShaderKey`（key record，去 debug/OIT 维度）+ `IrisShaderPatcher`（文本 patcher：版本/extension 剥离、变量/矩阵/uniform 替换、attribute 删除、varying 转换、main 改名）+ `IrisShaderPatcherTest`（6 用例，mellow 真实片段）。
+✅ 第一轮：`IrisShaderKey`（key record，去 debug/OIT 维度）+ `IrisShaderPatcher`（文本 patcher：版本/extension 剥离、变量/矩阵/uniform 替换、attribute 删除、varying 转换、main 改名）+ `IrisShaderPatcherTest`（6 用例，mellow 真实片段）。
 
-⏳ 第二轮（后续提交）：`IrisProgramCompiler`（组件链编排：api_impl + InstanceStruct + instanceType + material + IrisVertex 布局 + iris_compat + BufferTextureInstanceComponent + patched pack + instancing_main）+ `EmbedIrisProgram`（Iris uniforms/samplers/attribs 绑定，Iris 内部 API 唯一收拢点）+ `EmbedPrograms`（per-pipeline 缓存 + brokenShaders 负缓存）+ 胶水 shader 资源（iris_compat.vert/frag、instancing_main.vert/frag，参考 Colorwheel MIT 资源改写）。
+✅ 第二轮（本提交）：`IrisProgramCompiler`（组件链编排：api_impl → InstanceStruct → instanceType → material → IrisVertex 布局 → iris_compat → BufferTextureInstanceComponent → patched pack → instancing_main；fragment 链同构）+ `EmbedIrisProgram`（Iris GlShader/ProgramUniforms/ProgramSamplers/ProgramImages + attrib 0-9 固定绑定 + flipped 三分 + CommonUniforms + addGbufferOrShadowSamplers，Iris 内部 API 唯一收拢点）+ `EmbedPrograms`（per-pipeline 缓存 + brokenShaders 负缓存）+ 胶水 shader 资源（iris_compat.vert/frag、instancing_main.vert/frag，材质块编码与 AIC 原生一致 uvec2）+ 桥接口扩展（getPipeline/getProgramVertexSource/getProgramFragmentSource）。
+
+**机制要点**：fsh 侧 `_clrwl_main()`（调 pack 的 `_clrwl_shader_main`）在 iris_compat.frag 定义（前向声明）；vsh 侧 `_clrwl_main`（mesh center 变换 + 嵌入矩阵 + 光照 + overlay + 调 pack main）在后续 S5 的嵌入点 common.vert 提供（当前 vsh 链复用 AIC common.vert 的 `_flw_main`——待 S5 引擎接线时替换为嵌入点版，见 S5 备注）。
+
+### S5 — DrawManager + 引擎（复用 AIC 性能资产）（待办）
 
 - 新包 `common/src/backend/java/dev/engine_room/flywheel/backend/compile/iris/`：
   - `IrisProgramCompiler.java`（对照 Colorwheel `compile/ClrwlPipelineCompiler.java`）：Flywheel instancing 组件链（api_impl.vert + InstanceStructComponent + InstanceType vertex shader + IrisVertex 布局 shader）嫁接 pack 的 clrwl vsh/fsh；define `IS_COLORWHEEL`（保持 shaderpack 兼容）；**走裸 GL 编译路径，不经过 FlwPipelines/RenderPipeline**

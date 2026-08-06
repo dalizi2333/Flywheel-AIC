@@ -1,0 +1,90 @@
+package dev.engine_room.flywheel.backend.compile.iris;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+
+import com.mojang.logging.LogUtils;
+
+import dev.engine_room.flywheel.backend.compile.FlwPrograms;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
+
+/**
+ * PLAN_IRIS_EMBEDDING.md S4：嵌入点程序集合（per-pipeline 缓存 + brokenShaders 负缓存）。
+ * <p>
+ * 每个 {@link IrisRenderingPipeline} 实例一份 {@link PipelineProgramCache}（pack 切换
+ * 即换 pipeline，缓存随之释放）；编译失败的程序进 brokenShaders 永久跳过（一次性日志）。
+ */
+public class EmbedPrograms {
+	private static final Logger LOGGER = LogUtils.getLogger();
+
+	private final IrisProgramCompiler compiler;
+	private final Set<IrisShaderKey> brokenShaders = new java.util.HashSet<>();
+
+	private EmbedPrograms(IrisProgramCompiler compiler) {
+		this.compiler = compiler;
+	}
+
+	public static EmbedPrograms build() {
+		if (!dev.engine_room.flywheel.backend.gl.GlCompat.SUPPORTS_INSTANCING) {
+			return null;
+		}
+
+		return new EmbedPrograms(new IrisProgramCompiler(FlwPrograms.SOURCES));
+	}
+
+	public PipelineProgramCache createPipelineProgramsCache() {
+		return new PipelineProgramCache();
+	}
+
+	public void delete() {
+	}
+
+	public class PipelineProgramCache {
+		private final Map<IrisShaderKey, EmbedIrisProgram> programCache = new HashMap<>();
+
+		/**
+		 * @param pipeline 当前 Iris 渲染管线（uniforms/samplers/flipped 消费）
+		 */
+		@Nullable
+		public EmbedIrisProgram get(IrisShaderKey key, IrisRenderingPipeline pipeline) {
+			EmbedIrisProgram program = programCache.get(key);
+
+			if (program != null) {
+				return program;
+			}
+
+			if (brokenShaders.contains(key)) {
+				return null;
+			}
+
+			var source = compiler.compile(key);
+
+			if (source == null) {
+				return null;
+			}
+
+			try {
+				program = EmbedIrisProgram.createProgram("iris/" + key.program().programName(), key.program(), source, pipeline);
+			} catch (RuntimeException e) {
+				LOGGER.error("Failed to compile Iris embedding program {}", key, e);
+				brokenShaders.add(key);
+				return null;
+			}
+
+			programCache.put(key, program);
+			return program;
+		}
+
+		public void delete() {
+			for (EmbedIrisProgram program : programCache.values()) {
+				program.free();
+			}
+
+			programCache.clear();
+		}
+	}
+}
