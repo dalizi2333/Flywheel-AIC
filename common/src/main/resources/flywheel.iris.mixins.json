@@ -10,6 +10,8 @@
     "ProgramSourceMixin",
     "ShaderPackMixin",
     "ShaderPackSourceNamesMixin",
+    "ShadowRenderTargetsMixin",
+    "ShadowRendererMixin",
     "StandardMacrosMixin"
   ],
   "injectors": {

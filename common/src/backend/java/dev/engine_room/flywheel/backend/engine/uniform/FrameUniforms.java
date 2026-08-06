@@ -20,7 +20,11 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 public final class FrameUniforms extends UniformWriter {
-	private static final int SIZE = new Std140SizeCalculator()
+	/**
+	 * 布局与 {@code _FlwFrameUniforms} 块一致；public 供 {@link IrisShadowFrameUniforms}
+	 * 复用（P2 shadow pass 写同布局缓冲，数据为阴影矩阵）。
+	 */
+	public static final int SIZE = new Std140SizeCalculator()
 			.putFloat()
 			.putFloat()
 			.putFloat()

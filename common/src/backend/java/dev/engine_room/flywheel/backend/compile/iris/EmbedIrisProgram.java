@@ -56,6 +56,9 @@ public class EmbedIrisProgram {
 	private final ProgramSamplers samplers;
 	private final ProgramImages images;
 
+	/** P2：程序对应的嵌入点契约（group 决定是否 shadow pass 程序）。 */
+	private final EmbedProgram programId;
+
 	public final int baseVertexUniform;
 	public final int baseInstanceUniform;
 	public final int packedMaterialUniform;
@@ -63,7 +66,8 @@ public class EmbedIrisProgram {
 	public final int normalMatrixUniform;
 	public final int meshCenterUniform;
 
-	private EmbedIrisProgram(String name, String vertex, String fragment, IrisRenderingPipeline pipeline) {
+	private EmbedIrisProgram(String name, EmbedProgram programId, String vertex, String fragment, IrisRenderingPipeline pipeline) {
+		this.programId = programId;
 		this.vertex = new GlShader(ShaderType.VERTEX, name + ".vsh", vertex);
 		this.fragment = new GlShader(ShaderType.FRAGMENT, name + ".fsh", fragment);
 
@@ -106,8 +110,9 @@ public class EmbedIrisProgram {
 		samplerBuilder.addExternalSampler(Samplers.LIGHT_SECTIONS.number, "_flw_lightSections");
 		samplerBuilder.addExternalSampler(Samplers.DEPTH_RANGE.number, "_flw_depthRange");
 
-		// flipped：shadow/afterTranslucent/常规 三分（pack 的 flipped 缓冲状态）
-		var flipped = flippedFor(pipeline, isShadow());
+		// flipped：shadow/afterTranslucent/常规 三分（pack 的 flipped 缓冲状态，
+		// 与 Colorwheel ClrwlProgram 同款；shadow 程序经 SHADOW 组判定）
+		var flipped = flippedFor(pipeline);
 		CommonUniforms.addDynamicUniforms(uniformBuilder, FogMode.PER_VERTEX);
 		pipeline.getCustomUniforms().assignTo(uniformBuilder);
 		pipeline.addGbufferOrShadowSamplers(samplerBuilder, imageBuilder, flipped, isShadow(),
@@ -128,13 +133,17 @@ public class EmbedIrisProgram {
 	}
 
 	private boolean isShadow() {
-		// 影子 program 由 programId.group() 决定——构造时经 programId 传入更精确；
-		// 当前非 shadow 首发（P2 接 shadow），统一按 gbuffers flipped 处理
-		return false;
+		return programId.group() == EmbedProgram.Group.SHADOW;
 	}
 
-	private Supplier<ImmutableSet<Integer>> flippedFor(IrisRenderingPipeline pipeline, boolean isShadowPass) {
-		return isShadowPass ? pipeline::getFlippedBeforeShadow : pipeline::getFlippedAfterPrepare;
+	private Supplier<ImmutableSet<Integer>> flippedFor(IrisRenderingPipeline pipeline) {
+		if (isShadow()) {
+			return pipeline::getFlippedBeforeShadow;
+		} else if (programId.afterTranslucent()) {
+			return pipeline::getFlippedAfterTranslucent;
+		} else {
+			return pipeline::getFlippedAfterPrepare;
+		}
 	}
 
 	private int tryGetUniformLocation(CharSequence name) {
@@ -142,7 +151,7 @@ public class EmbedIrisProgram {
 	}
 
 	public static EmbedIrisProgram createProgram(String name, EmbedProgram programId, IrisProgramCompiler.EmbeddedSources source, IrisRenderingPipeline pipeline) {
-		return new EmbedIrisProgram(name, source.vertex(), source.fragment(), pipeline);
+		return new EmbedIrisProgram(name, programId, source.vertex(), source.fragment(), pipeline);
 	}
 
 	public void bind() {

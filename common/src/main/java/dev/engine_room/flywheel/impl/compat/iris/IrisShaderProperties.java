@@ -27,6 +27,12 @@ public final class IrisShaderProperties {
 	private int[] gbuffersCoeffRanks = new int[0];
 	private int[] shadowCoeffRanks = new int[0];
 
+	/**
+	 * P2：嵌入点内容是否参与 shadow pass（键 {@code shadow}，默认 true——
+	 * 与 Colorwheel 契约一致；pack 显式 {@code shadow = false} 时跳过）。
+	 */
+	private boolean shadowEnabled = true;
+
 	public IrisShaderProperties() {
 	}
 
@@ -44,6 +50,12 @@ public final class IrisShaderProperties {
 		var oit = properties.getProperty("oit");
 		var gbuffersOit = properties.getProperty("oit.gbuffers");
 		var shadowOit = properties.getProperty("oit.shadow");
+		var shadow = properties.getProperty("shadow");
+
+		// P2：shadow = false 显式关闭嵌入点 shadow pass（pack 侧声明）
+		if (shadow != null) {
+			out.shadowEnabled = shadow.trim().equalsIgnoreCase("true");
+		}
 
 		// oit = true 同时启用 gbuffers 与 shadow；子键可覆盖
 		out.oitEnabled = parseBool(oit) || parseBool(gbuffersOit);
@@ -90,5 +102,12 @@ public final class IrisShaderProperties {
 
 	public int[] getShadowCoeffRanks() {
 		return shadowCoeffRanks;
+	}
+
+	/**
+	 * 嵌入点内容是否渲染进 shadow pass（colorwheel.properties 的 {@code shadow} 键）。
+	 */
+	public boolean shouldRenderShadow() {
+		return shadowEnabled;
 	}
 }

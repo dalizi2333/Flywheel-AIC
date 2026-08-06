@@ -37,6 +37,7 @@ import dev.engine_room.flywheel.backend.engine.embed.Environment;
 import dev.engine_room.flywheel.backend.engine.embed.EnvironmentStorage;
 import dev.engine_room.flywheel.backend.engine.instancing.InstancedInstancer;
 import dev.engine_room.flywheel.backend.engine.instancing.InstancedLight;
+import dev.engine_room.flywheel.backend.engine.uniform.IrisShadowFrameUniforms;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.backend.gl.GlStateTracker;
 import dev.engine_room.flywheel.backend.gl.TextureBuffer;
@@ -78,6 +79,12 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	private final Map<EmbedProgram, GlFramebuffer> framebuffers = new EnumMap<>(EmbedProgram.class);
 
 	/**
+	 * P2：当前 pipeline 的 shadow framebuffer（per-program，写入 Iris shadow render
+	 * targets；与 gbuffers 同生命周期）。
+	 */
+	private final Map<EmbedProgram, GlFramebuffer> shadowFramebuffers = new EnumMap<>(EmbedProgram.class);
+
+	/**
 	 * 程序缓存（per-pipeline；持久复用——每帧新建+释放会导致每帧重编译，严重卡顿）。
 	 */
 	@Nullable
@@ -95,25 +102,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	public void render(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
 		super.render(lightStorage, environmentStorage);
 
-		removeEmptyInstancers();
-
-		// draw 的删除由 instancer 删除驱动（IrisDraw 不经 instancer.addDrawCall 注册——
-		// 其签名绑定 AIC 的 InstancedDraw；mesh 引用由这里统一 release）
-		needSort |= allDraws.removeIf(draw -> {
-			if (draw.deleted()) {
-				draw.delete();
-				return true;
-			} else {
-				return false;
-			}
-		});
-
-		if (needSort) {
-			allDraws.sort(DRAW_COMPARATOR);
-
-			splitDraws();
-			needSort = false;
-		}
+		cleanupAndSort();
 
 		if (allDraws.isEmpty()) {
 			return;
@@ -124,40 +113,16 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		var encoder = RenderSystem.getDevice()
 				.createCommandEncoder();
 
-		for (var instancer : instancers.values()) {
-			instancer.updateBuffer(encoder);
-		}
+		uploadAllData(encoder, lightStorage);
 
-		meshPool.flush(encoder);
-		light.flush(lightStorage, encoder);
-		Uniforms.uploadAll(encoder);
-
-		renderIris(solidDraws);
+		renderIris(solidDraws, false);
 	}
 
 	@Override
 	public void upload(LightStorage lightStorage, EnvironmentStorage environmentStorage) {
 		flushInitializations();
 
-		removeEmptyInstancers();
-
-		// draw 的删除由 instancer 删除驱动（IrisDraw 不经 instancer.addDrawCall 注册——
-		// 其签名绑定 AIC 的 InstancedDraw；mesh 引用由这里统一 release）
-		needSort |= allDraws.removeIf(draw -> {
-			if (draw.deleted()) {
-				draw.delete();
-				return true;
-			} else {
-				return false;
-			}
-		});
-
-		if (needSort) {
-			allDraws.sort(DRAW_COMPARATOR);
-
-			splitDraws();
-			needSort = false;
-		}
+		cleanupAndSort();
 
 		if (allDraws.isEmpty()) {
 			return;
@@ -166,13 +131,42 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		var device = RenderSystem.getDevice();
 		var encoder = device.createCommandEncoder();
 
-		for (var instancer : instancers.values()) {
-			instancer.updateBuffer(encoder);
+		uploadAllData(encoder, lightStorage);
+	}
+
+	/**
+	 * P2：shadow pass SOLID 相位（Iris "build blockentities" 锚点）。
+	 * <p>
+	 * shadow pass 在帧早期（addMainPass 之前、framegraph 未执行）——此处做完整
+	 * "上传+绘制"（与主 render() 同语义，首帧 shadow 即有数据）；TRANSLUCENT 相位
+	 * 数据已就绪，仅绘制（{@link #renderShadowTranslucent()}）。
+	 */
+	public void renderShadowSolid(LightStorage lightStorage) {
+		cleanupAndSort();
+
+		if (allDraws.isEmpty()) {
+			return;
 		}
 
-		meshPool.flush(encoder);
-		light.flush(lightStorage, encoder);
-		Uniforms.uploadAll(encoder);
+		var encoder = RenderSystem.getDevice()
+				.createCommandEncoder();
+
+		uploadAllData(encoder, lightStorage);
+		// 阴影矩阵 frame buffer 上传（update 在引擎层完成，此处推送 GPU）
+		IrisShadowFrameUniforms.BUFFER.uploadGpu(encoder);
+
+		renderIris(solidDraws, true);
+	}
+
+	/**
+	 * P2：shadow pass TRANSLUCENT 相位（Iris "translucent terrain" 锚点）。
+	 */
+	public void renderShadowTranslucent() {
+		if (translucentDraws.isEmpty()) {
+			return;
+		}
+
+		renderIris(translucentDraws, true);
 	}
 
 	@Override
@@ -181,7 +175,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			return;
 		}
 
-		renderIris(solidDraws);
+		renderIris(solidDraws, false);
 	}
 
 	/**
@@ -193,7 +187,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			return;
 		}
 
-		renderIris(translucentDraws);
+		renderIris(translucentDraws, false);
 	}
 
 	private void splitDraws() {
@@ -213,10 +207,50 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	}
 
 	/**
-	 * 裸 GL 绘制到 Iris gbuffers framebuffer（状态快照/恢复纪律参考 InstancedDrawManager
-	 * 的 OIT 段；异常仅本帧降级，不触发整后端 fallback）。
+	 * draw 的删除由 instancer 删除驱动（IrisDraw 不经 instancer.addDrawCall 注册——
+	 * 其签名绑定 AIC 的 InstancedDraw；mesh 引用由这里统一 release）+ 排序分流。
 	 */
-	private void renderIris(List<IrisDraw> draws) {
+	private void cleanupAndSort() {
+		removeEmptyInstancers();
+
+		needSort |= allDraws.removeIf(draw -> {
+			if (draw.deleted()) {
+				draw.delete();
+				return true;
+			} else {
+				return false;
+			}
+		});
+
+		if (needSort) {
+			allDraws.sort(DRAW_COMPARATOR);
+
+			splitDraws();
+			needSort = false;
+		}
+	}
+
+	/**
+	 * 上传本帧实例/网格/光照/全局 uniform 数据到 GPU（主 pass 与 shadow pass 共用）。
+	 */
+	private void uploadAllData(CommandEncoder encoder, LightStorage lightStorage) {
+		for (var instancer : instancers.values()) {
+			instancer.updateBuffer(encoder);
+		}
+
+		meshPool.flush(encoder);
+		light.flush(lightStorage, encoder);
+		Uniforms.uploadAll(encoder);
+	}
+
+	/**
+	 * 裸 GL 绘制到 Iris gbuffers/shadow framebuffer（状态快照/恢复纪律参考
+	 * InstancedDrawManager 的 OIT 段；异常仅本帧降级，不触发整后端 fallback）。
+	 *
+	 * @param isShadow P2：true 走 shadow pass（SHADOW 系列 program + shadow framebuffer
+	 *                 + 阴影矩阵 frame uniform + blend 强制 OFF）
+	 */
+	private void renderIris(List<IrisDraw> draws, boolean isShadow) {
 		Object pipelineObj = IrisEmbedBridge.INSTANCE.getPipeline();
 
 		if (!(pipelineObj instanceof IrisRenderingPipeline pipeline)) {
@@ -233,6 +267,10 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			}
 
 			Uniforms.bindAll();
+			if (isShadow) {
+				// 槽 0 覆盖为阴影矩阵版（主 pass renderIris 重新 bindAll 恢复）
+				IrisShadowFrameUniforms.BUFFER.bind();
+			}
 			meshPool.bind(vao);
 			vao.bindForDraw();
 			TextureBinder.bindLightAndOverlay();
@@ -243,8 +281,10 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 				var groupKey = drawCall.groupKey;
 				var environment = groupKey.environment();
 
-				var programId = EmbedProgram.fromTransparency(material.transparency(), false);
-				var framebuffer = framebuffers.computeIfAbsent(programId, id -> (GlFramebuffer) IrisEmbedBridge.INSTANCE.createGbuffersFramebuffer(id));
+				var programId = EmbedProgram.fromTransparency(material.transparency(), isShadow);
+				var framebuffer = isShadow
+						? shadowFramebuffers.computeIfAbsent(programId, id -> (GlFramebuffer) IrisEmbedBridge.INSTANCE.createShadowFramebuffer(id))
+						: framebuffers.computeIfAbsent(programId, id -> (GlFramebuffer) IrisEmbedBridge.INSTANCE.createGbuffersFramebuffer(id));
 
 				if (framebuffer == null) {
 					continue;
@@ -252,7 +292,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 				framebuffer.bind();
 
-				var key = new IrisShaderKey(programId, groupKey.instanceType(), material, environment.contextShader(), false);
+				var key = new IrisShaderKey(programId, groupKey.instanceType(), material, environment.contextShader(), isShadow);
 				var program = programCache.get(key, pipeline);
 
 				if (program == null) {
@@ -268,6 +308,11 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 				setupEmbeddedMatrices(program, environment);
 
 				MaterialRenderState.setup(material);
+				if (isShadow) {
+					// shadowcolor0 等 shadow target 不做混合（Colorwheel 的 shadow program
+					// 默认 blendOverride=OFF 语义；材质级 blend 只适用于主 pass）
+					com.mojang.blaze3d.opengl.GlStateManager._disableBlend();
+				}
 
 				Samplers.INSTANCE_BUFFER.makeActive();
 				drawCall.render(instanceTexture);
@@ -365,7 +410,12 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			IrisEmbedBridge.INSTANCE.destroyGbuffersFramebuffer(framebuffer);
 		}
 
+		for (var framebuffer : shadowFramebuffers.values()) {
+			IrisEmbedBridge.INSTANCE.destroyShadowFramebuffer(framebuffer);
+		}
+
 		framebuffers.clear();
+		shadowFramebuffers.clear();
 	}
 
 	@Override

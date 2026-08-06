@@ -130,6 +130,37 @@ public class IrisEmbedBridgeImpl implements IrisEmbedBridge {
 	}
 
 	@Override
+	public Object createShadowFramebuffer(EmbedProgram program) {
+		if (!IrisCompat.ACTIVE) {
+			return null;
+		}
+
+		Object pipelineObj = getPipeline();
+		Object programSet = getProgramSet();
+
+		if (!(pipelineObj instanceof IrisRenderingPipeline pipeline)
+				|| !(pipeline instanceof IrisRenderingPipelineAccessor accessor)
+				|| !(programSet instanceof ProgramSet casted)
+				|| !(casted instanceof ProgramSetAccessor programAccessor)) {
+			return null;
+		}
+
+		return programAccessor.flywheel$getClrwlProgramSource(program)
+				.map(accessor::flywheel$createShadowFramebuffer)
+				.map(framebuffer -> (Object) framebuffer)
+				.orElse(null);
+	}
+
+	@Override
+	public void destroyShadowFramebuffer(Object framebuffer) {
+		if (!(getPipeline() instanceof IrisRenderingPipelineAccessor accessor) || !(framebuffer instanceof GlFramebuffer fbo)) {
+			return;
+		}
+
+		accessor.flywheel$destroyShadowFramebuffer(fbo);
+	}
+
+	@Override
 	public boolean consumeFramebufferChanged() {
 		if (!(getPipeline() instanceof IrisRenderingPipelineAccessor accessor)) {
 			return false;

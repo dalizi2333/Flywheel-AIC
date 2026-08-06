@@ -35,6 +35,8 @@ public abstract class ShaderPackMixin implements ShaderPackAccessor {
 	@Inject(method = "<init>(Ljava/nio/file/Path;Ljava/util/Map;Lcom/google/common/collect/ImmutableList;Z)V",
 			at = @At("RETURN"))
 	private void flywheel$injectInit(Path root, Map<String, String> changedConfigs, ImmutableList<StringPair> environmentDefines, boolean isZip, CallbackInfo ci) {
+		// colorwheel.properties 解析（P2：ShadowRendererMixin 经 pipeline 的 pack 读取
+		// shouldRenderShadow；P3：OIT 契约键消费）
 		flywheel$properties = loadProperties(root, "colorwheel.properties")
 				.map(IrisShaderProperties::parse)
 				.orElseGet(IrisShaderProperties::new);

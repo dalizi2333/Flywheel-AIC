@@ -13,9 +13,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import dev.engine_room.flywheel.backend.iris.IrisEmbedBridge;
 import dev.engine_room.flywheel.impl.compat.iris.accessor.IrisRenderingPipelineAccessor;
+import dev.engine_room.flywheel.impl.compat.iris.accessor.ShadowRenderTargetsAccessor;
+import dev.engine_room.flywheel.impl.compat.iris.accessor.ShadowRendererAccessor;
 import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
+import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.shaderpack.programs.ProgramSource;
+import net.irisshaders.iris.shadows.ShadowRenderer;
 import net.irisshaders.iris.targets.RenderTargets;
 
 /**
@@ -37,6 +41,19 @@ public abstract class IrisRenderingPipelineMixin implements IrisRenderingPipelin
 	@Shadow
 	@Final
 	private ImmutableSet<Integer> flippedAfterTranslucent;
+
+	@Shadow
+	@Final
+	private ShadowRenderer shadowRenderer;
+
+	@Shadow
+	@Final
+	private ShaderPack pack;
+
+	@Override
+	public ShaderPack flywheel$getPack() {
+		return pack;
+	}
 
 	@Override
 	public GlFramebuffer flywheel$createSolidGbuffersFramebuffer(ProgramSource sources) {
@@ -80,6 +97,22 @@ public abstract class IrisRenderingPipelineMixin implements IrisRenderingPipelin
 	@Override
 	public void flywheel$destroyGbuffersFramebuffer(GlFramebuffer framebuffer) {
 		renderTargets.destroyFramebuffer(framebuffer);
+	}
+
+	@Override
+	public GlFramebuffer flywheel$createShadowFramebuffer(ProgramSource sources) {
+		var drawBuffers = sources.getDirectives().getDrawBuffers();
+		ShadowRendererAccessor renderer = (ShadowRendererAccessor) shadowRenderer;
+
+		return renderer.getTargets().createShadowFramebuffer(ImmutableSet.of(), drawBuffers);
+	}
+
+	@Override
+	public void flywheel$destroyShadowFramebuffer(GlFramebuffer framebuffer) {
+		ShadowRendererAccessor renderer = (ShadowRendererAccessor) shadowRenderer;
+		ShadowRenderTargetsAccessor renderTargets = (ShadowRenderTargetsAccessor) renderer.getTargets();
+
+		renderTargets.flywheel$destroyFramebuffer(framebuffer);
 	}
 
 	@Inject(method = "destroy()V",

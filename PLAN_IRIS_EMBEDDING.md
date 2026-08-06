@@ -123,12 +123,16 @@
   - shaderpack 热切换/关闭 → 后端切换正常
 - 可选：testModelMod 诊断日志（FlywheelTestModelMod.java L79-90）追加当前 backend id
 
-## P2 实施步骤（shadow pass）
+## P2 实施步骤（shadow pass）✅ 已完成（runClient + mellow 实测：齿轮有投影，后端切换正常）
 
-- `ShadowRendererMixin`（S2 已预留注册位）：注入 `"build blockentities"`（SOLID）与 `"translucent terrain"`（TRANSLUCENT）锚点（require=0 保底）
-- S5 的 IrisShadowFrameUniforms 实装（阴影 frustum 平面，视锥剔除用阴影 frustum，提供 `_flw_frustumCull` 宏开关防误杀）
-- `PackShadowDirectivesMixin`：shouldRenderFlywheelShadow 门控 + shadow blend OFF
-- 验证：mellow（oit.shadow.shadowcolor0=frontmost）/ Steadfast（oit.shadow=false）分别审计阴影下的 Flywheel 内容
+- ✅ `ShadowRendererMixin`：注入 `"build blockentities"`（SOLID）与 `"translucent terrain"`（TRANSLUCENT）锚点（require=0 保底）；`<init>` 注入（require=1）从 pipeline 取 pack 判定门控
+- ✅ `IrisShadowFrameUniforms`：阴影矩阵版 `_FlwFrameUniforms`（布局复用 FrameUniforms.SIZE，数据为 Iris ShadowRenderer 的正交阴影矩阵；frustum 用阴影 viewProjection 计算，当前嵌入点着色器无 cull 消费点，写入仅为布局完整性）
+- ✅ shadow framebuffer：`IrisRenderingPipelineAccessor.createShadowFramebuffer`（经 ShadowRenderer 的 targets）+ `ShadowRenderTargetsMixin` 销毁（同步移除 Iris owned 引用）；per-program 缓存，pipeline destroy/resize 时清理
+- ✅ `IrisInstancedDrawManager`：SOLID 相位完整上传+绘制（shadow 在 addMainPass 之前，framegraph 未执行可安全 encoder 上传），TRANSLUCENT 仅绘制；shadow 段 blend 强制 OFF；`IrisShaderKey.isShadow` 维度（CLRWL_IS_SHADOW define）
+- ✅ `EmbedIrisProgram`：isShadow 从 program 组判定 + flipped 三分（shadow→beforeShadow / afterTranslucent→afterTranslucent / 常规→afterPrepare，与 Colorwheel ClrwlProgram 同款）
+- ✅ 门控（方案偏差）：原计划 `PackShadowDirectivesMixin` 不可行——**ShaderPack.base 与维度 ProgramSet 的 packDirectives 是独立实例**（ProgramSet 构造各自 new PackDirectives），IrisRenderingPipeline 构造 ShadowRenderer 用的是维度 ProgramSet 的 directives，ShaderPackMixin 设置在 base 上的标志不可达 → 改为 ShadowRendererMixin `<init>` 注入经 pipeline.pack（IrisRenderingPipelineAccessor.flywheel$getPack）→ ShaderPackAccessor 读 colorwheel.properties 的 `shadow` 键（默认 true；PackShadowDirectivesMixin/Accessor 已删，避免死代码）
+- ✅ `IrisShaderProperties` 解析 `shadow` 键（默认 true，与 Colorwheel 契约一致）
+- 验证：`:common:test` + `:neoforge:runTest` + `:neoforge:runTestCompat` 通过；runClient + mellow 实测齿轮有投影。Steadfast（oit.shadow=false）实测列入后续（对比 1.21.1 行为时一并验证）
 
 ## P3 实施步骤（OIT-EMBEDDED，后续迭代）
 

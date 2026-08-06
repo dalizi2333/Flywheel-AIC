@@ -94,9 +94,23 @@ public interface IrisEmbedBridge {
 	Object createGbuffersFramebuffer(EmbedProgram program);
 
 	/**
+	 * P2：经 Iris 渲染管线创建某嵌入点 program 的 shadow framebuffer
+	 * （写入 Iris shadow render targets，drawBuffers 来自 program 实际源）。
+	 *
+	 * @return Iris {@code GlFramebuffer}（Object 避免 Iris 类型泄漏），失败 null。
+	 */
+	@Nullable
+	Object createShadowFramebuffer(EmbedProgram program);
+
+	/**
 	 * 销毁经 {@link #createGbuffersFramebuffer} 创建的 framebuffer。
 	 */
 	void destroyGbuffersFramebuffer(Object framebuffer);
+
+	/**
+	 * P2：销毁经 {@link #createShadowFramebuffer} 创建的 framebuffer。
+	 */
+	void destroyShadowFramebuffer(Object framebuffer);
 
 	/**
 	 * 消费 Iris 管线的 framebuffer 变更信号（窗口 resize 后为 true）。
@@ -160,7 +174,16 @@ public interface IrisEmbedBridge {
 		}
 
 		@Override
+		public Object createShadowFramebuffer(EmbedProgram program) {
+			return null;
+		}
+
+		@Override
 		public void destroyGbuffersFramebuffer(Object framebuffer) {
+		}
+
+		@Override
+		public void destroyShadowFramebuffer(Object framebuffer) {
 		}
 
 		@Override
