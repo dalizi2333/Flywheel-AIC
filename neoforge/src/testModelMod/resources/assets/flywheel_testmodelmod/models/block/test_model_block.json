@@ -1,3 +1,7 @@
 {
-	"parent": "flywheel_testmodelmod:block/cogwheel"
+	"parent": "minecraft:block/block",
+	"textures": {
+		"particle": "minecraft:block/stripped_spruce_log"
+	},
+	"elements": []
 }
