@@ -1,0 +1,6 @@
+{
+	"model": {
+		"type": "minecraft:model",
+		"model": "flywheel_testmodelmod:block/copper_cogwheel"
+	}
+}

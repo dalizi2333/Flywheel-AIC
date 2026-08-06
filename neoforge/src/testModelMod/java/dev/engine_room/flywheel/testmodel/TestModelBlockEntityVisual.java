@@ -5,38 +5,60 @@ import java.util.function.Consumer;
 import org.jetbrains.annotations.Nullable;
 
 import dev.engine_room.flywheel.api.instance.Instance;
+import dev.engine_room.flywheel.api.material.Material;
 import dev.engine_room.flywheel.api.visualization.VisualizationContext;
 import dev.engine_room.flywheel.lib.instance.InstanceTypes;
 import dev.engine_room.flywheel.lib.instance.TransformedInstance;
 import dev.engine_room.flywheel.lib.material.Materials;
 import dev.engine_room.flywheel.lib.model.Models;
 import dev.engine_room.flywheel.lib.model.SingleMeshModel;
+import dev.engine_room.flywheel.lib.model.baked.PartialModel;
 import dev.engine_room.flywheel.lib.visual.AbstractBlockEntityVisual;
 import dev.engine_room.flywheel.lib.visual.SimpleDynamicVisual;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 
 /**
- * Renders a spinning cogwheel on the test model block, using an
- * {@link dev.engine_room.flywheel.api.material.Transparency#ORDER_INDEPENDENT}
- * material so the OIT rendering path can be verified by eye.
+ * Renders a spinning cogwheel on the test model block. Two factory variants:
  *
- * <p>Implements {@link #collectCrumblingInstances} so breaking the block also
- * exercises the crumbling overlay path.</p>
+ * <ul>
+ * <li>{@link #create}: iron cogwheel with an
+ * {@link dev.engine_room.flywheel.api.material.Transparency#ORDER_INDEPENDENT}
+ * (OIT) material so the OIT rendering path can be verified by eye. Note that
+ * OIT materials do not render the crumbling overlay (the embedded crumbling
+ * shader path hard-codes OitMode.OFF), so breaking this block shows no cracks.</li>
+ * <li>{@link #createSolid}: copper cogwheel with the default opaque material, so
+ * the crumbling overlay renders normally (matching Create's cogwheel). Breaking
+ * this block is the crumbling verification carrier.</li>
+ * </ul>
  */
 public class TestModelBlockEntityVisual extends AbstractBlockEntityVisual<TestModelBlockEntity> implements SimpleDynamicVisual {
 	private final TransformedInstance instance;
 
-	public TestModelBlockEntityVisual(VisualizationContext ctx, TestModelBlockEntity blockEntity, float partialTick) {
+	/**
+	 * OIT iron cogwheel visual (verify the OIT path; no crumbling cracks by design).
+	 */
+	public static TestModelBlockEntityVisual create(VisualizationContext ctx, TestModelBlockEntity blockEntity, float partialTick) {
+		return new TestModelBlockEntityVisual(ctx, blockEntity, partialTick, TestModelPartials.COGWHEEL, Materials.TRANSLUCENT_BLOCK);
+	}
+
+	/**
+	 * SOLID copper cogwheel visual (verify the crumbling path; cracks render).
+	 */
+	public static TestModelBlockEntityVisual createSolid(VisualizationContext ctx, TestModelBlockEntity blockEntity, float partialTick) {
+		return new TestModelBlockEntityVisual(ctx, blockEntity, partialTick, TestModelPartials.COPPER_COGWHEEL, Materials.SOLID_BLOCK);
+	}
+
+	private TestModelBlockEntityVisual(VisualizationContext ctx, TestModelBlockEntity blockEntity, float partialTick, PartialModel model, Material material) {
 		super(ctx, blockEntity, partialTick);
 
-		// OIT material gear: wrap the cogwheel mesh in a model with the
-		// ORDER_INDEPENDENT material (material is chosen per-model).
-		var cogwheel = Models.partial(TestModelPartials.COGWHEEL);
+		// Wrap the cogwheel mesh in a model with the given material
+		// (material is chosen per-model).
+		var cogwheel = Models.partial(model);
 		var mesh = cogwheel.meshes().get(0).mesh();
-		var oitModel = new SingleMeshModel(mesh, Materials.TRANSLUCENT_BLOCK);
+		var wrapped = new SingleMeshModel(mesh, material);
 
-		instance = instancerProvider().instancer(InstanceTypes.TRANSFORMED, oitModel)
+		instance = instancerProvider().instancer(InstanceTypes.TRANSFORMED, wrapped)
 				.createInstance();
 	}
 

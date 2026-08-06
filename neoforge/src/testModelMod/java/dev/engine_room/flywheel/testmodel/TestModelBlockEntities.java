@@ -13,9 +13,13 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 public final class TestModelBlockEntities {
 	public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, "flywheel_testmodelmod");
 
-	/** Minimal block entity hosting {@link TestModelBlockEntityVisual}. */
+	/** Minimal block entity hosting the OIT iron cogwheel visual. */
 	public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<TestModelBlockEntity>> TEST_BLOCK = BLOCK_ENTITIES.register("test_model_block",
-			id -> new BlockEntityType<>(TestModelBlockEntity::new, Set.of(TestModelBlocks.TEST_BLOCK.get())));
+			id -> new BlockEntityType<>(TestModelBlockEntity::createForOitBlock, Set.of(TestModelBlocks.TEST_BLOCK.get())));
+
+	/** Minimal block entity hosting the SOLID copper cogwheel visual. */
+	public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<TestModelBlockEntity>> TEST_SOLID_BLOCK = BLOCK_ENTITIES.register("test_solid_block",
+			id -> new BlockEntityType<>(TestModelBlockEntity::createForSolidBlock, Set.of(TestModelBlocks.TEST_SOLID_BLOCK.get())));
 
 	private TestModelBlockEntities() {
 	}

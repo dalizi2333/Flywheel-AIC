@@ -14,6 +14,7 @@ import dev.engine_room.flywheel.lib.model.baked.PartialModel;
 public final class TestModelPartials {
 	public static final PartialModel COGWHEEL = PartialModel.of(TestModelIds.COGWHEEL);
 	public static final PartialModel SHAFTLESS_COGWHEEL = PartialModel.of(TestModelIds.SHAFTLESS_COGWHEEL);
+	public static final PartialModel COPPER_COGWHEEL = PartialModel.of(TestModelIds.COPPER_COGWHEEL);
 
 	private TestModelPartials() {
 	}
