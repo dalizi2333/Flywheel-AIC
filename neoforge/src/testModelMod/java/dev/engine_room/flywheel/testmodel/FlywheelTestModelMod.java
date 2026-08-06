@@ -44,6 +44,7 @@ public class FlywheelTestModelMod {
 			if (e.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
 				e.accept(TestModelItems.TEST_MODEL.get());
 				e.accept(TestModelBlocks.TEST_BLOCK_ITEM.get());
+				e.accept(TestModelBlocks.TEST_SOLID_BLOCK_ITEM.get());
 			}
 		});
 
@@ -60,13 +61,17 @@ public class FlywheelTestModelMod {
 				.factory(TestModelVisual::new)
 				.apply();
 
-		// Block entity visual: OIT material gear + crumbling instances on the test block.
-		// Registered on FMLClientSetupEvent: DeferredHolder values are not bound during
+		// Block entity visuals: OIT iron cogwheel + SOLID copper cogwheel on the
+		// two test blocks (see TestModelBlockEntityVisual). Registered on
+		// FMLClientSetupEvent: DeferredHolder values are not bound during
 		// mod construction (they bind on the RegisterEvent), so accessing
 		// TestModelBlockEntities.TEST_BLOCK.get() in the constructor would throw.
 		modEventBus.addListener((FMLClientSetupEvent e) -> {
 			SimpleBlockEntityVisualizer.builder(TestModelBlockEntities.TEST_BLOCK.get())
-					.factory(TestModelBlockEntityVisual::new)
+					.factory(TestModelBlockEntityVisual::create)
+					.apply();
+			SimpleBlockEntityVisualizer.builder(TestModelBlockEntities.TEST_SOLID_BLOCK.get())
+					.factory(TestModelBlockEntityVisual::createSolid)
 					.apply();
 		});
 

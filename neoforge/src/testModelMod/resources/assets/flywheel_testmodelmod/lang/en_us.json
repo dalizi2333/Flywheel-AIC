@@ -1,3 +1,5 @@
 {
-	"item.flywheel_testmodelmod.test_model": "Test Model Cogwheel"
+	"item.flywheel_testmodelmod.test_model": "Test Model Cogwheel",
+	"block.flywheel_testmodelmod.test_model_block": "Test Model Block (OIT Iron Cog)",
+	"block.flywheel_testmodelmod.test_solid_block": "Test Model Block (SOLID Copper Cog)"
 }

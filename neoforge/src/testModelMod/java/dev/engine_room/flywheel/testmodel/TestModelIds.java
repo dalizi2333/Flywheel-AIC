@@ -15,6 +15,9 @@ public final class TestModelIds {
 	/** A cogwheel without a shaft. */
 	public static final Identifier SHAFTLESS_COGWHEEL = id("block/shaftless_cogwheel");
 
+	/** A copper-textured cogwheel for the SOLID material visual (distinct from the iron OIT cogwheel). */
+	public static final Identifier COPPER_COGWHEEL = id("block/copper_cogwheel");
+
 	public static Identifier id(String path) {
 		return Identifier.fromNamespaceAndPath("flywheel_testmodelmod", path);
 	}

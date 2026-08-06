@@ -2,13 +2,24 @@ package dev.engine_room.flywheel.testmodel;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Minimal block entity for the test model block; the visual does all the work.
+ * Minimal block entity for the test model blocks; the visual does all the work.
  */
 public class TestModelBlockEntity extends BlockEntity {
-	public TestModelBlockEntity(BlockPos pos, BlockState state) {
-		super(TestModelBlockEntities.TEST_BLOCK.get(), pos, state);
+	public TestModelBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+		super(type, pos, state);
+	}
+
+	/** Factory for the OIT iron cogwheel block. */
+	public static TestModelBlockEntity createForOitBlock(BlockPos pos, BlockState state) {
+		return new TestModelBlockEntity(TestModelBlockEntities.TEST_BLOCK.get(), pos, state);
+	}
+
+	/** Factory for the SOLID copper cogwheel block. */
+	public static TestModelBlockEntity createForSolidBlock(BlockPos pos, BlockState state) {
+		return new TestModelBlockEntity(TestModelBlockEntities.TEST_SOLID_BLOCK.get(), pos, state);
 	}
 }
