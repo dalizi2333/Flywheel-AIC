@@ -77,6 +77,12 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 - **维护预期**：本临时分支使命结束后**不会积极维护**该自研裸 GL 段；真 OIT 的效率优化（scissor 作业区域限定/半分辨率缓冲/格式降级）**留给官方**（若未来 NeoForge 通过 `@NonExhaustiveEnum` 扩展 `TextureFormat` 浮点格式，OIT 纹理创建与 composite 后处理可局部接回 RenderPipeline，届时 C10 应能**整体委托原生能力**）——需维护时从本分支跟进即可。
 - **2026-08-05 委托推进**：系数纹理 2D_ARRAY → 4×2D 重构 + **composite 全屏 quad 已委托 RenderPipeline/RenderPass**（OitTexture 桥包装浮点纹理 + 自编译 composite 管线）——五阶段中第 2 个委托点（depthRange 的 blend MAX 与几何段 MRT 仍裸 GL）。**已知现象**：真 OIT 首次进世界时惰性编译（composite 管线 + 裸 GL harness）阻塞首帧，一次性成本（后续进世界无差异）；预热到资源重载阶段会被 MC 的 shaderCache 清理失效，故保留惰性。
 - **crumbling 采样器行为变更**：裂纹纹理 sampler 从 CLAMP_TO_EDGE 改为 REPEAT（与 1.21.1 默认参数对齐，修复 UV 越界模型裂纹不可见）——UV 超出 [0,1] 且边缘不透明的既有模型裂纹表现从钳制变平铺（常规模型无影响）。
+- **⚠️ OIT 的 bug 清单（实测血泪，1.21.1 同源）**：
+  - **crumbling 裂纹在 OIT 材质上完全不渲染**——嵌入点 crumbling shader 硬编码 `OitMode.OFF`，OIT 材质组合编译失败被静默跳过；同方块换 SOLID 材质立刻有裂纹（testModelMod 因此专门加了 SOLID 铜柱齿轮当对照基准，OIT 铁柱齿轮挖了没反应）。
+  - **雾效不生效**——OIT 材质的视觉在雾中不随距离淡出（`flw_fogFilter` 恒等实现），同场景 SOLID 材质正常淡出。
+  - **嵌入管线多处硬编码 OIT off**，预期是惊喜，不是半透明。
+  - **几乎零下游使用**——每个试过 OIT 的集成最终都 revert、workaround 或偷偷换成 `SOLID_BLOCK`。
+  - **结论**：能用 `Materials.SOLID_BLOCK` 就别碰 OIT，除非你热爱凌晨两点调试着色器（README 吐槽同款）。
 
 ### 使用 Qoder 打开项目
 
