@@ -1,6 +1,8 @@
 package dev.engine_room.flywheel.backend.compile.iris;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -70,7 +72,18 @@ public final class IrisShaderPatcher {
 			new Replacement("mc_chunkFade", "1.0"),
 			// 纹理 uniform
 			new Replacement("gtexture", "flw_diffuseTex"),
-			new Replacement("tex", "flw_diffuseTex"));
+			new Replacement("tex", "flw_diffuseTex"),
+			// GLSL 120 老式采样函数：语义与 460 内建等价（签名相同），
+			// 老 pack（如 Bliss/Chocapic13 系 lib）在 460 下无需扩展声明。长名先于短名（词边界已防误伤）
+			new Replacement("texelFetch2D", "texelFetch"),
+			new Replacement("texture2DGradARB", "textureGrad"),
+			new Replacement("texture2DProjLod", "textureProjLod"),
+			new Replacement("texture2DProj", "textureProj"),
+			new Replacement("texture2DLod", "textureLod"),
+			new Replacement("texture2D", "texture"),
+			new Replacement("textureCubeLod", "textureLod"),
+			new Replacement("textureCube", "texture"),
+			new Replacement("shadow2D", "texture"));
 
 	private static final Pattern VERSION_LINE = Pattern.compile("^\\s*#version\\b.*$", Pattern.MULTILINE);
 	private static final Pattern EXTENSION_LINE = Pattern.compile("^\\s*#extension\\b.*$", Pattern.MULTILINE);
@@ -85,7 +98,28 @@ public final class IrisShaderPatcher {
 	 * flw_diffuseTex（api_impl.frag 提供声明），声明必须移除防重复声明冲突。
 	 */
 	private static final Pattern GTEXTURE_DECLARATION = Pattern.compile("^\\s*uniform\\s+sampler2D\\s+gtexture\\s*;\\s*$", Pattern.MULTILINE);
+	/**
+	 * tex 的 sampler2D 声明删除（Bliss 等老 pack 的 shadow fsh 用 `uniform sampler2D tex;`）：
+	 * 标识符替换会把 tex → flw_diffuseTex，声明必须先行移除防与 api_impl.frag 冲突。
+	 */
+	private static final Pattern TEX_DECLARATION = Pattern.compile("^\\s*uniform\\s+sampler2D\\s+tex\\s*;\\s*$", Pattern.MULTILINE);
+	/**
+	 * texture 的 sampler2D 声明删除（Bliss 等老 pack 的 gbuffers fsh 用 `uniform sampler2D texture;`）：
+	 * 引用替换（texture→flw_diffuseTex）后声明必须移除，否则与 460 内建 texture() 冲突。
+	 */
+	private static final Pattern TEXTURE_DECLARATION = Pattern.compile("^\\s*uniform\\s+sampler2D\\s+texture\\s*;\\s*$", Pattern.MULTILINE);
+	/**
+	 * texture 变量引用替换（老 pack 的 diffuse sampler 变量）：负向断言排除 texture( 函数调用
+	 * （mellow 等新式 pack 用内建 texture()），且必须在 texture2D→texture 生成调用之前执行。
+	 */
+	private static final Pattern TEXTURE_VAR_REFERENCE = Pattern.compile("(?<![\\w$])texture(?![\\w$])(?!\\s*\\()");
 	private static final Pattern MAIN_FUNCTION = Pattern.compile("\\bvoid\\s+main\\s*\\(\\s*\\)");
+
+	/**
+	 * GLSL 120 老式 MRT 输出（420 后移除）：gl_FragData[N] → _flw_fragDataN + 注入 out 声明。
+	 * location 0 绑定嵌入点 framebuffer；更高索引无绑定 → 写丢弃（单目标限制，视觉差异可接受）。
+	 */
+	private static final Pattern FRAG_DATA_PATTERN = Pattern.compile("gl_FragData\\[(\\d)\\]");
 
 	private IrisShaderPatcher() {
 	}
@@ -111,8 +145,14 @@ public final class IrisShaderPatcher {
 		// entityColor uniform 声明删除必须先于引用替换（声明形式是 entityColor，
 		// 替换后变成 clrwl_overlayColor 就匹配不到了）
 		out = ENTITY_COLOR_DECLARATION.matcher(out).replaceAll("");
-		// gtexture 声明删除同理（替换后变成 flw_diffuseTex 匹配不到）
+		// gtexture/tex/texture 声明删除同理（替换后变成 flw_diffuseTex 匹配不到）
 		out = GTEXTURE_DECLARATION.matcher(out).replaceAll("");
+		out = TEX_DECLARATION.matcher(out).replaceAll("");
+		out = TEXTURE_DECLARATION.matcher(out).replaceAll("");
+
+		// texture 变量引用先行替换（排除 texture( 调用；必须在 texture2D→texture 之前，
+		// 否则新生成的 texture( 调用会被误伤）
+		out = TEXTURE_VAR_REFERENCE.matcher(out).replaceAll("flw_diffuseTex");
 
 		for (var replacement : IDENTIFIER_REPLACEMENTS) {
 			out = replacement.applyTo(out);
@@ -126,6 +166,32 @@ public final class IrisShaderPatcher {
 
 		// main 改名最后做：替换表不含 main 内容，词边界防误伤注释中的 "void main()"
 		out = MAIN_FUNCTION.matcher(out).replaceFirst("void " + SHADER_MAIN + "()");
+
+		// 老式 pack 的 gl_FragData[N]（GLSL 120 MRT，420 后移除）：替换为 460 输出变量 +
+		// 注入 out 声明（main 已改名；仅源含 gl_FragData 时注入，避免与新式 pack 自带 out 冲突）
+		Matcher fragDataMatcher = FRAG_DATA_PATTERN.matcher(out);
+		if (fragDataMatcher.find()) {
+			fragDataMatcher.reset();
+			Set<Integer> used = new LinkedHashSet<>();
+			StringBuilder replaced = new StringBuilder();
+			while (fragDataMatcher.find()) {
+				used.add(Integer.parseInt(fragDataMatcher.group(1)));
+				fragDataMatcher.appendReplacement(replaced, "_flw_fragData" + fragDataMatcher.group(1));
+			}
+			fragDataMatcher.appendTail(replaced);
+			out = replaced.toString();
+
+			StringBuilder decl = new StringBuilder();
+			for (int i : used) {
+				decl.append("layout(location = ")
+						.append(i)
+						.append(") out vec4 _flw_fragData")
+						.append(i)
+						.append(";\n");
+			}
+			out = out.replaceFirst(Pattern.quote("void " + SHADER_MAIN + "()"),
+					decl + "\nvoid " + SHADER_MAIN + "()");
+		}
 
 		return out;
 	}
