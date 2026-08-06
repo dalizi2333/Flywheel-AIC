@@ -103,14 +103,15 @@ void _clrwl_main(in FlwInstance instance, in uint stableInstanceID, in uint base
 
     flw_vertexPos = vec4(midMesh.xyz, 1.0);
     flw_vertexNormal = clrwl_vertexTangent.xyz;
-    flw_vertexTexCoord = clrwl_vertexMidTexCoord;
+    // midTexCoord 契约为 vec4（对齐 Colorwheel 可变维度语义），此处仅取 .xy
+    flw_vertexTexCoord = clrwl_vertexMidTexCoord.xy;
 
     flw_instanceVertex(instance);
     flw_materialVertex();
 
     vec4 transformedMeshCenter = flw_vertexPos;
     clrwl_vertexTangent.xyz = flw_vertexNormal;
-    clrwl_vertexMidTexCoord = flw_vertexTexCoord;
+    clrwl_vertexMidTexCoord = vec4(flw_vertexTexCoord, 0.0, 1.0);
 
     flw_vertexPos = flw_vertexPos_bkp;
     flw_vertexColor = flw_vertexColor_bkp;

@@ -14,7 +14,10 @@ in vec2 _flw_aOverlay;
 
 // 嵌入点扩展顶点数据（本函数赋值；pack 的 clrwl vsh 消费）——声明必须在赋值前
 vec2 clrwl_vertexEntity;
-vec2 clrwl_vertexMidTexCoord;
+// 契约语义对齐 Colorwheel：mc_midTexCoord 按原版为 vec4（Colorwheel 用 AST 做
+// 可变维度变换，Bliss 等 pack 按 vec4 写法 matrix*midTexCoord）；mellow 的
+// .xy/.t 用法在 vec4 下同样成立
+vec4 clrwl_vertexMidTexCoord;
 vec4 clrwl_vertexTangent;
 vec4 clrwl_vertexMidMesh;
 
@@ -28,7 +31,7 @@ void _clrwl_layoutVertex() {
     flw_vertexLight = _flw_aLight / 256.0;
     flw_vertexNormal = _flw_aNormal.xyz; // w is garbage
     clrwl_vertexEntity = _clrwl_aEntity;
-    clrwl_vertexMidTexCoord = _clrwl_aMidTexCoord;
+    clrwl_vertexMidTexCoord = vec4(_clrwl_aMidTexCoord, 0.0, 1.0);
     clrwl_vertexTangent = _clrwl_aTangent;
     clrwl_vertexMidMesh = _clrwl_aMidBlock;
 }

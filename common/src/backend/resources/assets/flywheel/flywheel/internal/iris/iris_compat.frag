@@ -8,7 +8,8 @@ vec4 clrwl_overlayColor = vec4(0.0);
 
 // 嵌入点扩展顶点数据（vsh 传入的全局变量，pack 的 clrwl fsh 消费）
 vec2 clrwl_vertexEntity;
-vec2 clrwl_vertexMidTexCoord;
+// 与 vsh 侧契约一致：midTexCoord 为 vec4（对齐 Colorwheel 可变维度语义）
+vec4 clrwl_vertexMidTexCoord;
 vec4 clrwl_vertexTangent;
 vec4 clrwl_vertexMidMesh;
 
