@@ -116,6 +116,17 @@ public final class IrisShaderPatcher {
 	private static final Pattern MAIN_FUNCTION = Pattern.compile("\\bvoid\\s+main\\s*\\(\\s*\\)");
 
 	/**
+	 * varying 声明（支持一行多变量与 GLSL 120 限定符：varying vec3 normal, binormal, tangent; / flat varying vec4 x;）。
+	 */
+	private static final Pattern VARYING_DECL = Pattern.compile("^\\s*(flat|noperspective|centroid)?\\s*varying\\s+(\\w+)\\s+([\\w\\s,\\[\\]]+);\\s*$", Pattern.MULTILINE);
+
+	/**
+	 * BSL 等 pack 的 Fog() 函数与嵌入点 uniform Fog UBO 命名冲突（C1002）：
+	 * pack 侧函数改名 _flw_packFog（定义+调用一并替换，词边界防误伤 GetFogColor 等）。
+	 */
+	private static final Pattern FOG_FUNCTION = Pattern.compile("\\bFog\\s*\\(");
+
+	/**
 	 * GLSL 120 老式 MRT 输出（420 后移除）：gl_FragData[N] → _flw_fragDataN + 注入 out 声明。
 	 * location 0 绑定嵌入点 framebuffer；更高索引无绑定 → 写丢弃（单目标限制，视觉差异可接受）。
 	 */
@@ -161,8 +172,12 @@ public final class IrisShaderPatcher {
 		// attribute 声明删除（core profile 无 attribute 关键字；嵌入点属性由
 		// Flywheel 侧 vertex_input.vert + 胶水全局变量提供，声明删除后引用仍成立）
 		out = ATTRIBUTE_DECLARATION.matcher(out).replaceAll("");
-		// varying 关键字转 in/out（core profile 语法）
-		out = out.replace("varying", varyingKeyword);
+		// varying 关键字转 in/out（core profile 语法）；fsh（in）侧被赋值的 varying
+		// 转普通全局（BSL 等 pack 在 fsh main 里给 varying 赋值，见 convertVaryings）
+		out = convertVaryings(out, varyingKeyword);
+
+		// pack 的 Fog() 函数与嵌入点 uniform Fog UBO 冲突 → 改名（定义+调用）
+		out = FOG_FUNCTION.matcher(out).replaceAll("_flw_packFog(");
 
 		// main 改名最后做：替换表不含 main 内容，词边界防误伤注释中的 "void main()"
 		out = MAIN_FUNCTION.matcher(out).replaceFirst("void " + SHADER_MAIN + "()");
@@ -194,6 +209,67 @@ public final class IrisShaderPatcher {
 		}
 
 		return out;
+	}
+
+	/**
+	 * varying 转 in/out；fsh（in）侧：被赋值的 varying 转普通全局变量。
+	 * <p>
+	 * GLSL 120 的 fsh varying 只读，但 BSL 等 pack 的 Clrwl 适配模板在 fsh main 里
+	 * 给 varying 赋值（Colorwheel 的 AST 变换能做局部副本，文本 patcher 折中为：
+	 * 被赋值的变量转普通全局——这些变量在模板里都是 main 开头先赋值后使用，安全）。
+	 */
+	private static String convertVaryings(String source, String varyingKeyword) {
+		if (varyingKeyword.equals("out")) {
+			// vsh：varying 是输出，赋值合法，直接转 out（含 flat/noperspective/centroid 限定符）
+			return source.replace("varying", "out");
+		}
+
+		Matcher m = VARYING_DECL.matcher(source);
+		StringBuilder sb = new StringBuilder();
+		while (m.find()) {
+			String qualifier = m.group(1);
+			String type = m.group(2);
+			StringBuilder converted = new StringBuilder();
+			for (String name : m.group(3).split(",")) {
+				name = name.trim();
+				String baseName = name;
+				int bracket = baseName.indexOf('[');
+				if (bracket >= 0) {
+					baseName = baseName.substring(0, bracket);
+				}
+				if (isAssigned(source, baseName)) {
+					// 被赋值 → 普通全局（先赋值后使用，去掉限定符）
+					converted.append(type)
+							.append(' ')
+							.append(name)
+							.append(";\n");
+				} else {
+					if (qualifier != null) {
+						converted.append(qualifier)
+								.append(' ');
+					}
+					converted.append("in ")
+							.append(type)
+							.append(' ')
+							.append(name)
+							.append(";\n");
+				}
+			}
+			m.appendReplacement(sb, Matcher.quoteReplacement(converted.toString()));
+		}
+		m.appendTail(sb);
+		// fallback：清理所有残留 varying（防限定符变体等未匹配形式残留）
+		return sb.toString()
+				.replace("varying", varyingKeyword);
+	}
+
+	/**
+	 * 源中是否存在对该变量的赋值（含分量赋值 .st/.xy，排除 ==/>=/<=/!= 比较）。
+	 */
+	private static boolean isAssigned(String source, String name) {
+		var pattern = Pattern.compile("\\b" + Pattern.quote(name) + "\\b(?:\\.[A-Za-z0-9]+)?\\s*=(?![=<>!])");
+		return pattern.matcher(source)
+				.find();
 	}
 
 	private record Replacement(String name, String value) {
