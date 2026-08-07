@@ -68,7 +68,7 @@ public class EmbedPrograms {
 			}
 
 			try {
-				program = EmbedIrisProgram.createProgram("iris/" + key.program().programName(), key.program(), source, pipeline);
+				program = EmbedIrisProgram.createProgram("iris/" + key.program().programName(), key.program(), source, pipeline, key.oit(), key.oitInfo());
 			} catch (RuntimeException e) {
 				LOGGER.error("Failed to compile Iris embedding program {}", key, e);
 				brokenShaders.add(key);

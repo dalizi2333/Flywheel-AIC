@@ -8,9 +8,11 @@ import dev.engine_room.flywheel.backend.iris.IrisEmbedBridge;
 import dev.engine_room.flywheel.impl.compat.IrisCompat;
 import dev.engine_room.flywheel.impl.compat.iris.accessor.IrisRenderingPipelineAccessor;
 import dev.engine_room.flywheel.impl.compat.iris.accessor.ProgramSetAccessor;
+import dev.engine_room.flywheel.impl.compat.iris.accessor.ShaderPackAccessor;
 import dev.engine_room.flywheel.impl.visualization.VisualizationManagerImpl;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
+import net.irisshaders.iris.mixinterface.GpuTextureInterface;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
@@ -171,6 +173,103 @@ public class IrisEmbedBridgeImpl implements IrisEmbedBridge {
 		}
 
 		return accessor.flywheel$consumeFramebufferChanged();
+	}
+
+	@Override
+	public int getGbuffersDepthTexture() {
+		if (!IrisCompat.ACTIVE) {
+			return -1;
+		}
+
+		if (!(getPipeline() instanceof IrisRenderingPipelineAccessor accessor)) {
+			return -1;
+		}
+
+		var targets = accessor.flywheel$getGbuffersRenderTargets();
+		if (targets == null) {
+			return -1;
+		}
+
+		var depth = targets.getDepthTexture();
+		if (depth == null) {
+			return -1;
+		}
+
+		return ((GpuTextureInterface) depth).iris$getGlId();
+	}
+
+	@Override
+	public int[] getGbuffersSize() {
+		if (!IrisCompat.ACTIVE) {
+			return null;
+		}
+
+		if (!(getPipeline() instanceof IrisRenderingPipelineAccessor accessor)) {
+			return null;
+		}
+
+		var targets = accessor.flywheel$getGbuffersRenderTargets();
+		if (targets == null) {
+			return null;
+		}
+
+		var depth = targets.getDepthTexture();
+		if (depth == null) {
+			return null;
+		}
+
+		return new int[] {depth.getWidth(0), depth.getHeight(0)};
+	}
+
+	@Override
+	public boolean isOitEnabled() {
+		return getShaderProperties()
+				.map(IrisShaderProperties::isOitEnabled)
+				.orElse(false);
+	}
+
+	@Override
+	public int[] getGbuffersCoeffRanks() {
+		return getShaderProperties()
+				.map(IrisShaderProperties::getGbuffersCoeffRanks)
+				.orElseGet(() -> new int[0]);
+	}
+
+	@Override
+	public int[] getGbuffersDrawBuffers() {
+		if (!IrisCompat.ACTIVE) {
+			return new int[0];
+		}
+
+		Object programSet = getProgramSet();
+
+		if (!(programSet instanceof ProgramSet casted) || !(casted instanceof ProgramSetAccessor accessor)) {
+			return new int[0];
+		}
+
+		// translucent 嵌入点程序（clrwl_gbuffers_translucent，缺省回退链）的输出 attachment
+		return accessor.flywheel$getClrwlProgramSource(EmbedProgram.GBUFFERS_TRANSLUCENT)
+				.map(source -> source.getDirectives().getDrawBuffers())
+				.orElseGet(() -> new int[0]);
+	}
+
+	@Override
+	public java.util.List<dev.engine_room.flywheel.backend.engine.iris.IrisOitAccumulateOverride> getGbuffersOitOverrides() {
+		return getShaderProperties()
+				.map(IrisShaderProperties::getGbuffersOitAccumulateOverrides)
+				.orElseGet(java.util.List::of);
+	}
+
+	private java.util.Optional<IrisShaderProperties> getShaderProperties() {
+		if (!IrisCompat.ACTIVE) {
+			return java.util.Optional.empty();
+		}
+
+		if (!(getShaderPack() instanceof ShaderPackAccessor accessor)) {
+			return java.util.Optional.empty();
+		}
+
+		return java.util.Optional.of(accessor.flywheel$getProperties());
 	}
 
 	@Override

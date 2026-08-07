@@ -19,4 +19,11 @@ public class Samplers {
 	public static final GlTextureUnit COEFFICIENTS3 = GlTextureUnit.T11;
 	// 原 T9 被系数占用，噪声后移
 	public static final GlTextureUnit NOISE = GlTextureUnit.T12;
+
+	/**
+	 * P3：系数秩采样器单元（T8 起，Bliss 双秩用 T8/T9）。
+	 */
+	public static GlTextureUnit getCoefficient(int idx) {
+		return GlTextureUnit.fromGlEnum(COEFFICIENTS0.glEnum + idx);
+	}
 }

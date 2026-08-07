@@ -3,7 +3,9 @@
 // PLAN_IRIS_EMBEDDING.md: 嵌入点版 common.frag（AIC 原版改造）。
 // 差异：去掉 diffuse/colorizer/wavelet/depth import——pack 展开源自带同名函数
 // （mellow 的 lib），重复定义冲突；diffuse 用 iris_compat.frag 内联的 clrwl_ 前缀版。
-// _FLW_OIT 段（linear_depth/wavelet）依赖 depth/wavelet——OIT 启用时才编译（P3）。
+// _FLW_OIT 段：linear_depth/tented_blue_noise/小波函数由编译链注入的
+// iris/wavelet.glsl 提供（OIT 变体才注入）；系数收集/评估由 IrisOitCollectComponent/
+// IrisOitEvaluateComponent 按 pack 配置生成（P3 扩展路径：ranks/drawBuffers 参数化）。
 
 // optimize discard usage
 #if defined(GL_ARB_conservative_depth) && defined(_FLW_USE_DISCARD)
@@ -22,49 +24,9 @@ flat in uvec2 _flw_ids;
 
 #ifdef _FLW_OIT
 
-uniform sampler2D _flw_depthRange;
-
-uniform sampler2D _flw_coefficients0;
-uniform sampler2D _flw_coefficients1;
-uniform sampler2D _flw_coefficients2;
-uniform sampler2D _flw_coefficients3;
-
-uniform sampler2D _flw_blueNoise;
-
-float tented_blue_noise(float normalizedDepth) {
-
-    float tentIn = abs(normalizedDepth * 2. - 1);
-    float tentIn2 = tentIn * tentIn;
-    float tentIn4 = tentIn2 * tentIn2;
-    float tent = 1 - (tentIn2 * tentIn4);
-
-    float b = texture(_flw_blueNoise, gl_FragCoord.xy / vec2(64)).r;
-
-    return b * tent;
-}
-
-float linear_depth() {
-    return linearize_depth(gl_FragCoord.z, _flw_cullData.znear, _flw_cullData.zfar);
-}
-
 #ifdef _FLW_DEPTH_RANGE
 
 out vec2 _flw_depthRange_out;
-
-#endif
-
-#ifdef _FLW_COLLECT_COEFFS
-
-out vec4 _flw_coeffs0;
-out vec4 _flw_coeffs1;
-out vec4 _flw_coeffs2;
-out vec4 _flw_coeffs3;
-
-#endif
-
-#ifdef _FLW_EVALUATE
-
-out vec4 _flw_accumulate;
 
 #endif
 
@@ -163,45 +125,16 @@ void _flw_main() {
     // which helps prevent unnecessary noise as it'll be closer to the edge of our tent function.
     _flw_depthRange_out = vec2(-linearDepth + 1e-5, linearDepth + 1e-2);
     #endif
-    // This section is common to the coefficient/accumulate passes.
-    #if defined(_FLW_COLLECT_COEFFS) || defined(_FLW_EVALUATE)
-
-    vec2 depthRange = texelFetch(_flw_depthRange, ivec2(gl_FragCoord.xy), 0).rg;
-    float delta = depthRange.x + depthRange.y;
-    float our_depth = (linearDepth + depthRange.x) / delta;
-
-    float depth_adjustment = tented_blue_noise(our_depth) * _flw_oitNoise;
-
-    float our_transmittance = 1. - color.a;
-    // Don't do the depth adjustment if this fragment is opaque.
-    if (our_transmittance > 1e-5) {
-        our_depth -= depth_adjustment;
-    }
-    #endif
 
     #ifdef _FLW_COLLECT_COEFFS
 
-    vec4[4] result;
-    result[0] = vec4(0.);
-    result[1] = vec4(0.);
-    result[2] = vec4(0.);
-    result[3] = vec4(0.);
-
-    add_transmittance(result, our_transmittance, our_depth);
-
-    _flw_coeffs0 = result[0];
-    _flw_coeffs1 = result[1];
-    _flw_coeffs2 = result[2];
-    _flw_coeffs3 = result[3];
+    _flw_oit_collect(color);
 
     #endif
 
     #ifdef _FLW_EVALUATE
 
-    float transmittance = signal_corrected_transmittance(our_depth, our_transmittance,
-    		_flw_coefficients0, _flw_coefficients1, _flw_coefficients2, _flw_coefficients3);
-
-    _flw_accumulate = vec4(color.rgb * color.a, color.a) * transmittance;
+    _flw_oit_evaluate(color);
 
     #endif
 
