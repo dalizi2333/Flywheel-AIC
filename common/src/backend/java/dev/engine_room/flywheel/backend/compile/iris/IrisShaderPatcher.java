@@ -85,29 +85,32 @@ public final class IrisShaderPatcher {
 			new Replacement("textureCube", "texture"),
 			new Replacement("shadow2D", "texture"));
 
-	private static final Pattern VERSION_LINE = Pattern.compile("^\\s*#version\\b.*$", Pattern.MULTILINE);
-	private static final Pattern EXTENSION_LINE = Pattern.compile("^\\s*#extension\\b.*$", Pattern.MULTILINE);
-	private static final Pattern ATTRIBUTE_DECLARATION = Pattern.compile("^\\s*attribute\\s+[^;]+;\\s*$", Pattern.MULTILINE);
+	private static final Pattern VERSION_LINE = Pattern.compile("^[ \\t\\r]*#version\\b.*$", Pattern.MULTILINE);
+	private static final Pattern EXTENSION_LINE = Pattern.compile("^[ \\t\\r]*#extension\\b.*$", Pattern.MULTILINE);
+	/**
+	 * attribute 声明删除。行内空白不跨行（防大文本回溯），字符类限定 [^;\n]。
+	 */
+	private static final Pattern ATTRIBUTE_DECLARATION = Pattern.compile("^[ \\t\\r]*attribute[ \\t\\r]+[^;\\n]+;[ \\t\\r]*$", Pattern.MULTILINE);
 	/**
 	 * entityColor 的 uniform 声明删除（pack 的 all_the_uniforms 风格）：引用替换为
 	 * clrwl_overlayColor（胶水提供），声明必须移除防重复声明冲突。
 	 */
-	private static final Pattern ENTITY_COLOR_DECLARATION = Pattern.compile("^\\s*uniform\\s+vec4\\s+entityColor\\s*;\\s*$", Pattern.MULTILINE);
+	private static final Pattern ENTITY_COLOR_DECLARATION = Pattern.compile("^[ \\t\\r]*uniform[ \\t\\r]+vec4[ \\t\\r]+entityColor[ \\t\\r]*;[ \\t\\r]*$", Pattern.MULTILINE);
 	/**
 	 * gtexture 的 sampler2D 声明删除（pack 的 all_the_uniforms 风格）：引用替换为
 	 * flw_diffuseTex（api_impl.frag 提供声明），声明必须移除防重复声明冲突。
 	 */
-	private static final Pattern GTEXTURE_DECLARATION = Pattern.compile("^\\s*uniform\\s+sampler2D\\s+gtexture\\s*;\\s*$", Pattern.MULTILINE);
+	private static final Pattern GTEXTURE_DECLARATION = Pattern.compile("^[ \\t\\r]*uniform[ \\t\\r]+sampler2D[ \\t\\r]+gtexture[ \\t\\r]*;[ \\t\\r]*$", Pattern.MULTILINE);
 	/**
 	 * tex 的 sampler2D 声明删除（Bliss 等老 pack 的 shadow fsh 用 `uniform sampler2D tex;`）：
 	 * 标识符替换会把 tex → flw_diffuseTex，声明必须先行移除防与 api_impl.frag 冲突。
 	 */
-	private static final Pattern TEX_DECLARATION = Pattern.compile("^\\s*uniform\\s+sampler2D\\s+tex\\s*;\\s*$", Pattern.MULTILINE);
+	private static final Pattern TEX_DECLARATION = Pattern.compile("^[ \\t\\r]*uniform[ \\t\\r]+sampler2D[ \\t\\r]+tex[ \\t\\r]*;[ \\t\\r]*$", Pattern.MULTILINE);
 	/**
 	 * texture 的 sampler2D 声明删除（Bliss 等老 pack 的 gbuffers fsh 用 `uniform sampler2D texture;`）：
 	 * 引用替换（texture→flw_diffuseTex）后声明必须移除，否则与 460 内建 texture() 冲突。
 	 */
-	private static final Pattern TEXTURE_DECLARATION = Pattern.compile("^\\s*uniform\\s+sampler2D\\s+texture\\s*;\\s*$", Pattern.MULTILINE);
+	private static final Pattern TEXTURE_DECLARATION = Pattern.compile("^[ \\t\\r]*uniform[ \\t\\r]+sampler2D[ \\t\\r]+texture[ \\t\\r]*;[ \\t\\r]*$", Pattern.MULTILINE);
 	/**
 	 * texture 变量引用替换（老 pack 的 diffuse sampler 变量）：负向断言排除 texture( 函数调用
 	 * （mellow 等新式 pack 用内建 texture()），且必须在 texture2D→texture 生成调用之前执行。
@@ -117,8 +120,10 @@ public final class IrisShaderPatcher {
 
 	/**
 	 * varying 声明（支持一行多变量与 GLSL 120 限定符：varying vec3 normal, binormal, tangent; / flat varying vec4 x;）。
+	 * 行内空白限定 [ \t\r]（不跨行）+ 字符类排除 \n：防大文本下跨行贪婪回溯（CPU 死锁，
+	 * Complementary r5.8.1 实测触发——无 varying 的上万行展开文本逐行失败回溯）。
 	 */
-	private static final Pattern VARYING_DECL = Pattern.compile("^\\s*(flat|noperspective|centroid)?\\s*varying\\s+(\\w+)\\s+([\\w\\s,\\[\\]]+);\\s*$", Pattern.MULTILINE);
+	private static final Pattern VARYING_DECL = Pattern.compile("^[ \\t\\r]*(?:flat[ \\t\\r]+|noperspective[ \\t\\r]+|centroid[ \\t\\r]+)?varying[ \\t\\r]+(\\w+)[ \\t\\r]+([\\w,\\[\\] \\t]+);[ \\t\\r]*$", Pattern.MULTILINE);
 
 	/**
 	 * BSL 等 pack 的 Fog() 函数与嵌入点 uniform Fog UBO 命名冲突（C1002）：
@@ -131,6 +136,36 @@ public final class IrisShaderPatcher {
 	 * location 0 绑定嵌入点 framebuffer；更高索引无绑定 → 写丢弃（单目标限制，视觉差异可接受）。
 	 */
 	private static final Pattern FRAG_DATA_PATTERN = Pattern.compile("gl_FragData\\[(\\d)\\]");
+	
+	/**
+	 * gl_Fog（GLSL 120 雾内建，140 后移除，C7616）：改 irisInt_Fog + 注入替代声明（Iris CommonTransformer 同款）。
+	 * 词边界防误伤 gl_FogFragCoord 等（Iris 另有 iris_FogFragCoord 处理）。
+	 */
+	private static final Pattern GL_FOG_REFERENCE = Pattern.compile("gl_Fog(?![\\w$])");
+	
+	/**
+	 * GLSL 140 后移除的内建名（C7616 保留字）：start/scale 全词边界改名（声明+引用一致，
+	 * 含 .start/.scale 成员访问——struct 成员名在 FOG_GLUE 中对齐）。
+	 */
+	private static final Pattern RESERVED_START = Pattern.compile("\\bstart\\b");
+	private static final Pattern RESERVED_SCALE = Pattern.compile("\\bscale\\b");
+	
+	/**
+	 * gl_Fog 的嵌入点替代声明（Iris CommonTransformer 同款）：fog uniform + struct +
+	 * 全局实例。struct 成员 flw_start/flw_scale 与 RESERVED_START/SCALE 替换后一致。
+	 */
+	private static final String FOG_GLUE = "\tuniform float iris_FogDensity;\n"
+			+ "\tuniform float iris_FogStart;\n"
+			+ "\tuniform float iris_FogEnd;\n"
+			+ "\tuniform vec4 iris_FogColor;\n"
+			+ "\tstruct iris_FogParameters {\n"
+			+ "\t\tvec4 color;\n"
+			+ "\t\tfloat density;\n"
+			+ "\t\tfloat flw_start;\n"
+			+ "\t\tfloat end;\n"
+			+ "\t\tfloat flw_scale;\n"
+			+ "\t};\n"
+			+ "\tiris_FogParameters irisInt_Fog = iris_FogParameters(iris_FogColor, iris_FogDensity, iris_FogStart, iris_FogEnd, 1.0 / (iris_FogEnd - iris_FogStart));\n";
 
 	private IrisShaderPatcher() {
 	}
@@ -208,6 +243,22 @@ public final class IrisShaderPatcher {
 					decl + "\nvoid " + SHADER_MAIN + "()");
 		}
 
+		// gl_Fog（GLSL 120 雾内建，140 后移除，C7616——Complementary 等 pack 的
+		// mainFog.glsl 用 gl_Fog.start/scale）：改 irisInt_Fog（Iris CommonTransformer 同款）
+		if (out.contains("gl_Fog")) {
+			out = GL_FOG_REFERENCE.matcher(out).replaceAll("irisInt_Fog");
+		}
+
+		// GLSL 140 后保留字 start/scale（C7616——Complementary 的 nightNebula 局部
+		// `float scale`、mainFog 的 `gl_Fog.start` 成员访问）：全词边界改名（声明+引用一致）
+		out = RESERVED_START.matcher(out).replaceAll("flw_start");
+		out = RESERVED_SCALE.matcher(out).replaceAll("flw_scale");
+
+		// gl_Fog 替代声明（Iris 同款；成员名与上面替换对齐，注入在最后防被替换误伤）
+		if (out.contains("irisInt_Fog")) {
+			out = FOG_GLUE + "\n" + out;
+		}
+
 		return out;
 	}
 
@@ -222,6 +273,12 @@ public final class IrisShaderPatcher {
 		if (varyingKeyword.equals("out")) {
 			// vsh：varying 是输出，赋值合法，直接转 out（含 flat/noperspective/centroid 限定符）
 			return source.replace("varying", "out");
+		}
+
+		// 快速门控：无 varying 的文本（现代语法 pack，如 Complementary r5.8.1）直接返回，
+		// 避免大文本下正则逐行尝试失败触发灾难性回溯（CPU 卡死）
+		if (!source.contains("varying")) {
+			return source;
 		}
 
 		Matcher m = VARYING_DECL.matcher(source);
