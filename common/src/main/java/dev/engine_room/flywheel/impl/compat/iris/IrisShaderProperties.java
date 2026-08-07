@@ -1,13 +1,18 @@
 package dev.engine_room.flywheel.impl.compat.iris;
 
 import java.io.StringReader;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Properties;
 
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+
+import dev.engine_room.flywheel.backend.engine.iris.IrisOitAccumulateOverride;
+import net.irisshaders.iris.gl.texture.InternalTextureFormat;
 
 /**
  * PLAN_IRIS_EMBEDDING.md S2：shaderpack 的 {@code colorwheel.properties} 只读视图。
@@ -16,8 +21,10 @@ import com.mojang.logging.LogUtils;
  * <ul>
  * <li>{@code oit} / {@code oit.gbuffers} / {@code oit.shadow}：各 program 组是否启用 OIT。</li>
  * <li>{@code oit.gbuffers.coefficientRanks} / {@code oit.shadow.coefficientRanks}：系数阶数。</li>
+ * <li>{@code oit.gbuffers.colortexN = idx|frontmost} + {@code .format}：accumulate 目标
+ * （idx = 系数秩下标，frontmost = 最近层缓冲；Bliss 的 colortex2/7 系数 + colortex11/14 frontmost）。</li>
  * </ul>
- * 文件缺失或键非法时保持默认值（全部 false / 空阶数），不抛异常。
+ * 文件缺失或键非法时保持默认值（全部 false / 空阶数 / 空列表），不抛异常。
  */
 public final class IrisShaderProperties {
 	private static final Logger LOGGER = LogUtils.getLogger();
@@ -26,6 +33,7 @@ public final class IrisShaderProperties {
 	private boolean shadowOitEnabled;
 	private int[] gbuffersCoeffRanks = new int[0];
 	private int[] shadowCoeffRanks = new int[0];
+	private List<IrisOitAccumulateOverride> gbuffersOitAccumulateOverrides = new ArrayList<>();
 
 	/**
 	 * P2：嵌入点内容是否参与 shadow pass（键 {@code shadow}，默认 true——
@@ -63,6 +71,56 @@ public final class IrisShaderProperties {
 
 		out.gbuffersCoeffRanks = parseRanks(properties.getProperty("oit.gbuffers.coefficientRanks"));
 		out.shadowCoeffRanks = parseRanks(properties.getProperty("oit.shadow.coefficientRanks"));
+		out.gbuffersOitAccumulateOverrides = parseAccumulateOverrides(properties);
+
+		return out;
+	}
+
+	/**
+	 * 解析 {@code oit.gbuffers.colortexN = idx|frontmost} 与可选 {@code .format}。
+	 * 同一 drawBuffer 的 coefficientId 与 format 可能分两条键声明，合并到一条 override。
+	 */
+	private static List<IrisOitAccumulateOverride> parseAccumulateOverrides(Properties properties) {
+		var out = new ArrayList<IrisOitAccumulateOverride>();
+
+		for (String key : properties.stringPropertyNames()) {
+			if (!key.startsWith("oit.gbuffers.colortex") || key.endsWith(".format")) {
+				continue;
+			}
+
+			int drawBuffer;
+			try {
+				drawBuffer = Integer.parseUnsignedInt(key.substring("oit.gbuffers.colortex".length()));
+			} catch (NumberFormatException e) {
+				LOGGER.error("Invalid OIT attachment key: {}", key);
+				continue;
+			}
+
+			String value = properties.getProperty(key).trim();
+			int coefficientId;
+			if (value.equalsIgnoreCase("frontmost")) {
+				coefficientId = IrisOitAccumulateOverride.FRONTMOST;
+			} else {
+				try {
+					coefficientId = Integer.parseUnsignedInt(value);
+				} catch (NumberFormatException e) {
+					LOGGER.error("Invalid OIT coefficient id: {} for key {}", value, key);
+					continue;
+				}
+			}
+
+			var format = InternalTextureFormat.RGBA16F;
+			String formatStr = properties.getProperty(key + ".format");
+			if (formatStr != null) {
+				try {
+					format = InternalTextureFormat.valueOf(formatStr.trim());
+				} catch (IllegalArgumentException e) {
+					LOGGER.error("Invalid OIT accumulate format: {} for key {}", formatStr, key);
+				}
+			}
+
+			out.add(new IrisOitAccumulateOverride(drawBuffer, coefficientId, format));
+		}
 
 		return out;
 	}
@@ -102,6 +160,14 @@ public final class IrisShaderProperties {
 
 	public int[] getShadowCoeffRanks() {
 		return shadowCoeffRanks;
+	}
+
+	/**
+	 * gbuffers accumulate 目标配置（{@code oit.gbuffers.colortexN}，Bliss 的
+	 * colortex2/7 系数 + colortex11/14 frontmost；mellow 仅 colortex0 系数）。
+	 */
+	public List<IrisOitAccumulateOverride> getGbuffersOitAccumulateOverrides() {
+		return gbuffersOitAccumulateOverrides;
 	}
 
 	/**

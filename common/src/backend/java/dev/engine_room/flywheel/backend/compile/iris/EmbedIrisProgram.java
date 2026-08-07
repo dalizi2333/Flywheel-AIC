@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL31;
 
@@ -70,6 +71,10 @@ public class EmbedIrisProgram {
 	/** P3：OIT 模式（非 OFF 时注册 OIT 采样器，程序输出 OIT attachment）。 */
 	private final PipelineCompiler.OitMode oitMode;
 
+	/** P3：OIT 配置（系数秩数决定采样器注册数量；非 OFF 时非 null）。 */
+	@Nullable
+	private final IrisOitInfo oitInfo;
+
 	public final int baseVertexUniform;
 	public final int baseInstanceUniform;
 	public final int packedMaterialUniform;
@@ -77,9 +82,10 @@ public class EmbedIrisProgram {
 	public final int normalMatrixUniform;
 	public final int meshCenterUniform;
 
-	private EmbedIrisProgram(String name, EmbedProgram programId, String vertex, String fragment, IrisRenderingPipeline pipeline, PipelineCompiler.OitMode oitMode) {
+	private EmbedIrisProgram(String name, EmbedProgram programId, String vertex, String fragment, IrisRenderingPipeline pipeline, PipelineCompiler.OitMode oitMode, @Nullable IrisOitInfo oitInfo) {
 		this.programId = programId;
 		this.oitMode = oitMode;
+		this.oitInfo = oitInfo;
 		this.vertex = new GlShader(ShaderType.VERTEX, name + ".vsh", vertex);
 		this.fragment = new GlShader(ShaderType.FRAGMENT, name + ".fsh", fragment);
 
@@ -123,11 +129,11 @@ public class EmbedIrisProgram {
 		samplerBuilder.addExternalSampler(Samplers.DEPTH_RANGE.number, "_flw_depthRange");
 
 		if (oitMode != PipelineCompiler.OitMode.OFF) {
-			// P3：OIT 变体程序注册系数/噪声采样器（纹理绑定在渲染侧 prepare 阶段完成）
-			samplerBuilder.addExternalSampler(Samplers.COEFFICIENTS0.number, "_flw_coefficients0");
-			samplerBuilder.addExternalSampler(Samplers.COEFFICIENTS1.number, "_flw_coefficients1");
-			samplerBuilder.addExternalSampler(Samplers.COEFFICIENTS2.number, "_flw_coefficients2");
-			samplerBuilder.addExternalSampler(Samplers.COEFFICIENTS3.number, "_flw_coefficients3");
+			// P3：OIT 变体程序按系数秩数注册采样器（每秩一张 sampler2DArray，Bliss
+			// 双秩 2 张；纹理绑定在渲染侧 prepare 阶段完成）。
+			for (int i = 0; i < oitInfo.rankCount(); i++) {
+				samplerBuilder.addExternalSampler(Samplers.getCoefficient(i).number, "_flw_coefficients" + i);
+			}
 			samplerBuilder.addExternalSampler(Samplers.NOISE.number, "_flw_blueNoise");
 		}
 
@@ -171,8 +177,8 @@ public class EmbedIrisProgram {
 		return GL20.glGetUniformLocation(this.handle, name);
 	}
 
-	public static EmbedIrisProgram createProgram(String name, EmbedProgram programId, IrisProgramCompiler.EmbeddedSources source, IrisRenderingPipeline pipeline, PipelineCompiler.OitMode oitMode) {
-		return new EmbedIrisProgram(name, programId, source.vertex(), source.fragment(), pipeline, oitMode);
+	public static EmbedIrisProgram createProgram(String name, EmbedProgram programId, IrisProgramCompiler.EmbeddedSources source, IrisRenderingPipeline pipeline, PipelineCompiler.OitMode oitMode, @Nullable IrisOitInfo oitInfo) {
+		return new EmbedIrisProgram(name, programId, source.vertex(), source.fragment(), pipeline, oitMode, oitInfo);
 	}
 
 	public void bind() {

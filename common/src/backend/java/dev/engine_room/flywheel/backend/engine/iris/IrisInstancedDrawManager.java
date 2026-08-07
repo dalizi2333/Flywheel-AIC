@@ -27,6 +27,7 @@ import dev.engine_room.flywheel.backend.compile.FlwPrograms;
 import dev.engine_room.flywheel.backend.compile.PipelineCompiler;
 import dev.engine_room.flywheel.backend.compile.iris.EmbedIrisProgram;
 import dev.engine_room.flywheel.backend.compile.iris.EmbedPrograms;
+import dev.engine_room.flywheel.backend.compile.iris.IrisOitInfo;
 import dev.engine_room.flywheel.backend.compile.iris.IrisOitPrograms;
 import dev.engine_room.flywheel.backend.compile.iris.IrisShaderKey;
 import dev.engine_room.flywheel.backend.engine.AbstractInstancer;
@@ -90,6 +91,11 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 	@Nullable
 	private IrisOitPrograms oitPrograms;
+
+	/**
+	 * P3：当前 pack 的 OIT 配置（编译 key 与 framebuffer 共享；pipeline 重建时更新）。
+	 */
+	private IrisOitInfo oitInfo;
 
 	/**
 	 * P3：OIT 段异常后置位——仅跳过 OIT 绘制（保持现状），不触发整后端 fallback（AIC C10 同款）。
@@ -239,7 +245,9 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 	/**
 	 * P3：嵌入 OIT 启用判定——配置开（enableOit + OitBackend ∈ {AUTO, EMBEDDED}）+
-	 * pack 声明 gbuffers OIT + 单秩 4 层（mellow；双秩走扩展路径，不启用）。
+	 * pack 声明 gbuffers OIT（ranks 非空）且 translucent 程序有输出 attachment。
+	 * 单秩（mellow）与双秩（Bliss 3,3 + frontmost）均启用；rank > 3 在
+	 * {@link IrisOitInfo} 构造时拒绝（vec4[4] 数组容纳上限）。
 	 */
 	private boolean embeddedOitEnabled() {
 		if (!(BackendConfig.INSTANCE.oitEnabled()
@@ -252,17 +260,11 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			return false;
 		}
 
-		int[] ranks = IrisEmbedBridge.INSTANCE.getGbuffersCoeffRanks();
-		if (ranks.length == 0) {
+		if (IrisEmbedBridge.INSTANCE.getGbuffersCoeffRanks().length == 0) {
 			return false;
 		}
 
-		int coefficientCount = 0;
-		for (int rank : ranks) {
-			coefficientCount += (1 << (rank + 1)) / 4;
-		}
-
-		return coefficientCount == 4;
+		return IrisEmbedBridge.INSTANCE.getGbuffersDrawBuffers().length != 0;
 	}
 
 	/**
@@ -358,7 +360,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 				framebuffer.bind();
 
-				var key = new IrisShaderKey(programId, groupKey.instanceType(), material, environment.contextShader(), isShadow, PipelineCompiler.OitMode.OFF);
+				var key = new IrisShaderKey(programId, groupKey.instanceType(), material, environment.contextShader(), isShadow, PipelineCompiler.OitMode.OFF, null);
 				var program = programCache.get(key, pipeline);
 
 				if (program == null) {
@@ -415,8 +417,11 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			// 窗口 resize 或首次进入 → 建 OIT framebuffer/composite 程序（per-pipeline）
 			if (oitFramebuffers == null || IrisEmbedBridge.INSTANCE.consumeFramebufferChanged()) {
 				deleteOitResources();
+				oitInfo = new IrisOitInfo(IrisEmbedBridge.INSTANCE.getGbuffersCoeffRanks(),
+						IrisEmbedBridge.INSTANCE.getGbuffersDrawBuffers(),
+						IrisEmbedBridge.INSTANCE.getGbuffersOitOverrides());
 				oitPrograms = new IrisOitPrograms(FlwPrograms.SOURCES);
-				oitFramebuffers = new IrisOitFramebuffers(oitPrograms, IrisEmbedBridge.INSTANCE.getGbuffersCoeffRanks());
+				oitFramebuffers = new IrisOitFramebuffers(oitPrograms, oitInfo);
 			}
 
 			// composite 目标：pack translucent framebuffer（mellow 的 colortex0）
@@ -469,7 +474,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			var groupKey = drawCall.groupKey;
 			var environment = groupKey.environment();
 
-			var key = new IrisShaderKey(EmbedProgram.GBUFFERS_TRANSLUCENT, groupKey.instanceType(), material, environment.contextShader(), false, mode);
+			var key = new IrisShaderKey(EmbedProgram.GBUFFERS_TRANSLUCENT, groupKey.instanceType(), material, environment.contextShader(), false, mode, oitInfo);
 			var program = programCache.get(key, pipeline);
 
 			if (program == null) {
@@ -603,6 +608,8 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			oitPrograms.delete();
 			oitPrograms = null;
 		}
+
+		oitInfo = null;
 	}
 
 	@Override

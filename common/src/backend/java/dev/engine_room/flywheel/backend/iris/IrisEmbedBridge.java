@@ -143,6 +143,18 @@ public interface IrisEmbedBridge {
 	int[] getGbuffersCoeffRanks();
 
 	/**
+	 * P3：当前 shaderpack 嵌入点 translucent 程序的输出 attachment（drawBuffers，
+	 * 如 mellow 的 [0] / Bliss 的 [2,7,11,14]；不可用返回空数组）。
+	 */
+	int[] getGbuffersDrawBuffers();
+
+	/**
+	 * P3：当前 shaderpack 的 gbuffers accumulate 目标配置
+	 * （{@code oit.gbuffers.colortexN = idx|frontmost}，未声明返回空列表）。
+	 */
+	java.util.List<dev.engine_room.flywheel.backend.engine.iris.IrisOitAccumulateOverride> getGbuffersOitOverrides();
+
+	/**
 	 * Iris 渲染管线销毁回调（切换/关闭 shaderpack 时触发）。S5 引擎接线前为 no-op。
 	 */
 	void onIrisPipelineDestroy();
@@ -234,6 +246,16 @@ public interface IrisEmbedBridge {
 		@Override
 		public int[] getGbuffersCoeffRanks() {
 			return new int[0];
+		}
+
+		@Override
+		public int[] getGbuffersDrawBuffers() {
+			return new int[0];
+		}
+
+		@Override
+		public java.util.List<dev.engine_room.flywheel.backend.engine.iris.IrisOitAccumulateOverride> getGbuffersOitOverrides() {
+			return java.util.List.of();
 		}
 
 		@Override

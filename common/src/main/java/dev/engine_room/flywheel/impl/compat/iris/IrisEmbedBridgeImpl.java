@@ -235,6 +235,31 @@ public class IrisEmbedBridgeImpl implements IrisEmbedBridge {
 				.orElseGet(() -> new int[0]);
 	}
 
+	@Override
+	public int[] getGbuffersDrawBuffers() {
+		if (!IrisCompat.ACTIVE) {
+			return new int[0];
+		}
+
+		Object programSet = getProgramSet();
+
+		if (!(programSet instanceof ProgramSet casted) || !(casted instanceof ProgramSetAccessor accessor)) {
+			return new int[0];
+		}
+
+		// translucent 嵌入点程序（clrwl_gbuffers_translucent，缺省回退链）的输出 attachment
+		return accessor.flywheel$getClrwlProgramSource(EmbedProgram.GBUFFERS_TRANSLUCENT)
+				.map(source -> source.getDirectives().getDrawBuffers())
+				.orElseGet(() -> new int[0]);
+	}
+
+	@Override
+	public java.util.List<dev.engine_room.flywheel.backend.engine.iris.IrisOitAccumulateOverride> getGbuffersOitOverrides() {
+		return getShaderProperties()
+				.map(IrisShaderProperties::getGbuffersOitAccumulateOverrides)
+				.orElseGet(java.util.List::of);
+	}
+
 	private java.util.Optional<IrisShaderProperties> getShaderProperties() {
 		if (!IrisCompat.ACTIVE) {
 			return java.util.Optional.empty();

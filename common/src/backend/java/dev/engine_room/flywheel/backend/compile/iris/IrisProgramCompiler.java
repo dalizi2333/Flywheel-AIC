@@ -40,7 +40,7 @@ public class IrisProgramCompiler {
 	private static final Identifier IRIS_COMMON_VERT = ResourceUtil.rl("internal/iris/common.vert");
 	private static final Identifier IRIS_COMPAT_VERT = ResourceUtil.rl("internal/iris/iris_compat.vert");
 	private static final Identifier IRIS_COMPAT_FRAG = ResourceUtil.rl("internal/iris/iris_compat.frag");
-	private static final Identifier WAVELET_GLSL = ResourceUtil.rl("internal/wavelet.glsl");
+	private static final Identifier IRIS_WAVELET_GLSL = ResourceUtil.rl("internal/iris/wavelet.glsl");
 	private static final Identifier PACKED_MATERIAL_GLSL = ResourceUtil.rl("internal/packed_material.glsl");
 	private static final Identifier INSTANCING_LIGHT_GLSL = ResourceUtil.rl("internal/instancing/light.glsl");
 	private static final Identifier INSTANCING_MAIN_VERT = ResourceUtil.rl("internal/iris/instancing_main.vert");
@@ -121,11 +121,15 @@ public class IrisProgramCompiler {
 				.source()));
 		compilation.appendComponent(sources.get(IRIS_COMPAT_FRAG));
 		if (key.oit() != PipelineCompiler.OitMode.OFF) {
-			// P3：OIT 变体补注透射率小波函数（iris/common.frag 已去 import——
-			// 防与 pack 展开源冲突；add_transmittance/signal_corrected_transmittance
-			// 在 mellow 等 pack 中不存在，注入安全）。linearize_depth 因 mellow 自带
-			// 单参数同名函数，改为 common.frag 内联的 _flw_linearizeDepth（见资产）。
-			compilation.appendComponent(sources.get(WAVELET_GLSL));
+			// P3：OIT 变体补注透射率小波函数（iris/wavelet.glsl——AIC 版 rank 参数化：
+			// sampler2DArray 系数支持双秩，内联 linear_depth/tented_blue_noise 防 pack
+			// 同名冲突）；收集/评估函数按 pack 配置（ranks/drawBuffers/overrides）生成。
+			compilation.appendComponent(sources.get(IRIS_WAVELET_GLSL));
+			if (key.oit() == PipelineCompiler.OitMode.GENERATE_COEFFICIENTS) {
+				compilation.appendComponent(new IrisOitCollectComponent(key.oitInfo()));
+			} else if (key.oit() == PipelineCompiler.OitMode.EVALUATE) {
+				compilation.appendComponent(new IrisOitEvaluateComponent(key.oitInfo()));
+			}
 		}
 		compilation.appendComponent(new IrisShaderComponent(key.program().programName() + ".fsh", patchedPack));
 		// main.frag 的 import 显式前置（同 vertex；common.frag 自带 packed_material import）
