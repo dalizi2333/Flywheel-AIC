@@ -145,6 +145,7 @@
 - ✅ 嵌入点 OIT 四阶段接线：depthRange → GENERATE_COEFFICIENTS → EVALUATE → composite（IrisInstancedDrawManager.renderOitIris）；OIT 变体程序经 IrisShaderKey.oit 维度；异常仅 oitDisabled 降级（AIC C10 同款）
 - ⬜ 移植 AIC 优化：scissor/clear、GpuFence（后续性能迭代）
 - ⬜ 扩展路径：双秩（Bliss 3,3）需参数化 `_FLW_OIT` 段（参照 Colorwheel OitCollectCoeffsComponent 等）+ composite 按 (drawBuffers, ranks, overrides) key + frontmost 接入
+- ⬜ **备用 OIT 链路（2026-08-08 立项，扩展路径前置项）**：pack 无 `clrwl_gbuffers_translucent`（如 mellow——只有 gbuffers/shadow，`oit=true` 声明完整但缺程序）时，嵌入点 OIT 需要一条**不依赖 pack 源的通用 translucent OIT 程序**（Flywheel 自带：标准 gbuffer 输出 + 系数收集，参照 AIC 原生 api_impl 链构造；当前 base 链回退到 `gbuffers_water` 能渲染但不完美，water 程序带水特有效果）。背景：1.21.1 的 Colorwheel 1.2.9 同类场景直接 return 跳过（无 fallback），OIT 验收不可依赖 1.21.1 对照（用户实测 1.21.1 OIT 整体一堆 bug），26.1.2 独立做好
 - **shadow 侧 OIT**：mellow 的 `oit.shadow.shadowcolor0=frontmost` 若要完全对齐 1.21.1 透明阴影需 P3 的 shadow OIT（P2 当前透明内容直接绘入 shadowcolor0，blend OFF）
 - 文档：本计划记录首次编译现象（OIT 变体/composite 程序首次出现时一次性编译，短暂卡顿后稳定——与 AIC OIT 委托同款说明）
 
