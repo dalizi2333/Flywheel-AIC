@@ -134,7 +134,7 @@ public class NeoForgeFlwConfig implements FlwConfig {
 			enableOit = builder.comment("Whether to render ORDER_INDEPENDENT materials with true OIT (raw GL four-pass pipeline). Default false: they are rendered as TRANSLUCENT through the delegated RenderPipeline path (zero extra GPU cost; sorting artifacts possible for complex transparency, API contract permits). True OIT has a ~0.5ms full-screen GPU cost and requires frame sync (tearing) on this branch.")
 					.define("enableOit", false);
 
-			oitBackend = builder.comment("Which OIT backend to use when enableOit is true. AUTO = pick by environment (no Iris: NATIVE; Iris + compatible shaderpack: EMBEDDED). NATIVE = Flywheel's own OitFramebuffer. EMBEDDED = embedded-point OIT (not implemented yet, falls back to AUTO semantics). Only takes effect when enableOit is true.")
+			oitBackend = builder.comment("Which OIT backend to use when enableOit is true. AUTO = pick by environment (no Iris: NATIVE; Iris + compatible shaderpack: EMBEDDED). NATIVE = Flywheel's own OitFramebuffer. EMBEDDED = embedded-point OIT (P3: IrisOitFramebuffers four-pass, mellow single-rank 4-layer; packs without oit declaration or dual-rank are skipped, ORDER_INDEPENDENT renders as TRANSLUCENT). Only takes effect when enableOit is true.")
 					.defineEnum("oitBackend", BackendConfig.OitBackend.AUTO);
 		}
 

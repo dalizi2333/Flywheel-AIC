@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL32;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -18,11 +19,15 @@ import dev.engine_room.flywheel.api.instance.Instance;
 import dev.engine_room.flywheel.api.instance.InstanceType;
 import dev.engine_room.flywheel.api.material.Material;
 import dev.engine_room.flywheel.api.material.Transparency;
+import dev.engine_room.flywheel.backend.BackendConfig;
 import dev.engine_room.flywheel.backend.FlwBackend;
 import dev.engine_room.flywheel.backend.Samplers;
 import dev.engine_room.flywheel.backend.compile.ContextShader;
+import dev.engine_room.flywheel.backend.compile.FlwPrograms;
+import dev.engine_room.flywheel.backend.compile.PipelineCompiler;
 import dev.engine_room.flywheel.backend.compile.iris.EmbedIrisProgram;
 import dev.engine_room.flywheel.backend.compile.iris.EmbedPrograms;
+import dev.engine_room.flywheel.backend.compile.iris.IrisOitPrograms;
 import dev.engine_room.flywheel.backend.compile.iris.IrisShaderKey;
 import dev.engine_room.flywheel.backend.engine.AbstractInstancer;
 import dev.engine_room.flywheel.backend.engine.DrawManager;
@@ -71,7 +76,25 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	private final List<IrisDraw> allDraws = new ArrayList<>();
 	private final List<IrisDraw> solidDraws = new ArrayList<>();
 	private final List<IrisDraw> translucentDraws = new ArrayList<>();
+	/**
+	 * P3：ORDER_INDEPENDENT 材质分流（嵌入 OIT 启用时走四阶段，否则并入 translucent）。
+	 */
+	private final List<IrisDraw> oitDraws = new ArrayList<>();
 	private boolean needSort;
+
+	/**
+	 * P3：嵌入点 OIT 帧缓冲与 composite 程序（lazy 创建，per-pipeline 生命周期）。
+	 */
+	@Nullable
+	private IrisOitFramebuffers oitFramebuffers;
+
+	@Nullable
+	private IrisOitPrograms oitPrograms;
+
+	/**
+	 * P3：OIT 段异常后置位——仅跳过 OIT 绘制（保持现状），不触发整后端 fallback（AIC C10 同款）。
+	 */
+	private boolean oitDisabled;
 
 	/**
 	 * 当前 pipeline 的 gbuffers framebuffer（per-program；pipeline destroy 时清空重建）。
@@ -181,29 +204,65 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	/**
 	 * 半透明提交（S6：RenderLevelStageEvent.AfterTranslucentFeatures 时机——
 	 * translucent 地形之前，与 Colorwheel 的 translucentTerrain 注入位置语义一致）。
+	 * <p>P3：ORDER_INDEPENDENT 材质在嵌入 OIT 启用时走四阶段（renderOitIris）。
 	 */
 	public void renderTranslucent() {
-		if (translucentDraws.isEmpty()) {
-			return;
+		if (!translucentDraws.isEmpty()) {
+			renderIris(translucentDraws, false);
 		}
 
-		renderIris(translucentDraws, false);
+		if (!oitDraws.isEmpty()) {
+			renderOitIris();
+		}
 	}
 
 	private void splitDraws() {
 		solidDraws.clear();
 		translucentDraws.clear();
+		oitDraws.clear();
+
+		boolean oit = embeddedOitEnabled();
 
 		for (var draw : allDraws) {
 			var transparency = draw.material()
 					.transparency();
 
-			if (transparency == Transparency.TRANSLUCENT || transparency == Transparency.ORDER_INDEPENDENT) {
+			if (transparency == Transparency.ORDER_INDEPENDENT && oit) {
+				oitDraws.add(draw);
+			} else if (transparency == Transparency.TRANSLUCENT || transparency == Transparency.ORDER_INDEPENDENT) {
 				translucentDraws.add(draw);
 			} else {
 				solidDraws.add(draw);
 			}
 		}
+	}
+
+	/**
+	 * P3：嵌入 OIT 启用判定——配置开（enableOit + OitBackend ∈ {AUTO, EMBEDDED}）+
+	 * pack 声明 gbuffers OIT + 单秩 4 层（mellow；双秩走扩展路径，不启用）。
+	 */
+	private boolean embeddedOitEnabled() {
+		if (!(BackendConfig.INSTANCE.oitEnabled()
+				&& (BackendConfig.INSTANCE.oitBackend() == BackendConfig.OitBackend.EMBEDDED
+						|| BackendConfig.INSTANCE.oitBackend() == BackendConfig.OitBackend.AUTO))) {
+			return false;
+		}
+
+		if (!IrisEmbedBridge.INSTANCE.isOitEnabled()) {
+			return false;
+		}
+
+		int[] ranks = IrisEmbedBridge.INSTANCE.getGbuffersCoeffRanks();
+		if (ranks.length == 0) {
+			return false;
+		}
+
+		int coefficientCount = 0;
+		for (int rank : ranks) {
+			coefficientCount += (1 << (rank + 1)) / 4;
+		}
+
+		return coefficientCount == 4;
 	}
 
 	/**
@@ -299,7 +358,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 				framebuffer.bind();
 
-				var key = new IrisShaderKey(programId, groupKey.instanceType(), material, environment.contextShader(), isShadow);
+				var key = new IrisShaderKey(programId, groupKey.instanceType(), material, environment.contextShader(), isShadow, PipelineCompiler.OitMode.OFF);
 				var program = programCache.get(key, pipeline);
 
 				if (program == null) {
@@ -326,6 +385,110 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			}
 		} catch (RuntimeException e) {
 			FlwBackend.LOGGER.error("Iris 嵌入点渲染失败（本帧降级）", e);
+		}
+	}
+
+	/**
+	 * P3：嵌入点 OIT 四阶段（Colorwheel 编排同款）：depthRange → 系数收集 →
+	 * 累积 → composite 到 pack translucent framebuffer（mellow colortex0）。
+	 * <p>
+	 * 状态纪律同 {@link #renderIris}（GlStateTracker 恢复）；异常仅置 oitDisabled
+	 * 跳过 OIT（AIC C10 同款），不触发整后端 fallback。GL_MAX blend equation 为
+	 * 裸 GL 调用（绕过缓存），异常路径显式复位，防污染后续 MC 透明渲染。
+	 */
+	private void renderOitIris() {
+		if (oitDisabled) {
+			return;
+		}
+
+		Object pipelineObj = IrisEmbedBridge.INSTANCE.getPipeline();
+
+		if (!(pipelineObj instanceof IrisRenderingPipeline pipeline)) {
+			return;
+		}
+
+		if (programCache == null) {
+			programCache = programs.createPipelineProgramsCache();
+		}
+
+		try (var state = GlStateTracker.getRestoreState()) {
+			// 窗口 resize 或首次进入 → 建 OIT framebuffer/composite 程序（per-pipeline）
+			if (oitFramebuffers == null || IrisEmbedBridge.INSTANCE.consumeFramebufferChanged()) {
+				deleteOitResources();
+				oitPrograms = new IrisOitPrograms(FlwPrograms.SOURCES);
+				oitFramebuffers = new IrisOitFramebuffers(oitPrograms, IrisEmbedBridge.INSTANCE.getGbuffersCoeffRanks());
+			}
+
+			// composite 目标：pack translucent framebuffer（mellow 的 colortex0）
+			var target = (GlFramebuffer) framebuffers.computeIfAbsent(EmbedProgram.GBUFFERS_TRANSLUCENT,
+					id -> (GlFramebuffer) IrisEmbedBridge.INSTANCE.createGbuffersFramebuffer(id));
+
+			if (target == null) {
+				return;
+			}
+
+			oitFramebuffers.prepare();
+			if (oitFramebuffers.fbo == -1) {
+				// 无 Iris 深度纹理（resize 窗口期等）→ 本帧跳过
+				return;
+			}
+
+			// 裸 GL 绘制显式设置视口（不依赖外部 GL 状态——translucentDraws 为空时
+			// 本帧 renderIris 未执行，无残留视口可用）
+			var window = Minecraft.getInstance().getWindow();
+			com.mojang.blaze3d.opengl.GlStateManager._viewport(0, 0, window.getWidth(), window.getHeight());
+
+			Uniforms.bindAll();
+			meshPool.bind(vao);
+			vao.bindForDraw();
+			TextureBinder.bindLightAndOverlay();
+			light.bind();
+
+			oitFramebuffers.depthRange();
+			submitOitDraws(PipelineCompiler.OitMode.DEPTH_RANGE, pipeline);
+			oitFramebuffers.renderTransmittance();
+			submitOitDraws(PipelineCompiler.OitMode.GENERATE_COEFFICIENTS, pipeline);
+			oitFramebuffers.accumulate();
+			submitOitDraws(PipelineCompiler.OitMode.EVALUATE, pipeline);
+			oitFramebuffers.composite(target);
+		} catch (RuntimeException e) {
+			// 程序惰性编译失败/状态异常等——仅 OIT 降级，非 OIT 渲染不受影响
+			FlwBackend.LOGGER.error("Iris 嵌入点 OIT 渲染失败，禁用 OIT（非 OIT 渲染不受影响）", e);
+			oitDisabled = true;
+			// GL_MAX 经裸 GL 设置（绕过缓存）——GlStateTracker 恢复不到，显式复位
+			GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+		}
+	}
+
+	/**
+	 * P3：OIT 阶段 draw 提交（OIT FBO 已由阶段方法绑定；program 按 OIT 变体 key 取）。
+	 */
+	private void submitOitDraws(PipelineCompiler.OitMode mode, IrisRenderingPipeline pipeline) {
+		for (var drawCall : oitDraws) {
+			var material = drawCall.material();
+			var groupKey = drawCall.groupKey;
+			var environment = groupKey.environment();
+
+			var key = new IrisShaderKey(EmbedProgram.GBUFFERS_TRANSLUCENT, groupKey.instanceType(), material, environment.contextShader(), false, mode);
+			var program = programCache.get(key, pipeline);
+
+			if (program == null) {
+				continue;
+			}
+
+			program.bind();
+			program.setInstancingUniforms(drawCall.mesh().baseVertex(), 0);
+
+			var meshCenter = drawCall.mesh().meshCenter();
+			program.setMeshCenter(meshCenter.x, meshCenter.y, meshCenter.z);
+
+			setupEmbeddedMatrices(program, environment);
+
+			// setupOit 不设 blend（OIT 各阶段 blend 由 IrisOitFramebuffers 管理）
+			MaterialRenderState.setupOit(material);
+
+			Samplers.INSTANCE_BUFFER.makeActive();
+			drawCall.render(instanceTexture);
 		}
 	}
 
@@ -401,10 +564,12 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	}
 
 	/**
-	 * Iris 渲染管线销毁（切 pack/关 shader）→ 清 framebuffer 与程序缓存。
+	 * Iris 渲染管线销毁（切 pack/关 shader）→ 清 framebuffer、OIT 资源与程序缓存。
 	 */
 	public void onIrisPipelineDestroy() {
 		deleteFramebuffers();
+		deleteOitResources();
+		oitDisabled = false;
 
 		if (programCache != null) {
 			programCache.delete();
@@ -425,9 +590,25 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		shadowFramebuffers.clear();
 	}
 
+	/**
+	 * P3：清理嵌入点 OIT 帧缓冲与 composite 程序（pipeline 销毁/resize 重建时）。
+	 */
+	private void deleteOitResources() {
+		if (oitFramebuffers != null) {
+			oitFramebuffers.delete();
+			oitFramebuffers = null;
+		}
+
+		if (oitPrograms != null) {
+			oitPrograms.delete();
+			oitPrograms = null;
+		}
+	}
+
 	@Override
 	public void delete() {
 		deleteFramebuffers();
+		deleteOitResources();
 		meshPool.delete();
 		light.delete();
 		instanceTexture.delete();

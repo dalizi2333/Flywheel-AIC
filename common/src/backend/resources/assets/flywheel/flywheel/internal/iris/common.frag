@@ -43,8 +43,15 @@ float tented_blue_noise(float normalizedDepth) {
     return b * tent;
 }
 
+// depth.glsl 内联改名版（P3）：mellow 等 pack 展开源自带单参数 linearize_depth(float D)，
+// GLSL 无重载——注入 AIC 三参数版会重定义冲突；改名前缀内联，与 pack 同名函数共存。
+float _flw_linearizeDepth(float d, float zNear, float zFar) {
+    float z_n = 2.0 * d - 1.0;
+    return 2.0 * zNear * zFar / (zFar + zNear - z_n * (zFar - zNear));
+}
+
 float linear_depth() {
-    return linearize_depth(gl_FragCoord.z, _flw_cullData.znear, _flw_cullData.zfar);
+    return _flw_linearizeDepth(gl_FragCoord.z, _flw_cullData.znear, _flw_cullData.zfar);
 }
 
 #ifdef _FLW_DEPTH_RANGE

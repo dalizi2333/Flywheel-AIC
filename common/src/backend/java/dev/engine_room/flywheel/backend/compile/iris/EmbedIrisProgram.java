@@ -11,6 +11,7 @@ import com.google.common.collect.ImmutableSet;
 import com.mojang.blaze3d.opengl.GlStateManager;
 
 import dev.engine_room.flywheel.backend.Samplers;
+import dev.engine_room.flywheel.backend.compile.PipelineCompiler;
 import dev.engine_room.flywheel.backend.engine.embed.EmbeddingUniforms;
 import dev.engine_room.flywheel.backend.iris.EmbedProgram;
 import net.irisshaders.iris.gl.program.ProgramImages;
@@ -34,6 +35,8 @@ import net.irisshaders.iris.uniforms.custom.CustomUniforms;
 public class EmbedIrisProgram {
 	/**
 	 * 保留纹理单元（Flywheel 已占用）：Iris 分配 sampler 时跳过，防冲突。
+	 * <p>COEFFICIENTS0-3/NOISE（P3）仅 OIT 变体使用，一并保留——OIT 程序经
+	 * Iris sampler builder 分配时不会侵占这些单元。
 	 */
 	public static ImmutableSet<Integer> getReservedTextureUnits() {
 		List<Integer> res = new ArrayList<>();
@@ -45,6 +48,11 @@ public class EmbedIrisProgram {
 		res.add(Samplers.LIGHT_LUT.number);
 		res.add(Samplers.LIGHT_SECTIONS.number);
 		res.add(Samplers.DEPTH_RANGE.number);
+		res.add(Samplers.COEFFICIENTS0.number);
+		res.add(Samplers.COEFFICIENTS1.number);
+		res.add(Samplers.COEFFICIENTS2.number);
+		res.add(Samplers.COEFFICIENTS3.number);
+		res.add(Samplers.NOISE.number);
 		return ImmutableSet.copyOf(res);
 	}
 
@@ -59,6 +67,9 @@ public class EmbedIrisProgram {
 	/** P2：程序对应的嵌入点契约（group 决定是否 shadow pass 程序）。 */
 	private final EmbedProgram programId;
 
+	/** P3：OIT 模式（非 OFF 时注册 OIT 采样器，程序输出 OIT attachment）。 */
+	private final PipelineCompiler.OitMode oitMode;
+
 	public final int baseVertexUniform;
 	public final int baseInstanceUniform;
 	public final int packedMaterialUniform;
@@ -66,8 +77,9 @@ public class EmbedIrisProgram {
 	public final int normalMatrixUniform;
 	public final int meshCenterUniform;
 
-	private EmbedIrisProgram(String name, EmbedProgram programId, String vertex, String fragment, IrisRenderingPipeline pipeline) {
+	private EmbedIrisProgram(String name, EmbedProgram programId, String vertex, String fragment, IrisRenderingPipeline pipeline, PipelineCompiler.OitMode oitMode) {
 		this.programId = programId;
+		this.oitMode = oitMode;
 		this.vertex = new GlShader(ShaderType.VERTEX, name + ".vsh", vertex);
 		this.fragment = new GlShader(ShaderType.FRAGMENT, name + ".fsh", fragment);
 
@@ -110,6 +122,15 @@ public class EmbedIrisProgram {
 		samplerBuilder.addExternalSampler(Samplers.LIGHT_SECTIONS.number, "_flw_lightSections");
 		samplerBuilder.addExternalSampler(Samplers.DEPTH_RANGE.number, "_flw_depthRange");
 
+		if (oitMode != PipelineCompiler.OitMode.OFF) {
+			// P3：OIT 变体程序注册系数/噪声采样器（纹理绑定在渲染侧 prepare 阶段完成）
+			samplerBuilder.addExternalSampler(Samplers.COEFFICIENTS0.number, "_flw_coefficients0");
+			samplerBuilder.addExternalSampler(Samplers.COEFFICIENTS1.number, "_flw_coefficients1");
+			samplerBuilder.addExternalSampler(Samplers.COEFFICIENTS2.number, "_flw_coefficients2");
+			samplerBuilder.addExternalSampler(Samplers.COEFFICIENTS3.number, "_flw_coefficients3");
+			samplerBuilder.addExternalSampler(Samplers.NOISE.number, "_flw_blueNoise");
+		}
+
 		// flipped：shadow/afterTranslucent/常规 三分（pack 的 flipped 缓冲状态，
 		// 与 Colorwheel ClrwlProgram 同款；shadow 程序经 SHADOW 组判定）
 		var flipped = flippedFor(pipeline);
@@ -150,8 +171,8 @@ public class EmbedIrisProgram {
 		return GL20.glGetUniformLocation(this.handle, name);
 	}
 
-	public static EmbedIrisProgram createProgram(String name, EmbedProgram programId, IrisProgramCompiler.EmbeddedSources source, IrisRenderingPipeline pipeline) {
-		return new EmbedIrisProgram(name, programId, source.vertex(), source.fragment(), pipeline);
+	public static EmbedIrisProgram createProgram(String name, EmbedProgram programId, IrisProgramCompiler.EmbeddedSources source, IrisRenderingPipeline pipeline, PipelineCompiler.OitMode oitMode) {
+		return new EmbedIrisProgram(name, programId, source.vertex(), source.fragment(), pipeline, oitMode);
 	}
 
 	public void bind() {

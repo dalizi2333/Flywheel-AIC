@@ -118,6 +118,31 @@ public interface IrisEmbedBridge {
 	boolean consumeFramebufferChanged();
 
 	/**
+	 * P3：当前 Iris gbuffers 深度纹理的 GL id（无 Iris/未激活时 -1）。
+	 * <p>
+	 * 返回 int 而非 Iris 类型（backend sourceSet 编译 classpath 无 Iris）——
+	 * 取值与尺寸转换在 main 侧完成。
+	 */
+	int getGbuffersDepthTexture();
+
+	/**
+	 * P3：当前 Iris gbuffers 深度纹理尺寸 {@code [width, height]}（不可用返回 null）。
+	 */
+	@Nullable
+	int[] getGbuffersSize();
+
+	/**
+	 * P3：当前 shaderpack 是否声明 gbuffers OIT（colorwheel.properties 的 oit 键）。
+	 */
+	boolean isOitEnabled();
+
+	/**
+	 * P3：当前 shaderpack 的 gbuffers 系数阶数（{@code oit.gbuffers.coefficientRanks}，
+	 * 未声明/未启用时返回空数组）。
+	 */
+	int[] getGbuffersCoeffRanks();
+
+	/**
 	 * Iris 渲染管线销毁回调（切换/关闭 shaderpack 时触发）。S5 引擎接线前为 no-op。
 	 */
 	void onIrisPipelineDestroy();
@@ -189,6 +214,26 @@ public interface IrisEmbedBridge {
 		@Override
 		public boolean consumeFramebufferChanged() {
 			return false;
+		}
+
+		@Override
+		public int getGbuffersDepthTexture() {
+			return -1;
+		}
+
+		@Override
+		public int[] getGbuffersSize() {
+			return null;
+		}
+
+		@Override
+		public boolean isOitEnabled() {
+			return false;
+		}
+
+		@Override
+		public int[] getGbuffersCoeffRanks() {
+			return new int[0];
 		}
 
 		@Override
