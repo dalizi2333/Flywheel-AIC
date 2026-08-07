@@ -2,16 +2,20 @@ package dev.engine_room.flywheel.impl.compat.iris;
 
 import java.util.Optional;
 
+import dev.engine_room.flywheel.backend.engine.iris.IrisEmbeddingEngine;
 import dev.engine_room.flywheel.backend.iris.EmbedProgram;
 import dev.engine_room.flywheel.backend.iris.IrisEmbedBridge;
 import dev.engine_room.flywheel.impl.compat.IrisCompat;
 import dev.engine_room.flywheel.impl.compat.iris.accessor.IrisRenderingPipelineAccessor;
 import dev.engine_room.flywheel.impl.compat.iris.accessor.ProgramSetAccessor;
+import dev.engine_room.flywheel.impl.visualization.VisualizationManagerImpl;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 
 /**
  * {@link IrisEmbedBridge} 的 main 侧实现（经 DependencyInjection 静态注入）。
@@ -171,7 +175,16 @@ public class IrisEmbedBridgeImpl implements IrisEmbedBridge {
 
 	@Override
 	public void onIrisPipelineDestroy() {
-		// S5 引擎接线：清 PipelineData（程序缓存 + framebuffer）
+		// 转发到嵌入点引擎：清 framebuffer + programCache（切 pack/关 shader 时）——
+		// 否则新 pack 复用旧 pipeline 的程序/贴图，导致渲染异常甚至崩溃
+		ClientLevel level = Minecraft.getInstance().level;
+		if (level == null) {
+			return;
+		}
+		var manager = VisualizationManagerImpl.get(level);
+		if (manager != null && manager.getEngineImpl() instanceof IrisEmbeddingEngine engine) {
+			engine.onIrisPipelineDestroy();
+		}
 	}
 
 	private Optional<ProgramSetAccessor> getProgramSetAccessor() {

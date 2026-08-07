@@ -265,7 +265,14 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			if (IrisEmbedBridge.INSTANCE.consumeFramebufferChanged()) {
 				deleteFramebuffers();
 			}
-
+		
+			// 裸 GL 绘制显式设置视口（不依赖外部 GL 状态——切 pack 后 Iris 阶段状态
+			// 可能残留错误 viewport，导致内容画到贴图外/错位不可见）；shadow 用 Iris 的阴影视口
+			if (!isShadow) {
+				var window = Minecraft.getInstance().getWindow();
+				com.mojang.blaze3d.opengl.GlStateManager._viewport(0, 0, window.getWidth(), window.getHeight());
+			}
+			
 			Uniforms.bindAll();
 			if (isShadow) {
 				// 槽 0 覆盖为阴影矩阵版（主 pass renderIris 重新 bindAll 恢复）
