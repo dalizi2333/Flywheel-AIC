@@ -81,6 +81,9 @@ public final class IrisShaderPatcher {
 			new Replacement("texture2DProj", "textureProj"),
 			new Replacement("texture2DLod", "textureLod"),
 			new Replacement("texture2D", "texture"),
+			new Replacement("texture3DProj", "textureProj"),
+			new Replacement("texture3DLod", "textureLod"),
+			new Replacement("texture3D", "texture"),
 			new Replacement("textureCubeLod", "textureLod"),
 			new Replacement("textureCube", "texture"),
 			new Replacement("shadow2D", "texture"));
@@ -107,10 +110,28 @@ public final class IrisShaderPatcher {
 	 */
 	private static final Pattern TEX_DECLARATION = Pattern.compile("^[ \\t\\r]*uniform[ \\t\\r]+sampler2D[ \\t\\r]+tex[ \\t\\r]*;[ \\t\\r]*$", Pattern.MULTILINE);
 	/**
+	 * tex 多变量声明摘除（Solas：`uniform sampler2D tex, noisetex;`——tex 被替换为 flw_diffuseTex 后冲突）。
+	 */
+	private static final Pattern TEX_DECL_MULTI_FIRST = Pattern.compile("^(uniform[ \\t\\r]+sampler2D[ \\t\\r]+)tex,[ \\t\\r]*(.+;)[ \\t\\r]*$", Pattern.MULTILINE);
+	private static final Pattern TEX_DECL_MULTI_MIDDLE = Pattern.compile("^(.+,[ \\t\\r]*)tex,[ \\t\\r]*(.+;)[ \\t\\r]*$", Pattern.MULTILINE);
+	private static final Pattern TEX_DECL_MULTI_LAST = Pattern.compile("^(.+,[ \\t\\r]*)tex;[ \\t\\r]*$", Pattern.MULTILINE);
+	/**
 	 * texture 的 sampler2D 声明删除（Bliss 等老 pack 的 gbuffers fsh 用 `uniform sampler2D texture;`）：
 	 * 引用替换（texture→flw_diffuseTex）后声明必须移除，否则与 460 内建 texture() 冲突。
 	 */
 	private static final Pattern TEXTURE_DECLARATION = Pattern.compile("^[ \\t\\r]*uniform[ \\t\\r]+sampler2D[ \\t\\r]+texture[ \\t\\r]*;[ \\t\\r]*$", Pattern.MULTILINE);
+	/**
+	 * 一行多变量声明（Solas：`uniform sampler2D texture, noisetex;`）——摘除 texture 保留其余：
+	 * 首位 / 中间 / 末尾三态，必须先于 TEXTURE_VAR_REFERENCE（否则 texture 变 flw_diffuseTex 匹配不到）。
+	 */
+	private static final Pattern TEXTURE_DECL_MULTI_FIRST = Pattern.compile("^(uniform[ \\t\\r]+sampler2D[ \\t\\r]+)texture,[ \\t\\r]*(.+;)$", Pattern.MULTILINE);
+	private static final Pattern TEXTURE_DECL_MULTI_MIDDLE = Pattern.compile("^(.+,[ \\t\\r]*)texture,[ \\t\\r]*(.+;)$", Pattern.MULTILINE);
+	private static final Pattern TEXTURE_DECL_MULTI_LAST = Pattern.compile("^(.+,[ \\t\\r]*)texture;[ \\t\\r]*$", Pattern.MULTILINE);
+	/**
+	 * Solas 等 pack 的 attribute at_midBlock（声明被 ATTRIBUTE_DECLARATION 删除后引用残留）→
+	 * 嵌入点 attribute（vertex_input.vert 提供 _clrwl_aMidBlock）。
+	 */
+	private static final Pattern AT_MIDBLOCK_REFERENCE = Pattern.compile("\\bat_midBlock\\b");
 	/**
 	 * texture 变量引用替换（老 pack 的 diffuse sampler 变量）：负向断言排除 texture( 函数调用
 	 * （mellow 等新式 pack 用内建 texture()），且必须在 texture2D→texture 生成调用之前执行。
@@ -122,8 +143,9 @@ public final class IrisShaderPatcher {
 	 * varying 声明（支持一行多变量与 GLSL 120 限定符：varying vec3 normal, binormal, tangent; / flat varying vec4 x;）。
 	 * 行内空白限定 [ \t\r]（不跨行）+ 字符类排除 \n：防大文本下跨行贪婪回溯（CPU 死锁，
 	 * Complementary r5.8.1 实测触发——无 varying 的上万行展开文本逐行失败回溯）。
+	 * 限定符必须是捕获组（convertVaryings 用 group(1/2/3) 取限定符/类型/变量列表）。
 	 */
-	private static final Pattern VARYING_DECL = Pattern.compile("^[ \\t\\r]*(?:flat[ \\t\\r]+|noperspective[ \\t\\r]+|centroid[ \\t\\r]+)?varying[ \\t\\r]+(\\w+)[ \\t\\r]+([\\w,\\[\\] \\t]+);[ \\t\\r]*$", Pattern.MULTILINE);
+	private static final Pattern VARYING_DECL = Pattern.compile("^[ \\t\\r]*(flat[ \\t\\r]+|noperspective[ \\t\\r]+|centroid[ \\t\\r]+)?varying[ \\t\\r]+(\\w+)[ \\t\\r]+([\\w,\\[\\] \\t]+);[ \\t\\r]*$", Pattern.MULTILINE);
 
 	/**
 	 * BSL 等 pack 的 Fog() 函数与嵌入点 uniform Fog UBO 命名冲突（C1002）：
@@ -194,7 +216,15 @@ public final class IrisShaderPatcher {
 		// gtexture/tex/texture 声明删除同理（替换后变成 flw_diffuseTex 匹配不到）
 		out = GTEXTURE_DECLARATION.matcher(out).replaceAll("");
 		out = TEX_DECLARATION.matcher(out).replaceAll("");
+		// tex 多变量声明摘除（Solas：`uniform sampler2D tex, noisetex;`——tex 替换为 flw_diffuseTex 后冲突）
+		out = TEX_DECL_MULTI_FIRST.matcher(out).replaceAll("$1$2");
+		out = TEX_DECL_MULTI_MIDDLE.matcher(out).replaceAll("$1$2");
+		out = TEX_DECL_MULTI_LAST.matcher(out).replaceAll("$1");
 		out = TEXTURE_DECLARATION.matcher(out).replaceAll("");
+		// 多变量声明摘除 texture（Solas：`uniform sampler2D texture, noisetex;`；必须在引用替换前）
+		out = TEXTURE_DECL_MULTI_FIRST.matcher(out).replaceAll("$1$2");
+		out = TEXTURE_DECL_MULTI_MIDDLE.matcher(out).replaceAll("$1$2");
+		out = TEXTURE_DECL_MULTI_LAST.matcher(out).replaceAll("$1");
 
 		// texture 变量引用先行替换（排除 texture( 调用；必须在 texture2D→texture 之前，
 		// 否则新生成的 texture( 调用会被误伤）
@@ -207,6 +237,9 @@ public final class IrisShaderPatcher {
 		// attribute 声明删除（core profile 无 attribute 关键字；嵌入点属性由
 		// Flywheel 侧 vertex_input.vert + 胶水全局变量提供，声明删除后引用仍成立）
 		out = ATTRIBUTE_DECLARATION.matcher(out).replaceAll("");
+		// Solas 的 attribute at_midBlock（vec3）：声明删除后引用替换为嵌入点 attribute 的 xyz 分量
+		// （_clrwl_aMidBlock 是 vec4，取 .xyz 保持 pack 的 vec3 语义，防 C7011 隐式转换）
+		out = AT_MIDBLOCK_REFERENCE.matcher(out).replaceAll("_clrwl_aMidBlock.xyz");
 		// varying 关键字转 in/out（core profile 语法）；fsh（in）侧被赋值的 varying
 		// 转普通全局（BSL 等 pack 在 fsh main 里给 varying 赋值，见 convertVaryings）
 		out = convertVaryings(out, varyingKeyword);
