@@ -137,12 +137,19 @@
 
 ## P3 实施步骤（OIT-EMBEDDED，后续迭代）
 
-- 消费 S2 已解析的 colorwheel.properties OIT 键（mellow/Steadfast 均 coefficientRanks=3、colortex0 override）
-- `IrisOitFramebuffers`（对照 Colorwheel `engine/ClrwlOitFramebuffers.java`）：depthBounds + 系数 2D_ARRAY（rank=3）+ accumulate 写 pack colortex0 + composite 全屏 quad 到 Iris GlFramebuffer（blend override 按 pack 声明）
-- shader 资产复用 AIC 的 McGuire 2018 实现（OitPrograms/FlwOitPipelines 的 GLSL，**非 RenderPass 委托路径**——Iris 是裸 GL framebuffer）
-- 移植 AIC 优化：scissor/clear、GpuFence（与目标 framebuffer 无关的部分）
-- 配置接线：enableOit=true + OitBackend∈{AUTO(有 Iris), EMBEDDED} 时启用；环境不匹配 → 委托路径 + 日志
-- 文档：本计划记录首次编译现象（与 AIC OIT 委托同款说明）
+> 状态：已开工（分支 `26.1.2/oit-embed`，配置驱动架构，mellow 单秩 4 层首期）。
+>
+> **总原则（2026-08-08）**：1.21.1 下 flywheel/colorwheel 对 Iris 的 OIT 支持**一团浆糊**——实测多个 shaderpack（mellow/Bliss/Solas 等）**没有一个能完美支持 OIT 内容**（红蓝方块）：缺 `clrwl_gbuffers_translucent` 直接跳过渲染、或有程序也表现不完美；而这些 pack 对**原版染色玻璃的 OIT 是正常的**——根因在 flywheel/colorwheel 对 pack OIT 路径的接入，而非 pack。**原则上不积极维护 OIT 功能**，26.1.2 嵌入点 OIT 以"能用、不回归"为限，深度完善交给 flywheel/colorwheel 上游去头疼。
+
+- ✅ 消费 S2 已解析的 colorwheel.properties OIT 键（mellow 单秩 3/colortex0 override；双秩 Bliss 走扩展路径）
+- ✅ `IrisOitFramebuffers`（参照 AIC `OitFramebuffer` + Colorwheel 配置驱动）：单 FBO（depthBounds + 4×系数 2D + accumulate）+ 挂 Iris gbuffers 深度纹理 + composite 到 pack translucent framebuffer（mellow colortex0）；blend 沿用 AIC FlwOitPipelines 注释等价式；renderDepthFromTransmittance 跳过（Colorwheel 同款）
+- ✅ shader 资产复用 AIC McGuire 2018 实现（**裸 GL framebuffer 路径，非 RenderPass 委托**）：wavelet 函数组件注入；linearize_depth 因 mellow 自带单参数同名函数改为 common.frag 内联改名 `_flw_linearizeDepth`
+- ✅ 嵌入点 OIT 四阶段接线：depthRange → GENERATE_COEFFICIENTS → EVALUATE → composite（IrisInstancedDrawManager.renderOitIris）；OIT 变体程序经 IrisShaderKey.oit 维度；异常仅 oitDisabled 降级（AIC C10 同款）
+- ⬜ 移植 AIC 优化：scissor/clear、GpuFence（后续性能迭代；按总原则不主动推进）
+- ⬜ 扩展路径：双秩（Bliss 3,3）需参数化 `_FLW_OIT` 段（参照 Colorwheel OitCollectCoeffsComponent 等）+ composite 按 (drawBuffers, ranks, overrides) key + frontmost 接入
+- ⬜ 备用 OIT 链路（**按需**，2026-08-08 立项）：pack 无 `clrwl_gbuffers_translucent`（如 mellow——只有 gbuffers/shadow，`oit=true` 声明完整但缺程序）时，嵌入点 OIT 需一条不依赖 pack 源的通用 translucent OIT 程序（当前 base 链回退 `gbuffers_water` 能渲染但不完美，water 程序带水特有效果）；按总原则仅在影响验收时实施
+- **shadow 侧 OIT**：mellow 的 `oit.shadow.shadowcolor0=frontmost` 若要完全对齐 1.21.1 透明阴影需 P3 的 shadow OIT（P2 当前透明内容直接绘入 shadowcolor0，blend OFF）；按总原则不主动推进
+- 文档：本计划记录首次编译现象（OIT 变体/composite 程序首次出现时一次性编译，短暂卡顿后稳定——与 AIC OIT 委托同款说明）
 
 ## 依赖关系
 
