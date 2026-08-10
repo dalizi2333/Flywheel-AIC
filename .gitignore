@@ -68,7 +68,7 @@ docs/*.local
 .trae/skills/
 .trae/mcp.json
 
-# Other
+### Other
 .DS_Store
 .reviewtmp/
 .codegraph/
@@ -79,3 +79,6 @@ docs/*.local
 mcmodsrepo
 src/*/generatedPackageInfos/
 */src/*/generatedPackageInfos/
+
+# 调试现象记录（不应入库，随分支排查用）
+OIT_FIRST_PLACE_BUG.md

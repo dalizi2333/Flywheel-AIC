@@ -73,7 +73,7 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 
 ### C10 OIT 说明（2026-08-04，2026-08-05 更新）
 
-- **OIT 材质（`Transparency.ORDER_INDEPENDENT`）默认不支持真 OIT**：26.1.2 的 `TextureFormat` 仅 6 种、无 RGBA16F/R32F，OIT 四阶段 MRT 与 `blend MAX` 在 RenderPipeline 中无法表达，C10 以裸 GL 段接回（OitFramebuffer 浮点 MRT + 自研 VAO/texel 绑定 + `GlBufferAccessor` 取 MC `GpuBuffer` 原始句柄）——这是委托原则的**计划内硬墙例外**。**但 runClient 实测真 OIT 四阶段在 26.1.2 高帧率下有 ~0.5ms 全屏 GPU 开销 + 无帧同步 fence 下的撕裂**（glFinish 同步后 1210→750fps），故默认**不支持真 OIT**：`BackendConfig.oitEnabled`（`flywheel-client.toml` 的 `flw_backends.enableOit`，默认 `false`）关闭时，ORDER_INDEPENDENT 材质按 TRANSLUCENT 走 RenderPipeline 委托路径（API 契约允许：不支持 OIT 时按 TRANSLUCENT 处理）——零额外开销、无撕裂；单层/凸形透明（普通玻璃等绝大多数场景）视觉等价。真 OIT 代码保留，配置开启时恢复。
+- **OIT 材质（`Transparency.ORDER_INDEPENDENT`）默认不支持真 OIT**：26.1.2 的 `TextureFormat` 仅 6 种、无 RGBA16F/R32F，OIT 四阶段 MRT 与 `blend MAX` 在 RenderPipeline 中无法表达，C10 以裸 GL 段接回（OitFramebuffer 浮点 MRT + 自研 VAO/texel 绑定 + `GlBufferAccessor` 取 MC `GpuBuffer` 原始句柄）——这是委托原则的**计划内硬墙例外**。**但 runClient 实测真 OIT 四阶段在 26.1.2 高帧率下有 ~0.5ms 全屏 GPU 开销 + 无帧同步 fence 下的撕裂**（glFinish 同步后 1210→750fps），故默认**不支持真 OIT**：`BackendConfig.oitEnabled`（`flywheel-client.toml` 的 `flw_backends.enableOit`，默认 `false`）关闭时，ORDER_INDEPENDENT 材质**降级为完全不透明**走 RenderPipeline 委托路径（2026-08-10 定调：降级为 TRANSLUCENT 的"半透明混合+不透明深度"混合态排序必错且无法与原版 translucent 同 pass 排序，只会产生"透过看消失/变亮"伪影；完全不透明是可预期正确的保底。API 契约允许不支持 OIT 时按不透明处理）——零额外开销、无撕裂；近不透明材质（默认 OIT 齿轮）视觉等价，显式半透明材质（如 testModelMod 红方块 alpha=0.5）实心化但可预期。真 OIT 代码保留，配置开启时恢复。
 - **维护预期**：本临时分支使命结束后**不会积极维护**该自研裸 GL 段；真 OIT 的效率优化（scissor 作业区域限定/半分辨率缓冲/格式降级）**留给官方**（若未来 NeoForge 通过 `@NonExhaustiveEnum` 扩展 `TextureFormat` 浮点格式，OIT 纹理创建与 composite 后处理可局部接回 RenderPipeline，届时 C10 应能**整体委托原生能力**）——需维护时从本分支跟进即可。
 - **2026-08-05 委托推进**：系数纹理 2D_ARRAY → 4×2D 重构 + **composite 全屏 quad 已委托 RenderPipeline/RenderPass**（OitTexture 桥包装浮点纹理 + 自编译 composite 管线）——五阶段中第 2 个委托点（depthRange 的 blend MAX 与几何段 MRT 仍裸 GL）。**已知现象**：真 OIT 首次进世界时惰性编译（composite 管线 + 裸 GL harness）阻塞首帧，一次性成本（后续进世界无差异）；预热到资源重载阶段会被 MC 的 shaderCache 清理失效，故保留惰性。
 - **crumbling 采样器行为变更**：裂纹纹理 sampler 从 CLAMP_TO_EDGE 改为 REPEAT（与 1.21.1 默认参数对齐，修复 UV 越界模型裂纹不可见）——UV 超出 [0,1] 且边缘不透明的既有模型裂纹表现从钳制变平铺（常规模型无影响）。
@@ -83,6 +83,10 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
   - **嵌入管线多处硬编码 OIT off**，预期是惊喜，不是半透明。
   - **几乎零下游使用**——每个试过 OIT 的集成最终都 revert、workaround 或偷偷换成 `SOLID_BLOCK`。
   - **结论**：能用 `Materials.SOLID_BLOCK` 就别碰 OIT，除非你热爱凌晨两点调试着色器（README 吐槽同款）。
+- **2026-08-10 遮挡语义修复与已知限制**：
+  - **composite 深度写入恢复（C1）**：26.1.2 移植误写 `depthMask(false)`（1.21.1 官方是 `depthMask(true)`），OIT 深度不进主缓冲 → 后方 MC 透明（玻璃/云）叠上来"变亮"。已恢复为官方语义：**真 OIT 开启且 `improvedTransparency:false` 时，OIT 方块正确遮挡/透过后方的原版透明物**（runClient 实测：铁齿轮挡玻璃/云 ✓，透过玻璃看铁齿轮 ✓）。
+  - **`improvedTransparency:true`（fabulous）下的取舍**：OIT 深度写在 itemEntity 合成目标（MC 主 pass 在 AfterOpaqueFeatures 后 `copyDepthFrom(main→itemEntity)` 会覆盖），合成链 [transparency.fsh](file:///home/dalizi233/.cache/mc-26.1.2-sources/assets/minecraft/shaders/post/transparency.fsh) 按深度排序混合。当前修复 = composite 后把 itemEntity 深度整拷回主目标（钻 MC 随后把 main 深度散播回各目标的时序，让合成链拿到 OIT 深度）——**代价是半透明 OIT 方块（如 alpha=0.5）也会硬挡后画的玻璃/云**，无法复刻原版"半透明对半透明"的软混合轮廓。
+  - **为什么做不到"0.95 挡 95%"的软轮廓（架构边界，不修）**：原版染色玻璃 false 下"透过近玻璃看到远玻璃轮廓"靠 translucent 层内 `sortQuads` back-to-front 排序 + alpha 混合（软遮挡）；true 下靠深度隔离 + 合成链排序混合。OIT 方块是 `AfterOpaqueFeatures` 的**批量 instancing**（无法与 MC 方块逐块排序），与后画 MC translucent 之间只能硬挡（depth 淘汰，全有全无）或全透（不写深度），**无法表达中间 alpha 的软遮挡**。结论：真 OIT + fabulous 下，OIT 方块对原版透明物要么挡死（当前行为）、要么全透，二选一；需要正确混合请用普通 TRANSLUCENT 材质或关闭 fabulous。
 
 ### 使用 Qoder 打开项目
 
