@@ -1,7 +1,6 @@
 package dev.engine_room.flywheel.backend.engine.instancing;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.OptionalDouble;
@@ -75,8 +74,6 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private boolean needSort = false;
 
 	private final List<InstancedDraw> draws = new ArrayList<>();
-	/** 委托路径半透明组（TRANSLUCENT/ADDITIVE/GLINT/LIGHTNING）——fabulous 下画 itemEntity 合成目标参与合成链。 */
-	private final List<InstancedDraw> translucentDraws = new ArrayList<>();
 	private final List<InstancedDraw> oitDraws = new ArrayList<>();
 
 	private final InstancingPrograms programs;
@@ -123,15 +120,10 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private boolean crumblingDisabled;
 
 	/**
-	 * C12: upload 阶段产出的本帧不透明组材质块 slice（与 {@link #draws} 对齐），供 draw 阶段（FrameGraph executes）使用。
+	 * C12: upload 阶段产出的本帧材质块 slice（与 {@link #draws} 对齐），供 draw 阶段（FrameGraph executes）使用。
 	 */
 	@Nullable
 	private GpuBufferSlice[] materialSlices;
-	/**
-	 * C12: upload 阶段产出的本帧半透明组材质块 slice（与 {@link #translucentDraws} 对齐），供 draw 阶段使用。
-	 */
-	@Nullable
-	private GpuBufferSlice[] translucentMaterialSlices;
 	/**
 	 * C12: upload 阶段产出的本帧 UBO slice，供 draw 阶段（FrameGraph executes）使用。
 	 */
@@ -186,19 +178,14 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			allDraws.sort(DRAW_COMPARATOR);
 
 			draws.clear();
-			translucentDraws.clear();
 			oitDraws.clear();
 
 			for (var draw : allDraws) {
-				var transparency = draw.material()
-								.transparency();
-				if (transparency == Transparency.ORDER_INDEPENDENT && BackendConfig.INSTANCE.oitEnabled()) {
+				if (draw.material()
+								.transparency() == Transparency.ORDER_INDEPENDENT && BackendConfig.INSTANCE.oitEnabled()) {
 					oitDraws.add(draw);
-				} else if (isOpaqueDelegated(transparency)) {
-					// OPAQUE 与 OIT 降级材质：不透明，画主目标（fabulous 下绕开合成链 alpha 混合 → 完全不透明）
-					draws.add(draw);
 				} else {
-					translucentDraws.add(draw);
+					draws.add(draw);
 				}
 			}
 
@@ -219,28 +206,29 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		meshPool.flush(encoder);
 		light.flush(lightStorage, encoder);
 
-		// 26.1.2 C3: 材质块上传方式由配置决定（BUFFER=单 buffer 无 fence，RING_BUFFER=环形 UBO）。
-		// Q3（2026-08-11）：不透明/半透明两组 draw 合并上传（一次 mapBuffer），按组切分 slices。
-		var materialSlices = BackendConfig.INSTANCE.materialUploadMode() == BackendConfig.MaterialUploadMode.BUFFER
-						? uploadMaterialBlocks(encoder)
-						: uploadMaterialBlocksRing(encoder);
+		// 26.1.2 C3: 材质块上传方式由配置决定（BUFFER=单 buffer 无 fence，RING_BUFFER=环形 UBO）
+		GpuBufferSlice[] materialSlices;
+		if (BackendConfig.INSTANCE.materialUploadMode() == BackendConfig.MaterialUploadMode.BUFFER) {
+			materialSlices = uploadMaterialBlocks(encoder);
+		} else {
+			materialSlices = uploadMaterialBlocksRing(encoder);
+		}
 
 		// UBO 上传必须在 createRenderPass 之前（MC 禁止 pass 内 writeToBuffer）
 		var uboSlices = Uniforms.uploadAll(encoder);
 
-		// 目标分流（Q3，2026-08-11）：不透明组（OPAQUE + OIT 降级）画主目标，半透明组画
-		// renderTargetForFrame（fabulous=itemEntity 合成目标，否则主目标）。
-		// 不透明画 main：与非 fabulous 同构（深度直写 main，MC 散播 → 玻璃被挡），
-		// 且绕开合成链 transparency.fsh 的 alpha 混合 → OIT 降级材质完全不透明。
-		RenderTarget mainTarget = Minecraft.getInstance().getMainRenderTarget();
-		RenderTarget translucentTarget = DrawManager.renderTargetForFrame();
+		// 委托路径单 pass 画主目标（Q4，2026-08-11）：不透明与半透明材质同目标同深度体系，
+		// 与非 fabulous 同构——Flywheel 深度直写 main，MC copyDepthFrom(main→各合成目标)
+		// 散播深度，玻璃/云深度测试被 Flywheel 内容正确淘汰；合成链 transparency.fsh 把
+		// main 当不透明背景混合（layer[0]），半透明材质画 main 的混合结果被保留。
+		// （Q2/Q3 的 itemEntity 目标 + 前置/后置深度拷贝因此整体删除。）
+		var target = Minecraft.getInstance().getMainRenderTarget();
 
-		// pass 1：不透明组 → main
 		try (RenderPass pass = encoder.createRenderPass(
-						() -> "Flywheel instancing opaque",
-						mainTarget.getColorTextureView(),
+						() -> "Flywheel instancing",
+						target.getColorTextureView(),
 						OptionalInt.empty(),
-						mainTarget.getDepthTextureView(),
+						target.getDepthTextureView(),
 						OptionalDouble.empty())) {
 			RenderSystem.bindDefaultUniforms(pass);
 			Uniforms.bindToPass(pass, uboSlices);
@@ -254,45 +242,12 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			pass.setIndexBuffer(ebo, VertexFormat.IndexType.INT);
 
 			for (int i = 0; i < draws.size(); i++) {
-				submitDraw(pass, draws.get(i), materialSlices.opaque()[i]);
+				submitDraw(pass, draws.get(i), materialSlices[i]);
 			}
 		}
-
-		// Q2 第一步：半透明组画 itemEntity 前，把 main opaque 深度灌入作基底
-		// （itemEntity 深度此刻是旧帧残留；无基底绘制后拷回会把垃圾深度带进 main）。
-		seedDepthFromMain(translucentTarget);
-
-		// pass 2：半透明组 → translucentTarget（fabulous=itemEntity 合成目标，否则=main）
-		try (RenderPass pass = encoder.createRenderPass(
-						() -> "Flywheel instancing translucent",
-						translucentTarget.getColorTextureView(),
-						OptionalInt.empty(),
-						translucentTarget.getDepthTextureView(),
-						OptionalDouble.empty())) {
-			RenderSystem.bindDefaultUniforms(pass);
-			Uniforms.bindToPass(pass, uboSlices);
-
-			var vbo = meshPool.gpuVbo();
-			var ebo = meshPool.gpuEbo();
-			if (vbo == null || ebo == null) {
-				return;
-			}
-			pass.setVertexBuffer(0, vbo);
-			pass.setIndexBuffer(ebo, VertexFormat.IndexType.INT);
-
-			for (int i = 0; i < translucentDraws.size(); i++) {
-				submitDraw(pass, translucentDraws.get(i), materialSlices.translucent()[i]);
-			}
-		}
-
-		// Q2 第二步：含 Flywheel 深度的 itemEntity 深度拷回 main
-		// （无损：基底即 main opaque 深度，拷回 = main ∪ Flywheel 深度），
-		// MC 随后 copyDepthFrom(main→各合成目标) 把 Flywheel 深度散播给玻璃/云等
-		// translucent，合成链据此排序遮挡。
-		restoreDepthToMain(translucentTarget);
 
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
-		renderOitDraws(translucentTarget, uboSlices);
+		renderOitDraws(DrawManager.renderTargetForFrame(), uboSlices);
 	}
 	
 	@Override
@@ -316,19 +271,14 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			allDraws.sort(DRAW_COMPARATOR);
 
 			draws.clear();
-			translucentDraws.clear();
 			oitDraws.clear();
 
 			for (var draw : allDraws) {
-				var transparency = draw.material()
-						.transparency();
-				if (transparency == Transparency.ORDER_INDEPENDENT && BackendConfig.INSTANCE.oitEnabled()) {
+				if (draw.material()
+						.transparency() == Transparency.ORDER_INDEPENDENT && BackendConfig.INSTANCE.oitEnabled()) {
 					oitDraws.add(draw);
-				} else if (isOpaqueDelegated(transparency)) {
-					// OPAQUE 与 OIT 降级材质：不透明，画主目标（fabulous 下绕开合成链 alpha 混合 → 完全不透明）
-					draws.add(draw);
 				} else {
-					translucentDraws.add(draw);
+					draws.add(draw);
 				}
 			}
 		
@@ -350,16 +300,17 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		light.flush(lightStorage, encoder);
 
 		// 26.1.2 C3: 材质块上传方式由配置决定（BUFFER=单 buffer 无 fence，RING_BUFFER=环形 UBO）
-		// Q3（2026-08-11）：两组 draw 合并上传（一次 mapBuffer），按组切分 slices
-		var materialSlices = BackendConfig.INSTANCE.materialUploadMode() == BackendConfig.MaterialUploadMode.BUFFER
-						? uploadMaterialBlocks(encoder)
-						: uploadMaterialBlocksRing(encoder);
+		GpuBufferSlice[] materialSlices;
+		if (BackendConfig.INSTANCE.materialUploadMode() == BackendConfig.MaterialUploadMode.BUFFER) {
+			materialSlices = uploadMaterialBlocks(encoder);
+		} else {
+			materialSlices = uploadMaterialBlocksRing(encoder);
+		}
 		
 		// UBO 上传必须在 createRenderPass 之前（MC 禁止 pass 内 writeToBuffer）
 		var uboSlices = Uniforms.uploadAll(encoder);
 		
-		this.materialSlices = materialSlices.opaque();
-		this.translucentMaterialSlices = materialSlices.translucent();
+		this.materialSlices = materialSlices;
 		this.uboSlices = uboSlices;
 	}
 
@@ -372,14 +323,12 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		var encoder = RenderSystem.getDevice()
 				.createCommandEncoder();
 
-		// 目标分流（Q3，2026-08-11）：不透明组画主目标，半透明组画上层传入的 target
-		// （fabulous=itemEntity 合成目标）。与 render() 入口同构。
+		// 委托路径单 pass 画主目标（Q4，2026-08-11）：同 render() 入口（见其注释）。
+		// 上层传入的 target 仅保留给 OIT 段使用（fabulous=itemEntity 合成目标）。
 		var mainTarget = Minecraft.getInstance().getMainRenderTarget();
-		var translucentTarget = target;
 
-		// pass 1：不透明组 → main
 		try (RenderPass pass = encoder.createRenderPass(
-				() -> "Flywheel instancing opaque",
+				() -> "Flywheel instancing",
 				mainTarget.getColorTextureView(),
 				OptionalInt.empty(),
 				mainTarget.getDepthTextureView(),
@@ -400,65 +349,8 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			}
 		}
 
-		// Q2 第一步：半透明组画 itemEntity 前，把 main opaque 深度灌入作基底
-		seedDepthFromMain(translucentTarget);
-
-		// pass 2：半透明组 → translucentTarget
-		try (RenderPass pass = encoder.createRenderPass(
-				() -> "Flywheel instancing translucent",
-				translucentTarget.getColorTextureView(),
-				OptionalInt.empty(),
-				translucentTarget.getDepthTextureView(),
-				OptionalDouble.empty())) {
-			RenderSystem.bindDefaultUniforms(pass);
-			Uniforms.bindToPass(pass, uboSlices);
-
-			var vbo = meshPool.gpuVbo();
-			var ebo = meshPool.gpuEbo();
-			if (vbo == null || ebo == null) {
-				return;
-			}
-			pass.setVertexBuffer(0, vbo);
-			pass.setIndexBuffer(ebo, VertexFormat.IndexType.INT);
-
-			for (int i = 0; i < translucentDraws.size(); i++) {
-				submitDraw(pass, translucentDraws.get(i), translucentMaterialSlices[i]);
-			}
-		}
-
-		// Q2 第二步：含 Flywheel 深度的 itemEntity 深度拷回 main
-		restoreDepthToMain(translucentTarget);
-
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
-		renderOitDraws(translucentTarget, uboSlices);
-	}
-
-	/**
-	 * Q2 修复（2026-08-11）第一步：fabulous（improvedTransparency）下委托路径经
-	 * {@link DrawManager#renderTargetForFrame()} 画到 itemEntity 合成目标，其深度
-	 * 缓冲此刻是未初始化/旧帧残留（MC 在 AfterOpaqueFeatures 之后才用
-	 * copyDepthFrom(main→itemEntity) 灌入 main 深度）。前置拷入 main opaque 深度
-	 * 作基底，否则委托绘制后拷回会把垃圾深度带进 main（污染 opaque 遮挡，
-	 * 实测现象：砂岩被玻璃/云穿透）。
-	 */
-	private static void seedDepthFromMain(RenderTarget target) {
-		if (Minecraft.useShaderTransparency() && target != Minecraft.getInstance().getMainRenderTarget()) {
-			target.copyDepthFrom(Minecraft.getInstance().getMainRenderTarget());
-		}
-	}
-
-	/**
-	 * Q2 修复（2026-08-11）第二步：把含 Flywheel 深度的合成目标深度拷回主目标
-	 * （无损依赖 seedDepthFromMain 前置：基底即 main opaque 深度，拷回 =
-	 * main ∪ Flywheel 深度），等价 MC 原生 translucent/itemEntity 目标
-	 * copyDepthFrom 的反向——MC 随后把 main 深度散播回各合成目标，合成链据此
-	 * 排序遮挡（与 OitFramebuffer.composite 的 Q1 拷回同构；enableOit=true 时
-	 * OIT composite 随后重写 itemEntity 深度并由 Q1 再次拷回，幂等）。
-	 */
-	private static void restoreDepthToMain(RenderTarget target) {
-		if (Minecraft.useShaderTransparency() && target != Minecraft.getInstance().getMainRenderTarget()) {
-			Minecraft.getInstance().getMainRenderTarget().copyDepthFrom(target);
-		}
+		renderOitDraws(DrawManager.renderTargetForFrame(), uboSlices);
 	}
 	
 	private void submitDraw(RenderPass pass, InstancedDraw drawCall, GpuBufferSlice materialSlice) {
@@ -667,16 +559,13 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 	/**
 	 * 26.1.2 C3: BUFFER 模式材质块上传——单个持久 GpuBuffer + mapBuffer（无 fence 同步，low 帧更稳）。
-	 * Q3（2026-08-11）：不透明/半透明两组 draw 合并上传（一次 mapBuffer），按组切分 slices。
 	 */
-	private MaterialSlices uploadMaterialBlocks(CommandEncoder encoder) {
-		int opaqueCount = draws.size();
-		int translucentCount = translucentDraws.size();
-		int count = opaqueCount + translucentCount;
-		// 空时跳过：createBuffer(size=0) 会被 MC 拒绝
+	private GpuBufferSlice[] uploadMaterialBlocks(CommandEncoder encoder) {
+		int count = draws.size();
+		// 只有 OIT 材质（draws 空）时跳过：createBuffer(size=0) 会被 MC 拒绝
 		// （"Buffer size must be greater than zero"，进世界即含 OIT 方块时首帧触发）
 		if (count == 0) {
-			return new MaterialSlices(new GpuBufferSlice[0], new GpuBufferSlice[0]);
+			return new GpuBufferSlice[0];
 		}
 		int alignment = RenderSystem.getDevice()
 				.getUniformOffsetAlignment();
@@ -701,36 +590,27 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			slices[i] = materialBuffer.slice(offset, FlwPipelines.MATERIAL_BLOCK_SIZE);
 			i++;
 		}
-		for (var drawCall : translucentDraws) {
-			long offset = (long) i * alignedSize;
-			writeMaterialBlock(block.ptr() + offset, drawCall);
-			slices[i] = materialBuffer.slice(offset, FlwPipelines.MATERIAL_BLOCK_SIZE);
-			i++;
-		}
 
 		// 26.1.2 C4: mapBuffer 持久映射直写，零拷贝。
 		try (var mapped = encoder.mapBuffer(materialBuffer, false, true)) {
 			MemoryUtil.memCopy(block.ptr(), MemoryUtil.memAddress(mapped.data()), total);
 		}
 		block.free();
-		return new MaterialSlices(Arrays.copyOfRange(slices, 0, opaqueCount), Arrays.copyOfRange(slices, opaqueCount, count));
+		return slices;
 	}
 
 	/**
 	 * 26.1.2 C3: RING_BUFFER 模式材质块上传——MC DynamicUniformStorage 环形 UBO（复用 MC 原生机制，但每帧有 fence 同步点）。
-	 * Q3（2026-08-11）：不透明/半透明两组 draw 合并写入，按组切分 slices。
 	 */
-	private MaterialSlices uploadMaterialBlocksRing(CommandEncoder encoder) {
-		int opaqueCount = draws.size();
-		int translucentCount = translucentDraws.size();
-		int count = opaqueCount + translucentCount;
-		// 同 uploadMaterialBlocks：空时跳过（writeUniforms 空数组亦无意义）；
+	private GpuBufferSlice[] uploadMaterialBlocksRing(CommandEncoder encoder) {
+		int count = draws.size();
+		// 同 uploadMaterialBlocks：空 draws 跳过（writeUniforms 空数组亦无意义）；
 		// 但保持 MC 环形 UBO 每帧 endFrame 轮转语义（跳过会拉长轮转周期、延迟 oldBuffers 释放）
 		if (count == 0) {
 			if (materialStorage != null) {
 				materialStorage.endFrame();
 			}
-			return new MaterialSlices(new GpuBufferSlice[0], new GpuBufferSlice[0]);
+			return new GpuBufferSlice[0];
 		}
 		if (materialStorage == null) {
 			materialStorage = new DynamicUniformStorage<>("Flywheel Material Blocks", FlwPipelines.MATERIAL_BLOCK_SIZE, 16);
@@ -738,42 +618,16 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 
 		// 环形 UBO 轮转到下一帧条目，再写入本帧全部材质块（mapBuffer 直写，须在 createRenderPass 之前）
 		materialStorage.endFrame();
-		var materialBlocks = new MaterialBlock[count];
-		int i = 0;
-		for (var drawCall : draws) {
+		var materialBlocks = new MaterialBlock[draws.size()];
+		for (int i = 0; i < draws.size(); i++) {
+			var drawCall = draws.get(i);
 			materialBlocks[i] = new MaterialBlock(
 					MaterialEncoder.packUberShader(drawCall.material()),
 					MaterialEncoder.packProperties(drawCall.material()),
 					0, // _flw_baseInstance（每 instancer 独立 buffer，恒 0）
 					drawCall.mesh().baseVertex()); // _flw_baseVertex
-			i++;
 		}
-		for (var drawCall : translucentDraws) {
-			materialBlocks[i] = new MaterialBlock(
-					MaterialEncoder.packUberShader(drawCall.material()),
-					MaterialEncoder.packProperties(drawCall.material()),
-					0, // _flw_baseInstance（每 instancer 独立 buffer，恒 0）
-					drawCall.mesh().baseVertex()); // _flw_baseVertex
-			i++;
-		}
-		// 写入并取回全部 slice（顺序 = draws 在前、translucentDraws 在后）
-		var slices = materialStorage.writeUniforms(materialBlocks);
-		return new MaterialSlices(Arrays.copyOfRange(slices, 0, opaqueCount), Arrays.copyOfRange(slices, opaqueCount, count));
-	}
-
-	/**
-	 * 委托路径分组（Q3，2026-08-11）：OPAQUE 与 OIT 降级材质（enableOit=false 时的
-	 * ORDER_INDEPENDENT）为不透明组，画主目标（fabulous 下绕开合成链 alpha 混合）；
-	 * 其余（TRANSLUCENT/ADDITIVE/GLINT/LIGHTNING）为半透明组，画合成目标参与合成链。
-	 */
-	private static boolean isOpaqueDelegated(Transparency transparency) {
-		return transparency == Transparency.OPAQUE || transparency == Transparency.ORDER_INDEPENDENT;
-	}
-
-	/**
-	 * 本帧两组材质块 slices（顺序与 {@link #draws}/{@link #translucentDraws} 对齐）。
-	 */
-	private record MaterialSlices(GpuBufferSlice[] opaque, GpuBufferSlice[] translucent) {
+		return materialStorage.writeUniforms(materialBlocks);
 	}
 
 
