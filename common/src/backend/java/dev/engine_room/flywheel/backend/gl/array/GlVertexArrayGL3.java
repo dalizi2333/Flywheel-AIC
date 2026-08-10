@@ -23,7 +23,6 @@ public class GlVertexArrayGL3 extends GlVertexArray {
 	private final long[] bindingOffsets = new long[MAX_ATTRIB_BINDINGS];
 	private final int[] bindingStrides = new int[MAX_ATTRIB_BINDINGS];
 	private int requestedElementBuffer = 0;
-	private int boundElementBuffer = 0;
 
 	public GlVertexArrayGL3() {
 		handle(GL30.glGenVertexArrays());
@@ -40,15 +39,16 @@ public class GlVertexArrayGL3 extends GlVertexArray {
 
 	@Override
 	public void bindVertexBuffer(int bindingIndex, int vbo, long offset, int stride) {
-		if (bindingBuffers[bindingIndex] != vbo || bindingOffsets[bindingIndex] != offset || bindingStrides[bindingIndex] != stride) {
-			bindingBuffers[bindingIndex] = vbo;
-			bindingOffsets[bindingIndex] = offset;
-			bindingStrides[bindingIndex] = stride;
+		// 26.1.2 OIT zombie 修复：不做 handle 值相等短路——MeshPool 重建 GpuBuffer 时旧 handle
+		// 被删除并被 GL 回收复用同名，短路会让 glVertexAttribPointer 永远指向已删除的旧
+		// buffer（zombie），绘制陈旧顶点数据（见 OIT_FIRST_PLACE_BUG.md）。
+		bindingBuffers[bindingIndex] = vbo;
+		bindingOffsets[bindingIndex] = offset;
+		bindingStrides[bindingIndex] = stride;
 
-			for (int attribIndex = 0; attribIndex < attributeBindings.length; attribIndex++) {
-				if (attributeBindings[attribIndex] == bindingIndex) {
-					attributeDirty.set(attribIndex);
-				}
+		for (int attribIndex = 0; attribIndex < attributeBindings.length; attribIndex++) {
+			if (attributeBindings[attribIndex] == bindingIndex) {
+				attributeDirty.set(attribIndex);
 			}
 		}
 	}
@@ -76,10 +76,9 @@ public class GlVertexArrayGL3 extends GlVertexArray {
 	}
 
 	private void maybeUpdateEBOBinding() {
-		if (requestedElementBuffer != boundElementBuffer) {
-			GlBufferType.ELEMENT_ARRAY_BUFFER.bind(requestedElementBuffer);
-			boundElementBuffer = requestedElementBuffer;
-		}
+		// 同 bindVertexBuffer：同名 handle 回收时不能短路
+		// （GlStateTracker 对 ELEMENT_ARRAY_BUFFER 本就恒直发，这里直接去自己的缓存判断）
+		GlBufferType.ELEMENT_ARRAY_BUFFER.bind(requestedElementBuffer);
 	}
 
 	private void maybeUpdateAttributes() {
