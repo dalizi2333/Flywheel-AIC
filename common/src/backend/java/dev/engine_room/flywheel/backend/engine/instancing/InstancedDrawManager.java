@@ -220,6 +220,13 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		// 绘制目标：等价基线（shader transparency 开启时绘制到 item entity 合成目标，否则主目标）
 		RenderTarget target = DrawManager.renderTargetForFrame();
 
+		// Q2 修复（2026-08-11）第一步：fabulous 下 target 为 itemEntity 合成目标，其深度
+		// 缓冲此刻是未初始化/旧帧残留（MC 在 AfterOpaqueFeatures 之后才用
+		// copyDepthFrom(main→itemEntity) 灌入 main 深度）——前置拷入 main opaque 深度
+		// 作基底，委托绘制在其上写 Flywheel 深度；无基底直接绘制后拷回会把垃圾深度
+		// 带进 main（实测：砂岩被玻璃/云穿透）。
+		seedDepthFromMain(target);
+
 		try (RenderPass pass = encoder.createRenderPass(
 						() -> "Flywheel instancing",
 						target.getColorTextureView(),
@@ -242,6 +249,12 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			}
 		}
 
+		// Q2 修复（2026-08-11）第二步：把含 Flywheel 深度的 itemEntity 深度拷回
+		// 主目标（无损：基底即 main opaque 深度，拷回 = main ∪ Flywheel 深度），
+		// MC 随后 copyDepthFrom(main→各合成目标) 把 Flywheel 深度散播给玻璃/云等
+		// translucent，合成链据此排序遮挡（与 OitFramebuffer.composite 的 Q1 同构）。
+		restoreDepthToMain(target);
+	
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
 		renderOitDraws(target, uboSlices);
 	}
@@ -319,6 +332,9 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		var encoder = RenderSystem.getDevice()
 				.createCommandEncoder();
 
+		// Q2 修复（2026-08-11）第一步：同 render() 入口（前置拷入 main 深度作基底）
+		seedDepthFromMain(target);
+
 		try (RenderPass pass = encoder.createRenderPass(
 				() -> "Flywheel instancing",
 				target.getColorTextureView(),
@@ -341,8 +357,39 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			}
 		}
 
+		// Q2 修复（2026-08-11）第二步：同 render() 入口（含 Flywheel 深度拷回主目标）
+		restoreDepthToMain(target);
+
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
 		renderOitDraws(target, uboSlices);
+	}
+
+	/**
+	 * Q2 修复（2026-08-11）第一步：fabulous（improvedTransparency）下委托路径经
+	 * {@link DrawManager#renderTargetForFrame()} 画到 itemEntity 合成目标，其深度
+	 * 缓冲此刻是未初始化/旧帧残留（MC 在 AfterOpaqueFeatures 之后才用
+	 * copyDepthFrom(main→itemEntity) 灌入 main 深度）。前置拷入 main opaque 深度
+	 * 作基底，否则委托绘制后拷回会把垃圾深度带进 main（污染 opaque 遮挡，
+	 * 实测现象：砂岩被玻璃/云穿透）。
+	 */
+	private static void seedDepthFromMain(RenderTarget target) {
+		if (Minecraft.useShaderTransparency() && target != Minecraft.getInstance().getMainRenderTarget()) {
+			target.copyDepthFrom(Minecraft.getInstance().getMainRenderTarget());
+		}
+	}
+
+	/**
+	 * Q2 修复（2026-08-11）第二步：把含 Flywheel 深度的合成目标深度拷回主目标
+	 * （无损依赖 seedDepthFromMain 前置：基底即 main opaque 深度，拷回 =
+	 * main ∪ Flywheel 深度），等价 MC 原生 translucent/itemEntity 目标
+	 * copyDepthFrom 的反向——MC 随后把 main 深度散播回各合成目标，合成链据此
+	 * 排序遮挡（与 OitFramebuffer.composite 的 Q1 拷回同构；enableOit=true 时
+	 * OIT composite 随后重写 itemEntity 深度并由 Q1 再次拷回，幂等）。
+	 */
+	private static void restoreDepthToMain(RenderTarget target) {
+		if (Minecraft.useShaderTransparency() && target != Minecraft.getInstance().getMainRenderTarget()) {
+			Minecraft.getInstance().getMainRenderTarget().copyDepthFrom(target);
+		}
 	}
 	
 	private void submitDraw(RenderPass pass, InstancedDraw drawCall, GpuBufferSlice materialSlice) {
