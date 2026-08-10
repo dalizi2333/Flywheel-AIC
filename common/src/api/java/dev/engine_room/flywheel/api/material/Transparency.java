@@ -72,7 +72,10 @@ public enum Transparency {
 	/**
 	 * If supported by the backend, this mode will use OIT that approximates {@code TRANSLUCENT} transparency.
 	 *
-	 * <p>If a backend does not support OIT, it must treat this the same as {@code TRANSLUCENT}.
+	 * <p>If a backend does not support OIT, it must render this mode as fully opaque: the {@code TRANSLUCENT}
+	 * blend + depth-write hybrid cannot be sorted within itself or against vanilla translucent geometry and
+	 * produces artifacts, while fully opaque is the sanctioned, predictable degrade (sanctioned 2026-08-10,
+	 * replacing the former {@code TRANSLUCENT} fallback).
 	 *
 	 * <p>It is recommended to use this option when possible, though for cases where blend modes are used as an
 	 * overlay against solid geometry the order dependent modes are preferred.

@@ -4,9 +4,12 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 
+import org.lwjgl.opengl.GL15C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
+
+import com.mojang.blaze3d.opengl.GlStateManager;
 
 import dev.engine_room.flywheel.backend.gl.buffer.GlBufferType;
 import net.minecraft.util.Util;
@@ -41,7 +44,7 @@ public class GlVertexArrayGL3 extends GlVertexArray {
 	public void bindVertexBuffer(int bindingIndex, int vbo, long offset, int stride) {
 		// 26.1.2 OIT zombie 修复：不做 handle 值相等短路——MeshPool 重建 GpuBuffer 时旧 handle
 		// 被删除并被 GL 回收复用同名，短路会让 glVertexAttribPointer 永远指向已删除的旧
-		// buffer（zombie），绘制陈旧顶点数据（见 OIT_FIRST_PLACE_BUG.md）。
+		// buffer（zombie），绘制陈旧顶点数据（OIT 方块不可见/"齿化"根因）。
 		bindingBuffers[bindingIndex] = vbo;
 		bindingOffsets[bindingIndex] = offset;
 		bindingStrides[bindingIndex] = stride;
@@ -96,7 +99,11 @@ public class GlVertexArrayGL3 extends GlVertexArray {
 			return;
 		}
 
-		GlBufferType.ARRAY_BUFFER.bind(bindingBuffers[bindingIndex]);
+		// 与 ELEMENT_ARRAY_BUFFER 同理恒直发：GlStateTracker 不感知 glDeleteBuffers 会把
+		// ARRAY_BUFFER 绑定点复位为 0，同名 handle 回收后按 handle 值缓存短路会跳过绑定
+		// （GL 实际绑 0），glVertexAttribPointer 在 core profile 下非法、属性仍指已删 buffer。
+		// _glBindBuffer 本身无缓存（GlStateManagerMixin 返回时同步 tracker），直接下发。
+		GlStateManager._glBindBuffer(GL15C.GL_ARRAY_BUFFER, bindingBuffers[bindingIndex]);
 		GL20C.glEnableVertexAttribArray(attribIndex);
 
 		long offset = bindingOffsets[bindingIndex] + attributeOffsets[attribIndex];

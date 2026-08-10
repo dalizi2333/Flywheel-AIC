@@ -22,6 +22,7 @@ import dev.engine_room.flywheel.api.instance.InstanceType;
 import dev.engine_room.flywheel.api.material.DepthTest;
 import dev.engine_room.flywheel.api.material.Material;
 import dev.engine_room.flywheel.api.material.Transparency;
+import dev.engine_room.flywheel.api.material.WriteMask;
 import dev.engine_room.flywheel.backend.InternalVertex;
 import dev.engine_room.flywheel.backend.compile.core.Compile;
 import dev.engine_room.flywheel.backend.compile.core.ShaderCache;
@@ -40,9 +41,9 @@ import net.minecraft.resources.Identifier;
  * {@link FlwShaderSource} 供 precompilePipeline 拦截）。组件链与 GL 编译路径共享
  * （{@link PipelineCompiler#createStitcher}），保证两条路径的源码拼装单一事实源。
  *
- * <p>材质 GL 状态（cull/depthTest/transparency/writeMask/polygonOffset）编译进管线：
- * polygonOffset 映射 DepthStencilState 的 depth bias；OIT 变体不在委托范围（浮点
- * 格式墙，见 PLAN_FIXES_26.1.2.md C 组硬墙节），调用方只允许 OitMode.OFF。
+ * <p>材质 GL 状态（cull/depthTest/transparency/writeMask/polygonOffset）编译进管线并参与
+ * 缓存键（{@link FlwPipelineKey}）：polygonOffset 映射 DepthStencilState 的 depth bias；OIT
+ * 变体不在委托范围（浮点格式墙，见 PLAN_FIXES_26.1.2.md C 组硬墙节），调用方只允许 OitMode.OFF。
  */
 public class FlwPipelines {
 	/** 每 draw 的材质/实例参数块（std140，见 flywheel:internal/flw_material_block.glsl）。 */
@@ -59,7 +60,18 @@ public class FlwPipelines {
 	private final ShaderCache shaderCache = new ShaderCache();
 	private final FlwShaderSource shaderSource = new FlwShaderSource();
 	private final Compile.ProgramStitcher<PipelineCompiler.PipelineProgramKey> stitcher;
-	private final Map<PipelineCompiler.PipelineProgramKey, RenderPipeline> pipelines = new HashMap<>();
+	private final Map<FlwPipelineKey, RenderPipeline> pipelines = new HashMap<>();
+
+	/**
+	 * 管线缓存组合键：着色器程序变体 + 烘焙进 RenderPipeline 的固定功能状态。
+	 *
+	 * <p>{@link PipelineCompiler.PipelineProgramKey} 只描述着色器源码变体；混合/深度/剔除
+	 * 状态（transparency/writeMask/depthTest/polygonOffset/backfaceCulling）编译进管线对象后
+	 * 必须参与缓存键，否则固定功能状态不同的材质会互相复用管线（先编译者生效）——如
+	 * TRANSLUCENT 与 ORDER_INDEPENDENT 降级组合的碰撞（见 README「C10 OIT 说明」）。
+	 */
+	private record FlwPipelineKey(PipelineCompiler.PipelineProgramKey program, Transparency transparency, WriteMask writeMask, DepthTest depthTest, boolean polygonOffset, boolean backfaceCulling) {
+	}
 
 	public FlwPipelines(Pipeline pipeline, List<SourceComponent> vertexComponents, List<SourceComponent> fragmentComponents, Collection<String> extensions) {
 		stitcher = PipelineCompiler.createStitcher(pipeline, vertexComponents, fragmentComponents, extensions, InternalVertex.INSTANCING_LAYOUT_SHADER);
@@ -79,8 +91,11 @@ public class FlwPipelines {
 			throw new UnsupportedOperationException("RenderPipeline 委托路径不支持 OIT 变体: " + oit);
 		}
 
-		var key = new PipelineCompiler.PipelineProgramKey(instanceType, contextShader, material.light(), material.shaders(), material.cutout() != CutoutShaders.OFF, FrameUniforms.debugOn(), oit);
-		return pipelines.computeIfAbsent(key, k -> compile(k, material));
+		var programKey = new PipelineCompiler.PipelineProgramKey(instanceType, contextShader, material.light(), material.shaders(), material.cutout() != CutoutShaders.OFF, FrameUniforms.debugOn(), oit);
+		// 固定功能状态（transparency/writeMask/depthTest/polygonOffset/backfaceCulling）烘焙进
+		// 管线后参与缓存键，防止状态不同的材质互相复用管线（见 FlwPipelineKey javadoc）。
+		var key = new FlwPipelineKey(programKey, material.transparency(), material.writeMask(), material.depthTest(), material.polygonOffset(), material.backfaceCulling());
+		return pipelines.computeIfAbsent(key, k -> compile(k.program(), material));
 	}
 
 	private RenderPipeline compile(PipelineCompiler.PipelineProgramKey key, Material material) {
@@ -144,7 +159,8 @@ public class FlwPipelines {
 		// 降级策略（2026-08-10 定调并验证）：不按 TRANSLUCENT 渲染——TRANSLUCENT blend +
 		// writeMask.depth=true 是"半透明混合+不透明深度"混合态，自身多对象排序必错、与原版
 		// translucent 无法同 pass 排序，只会产生"透过看消失/变亮"类伪影；降级为完全不透明是
-		// 可预期正确的保底（近不透明方块视觉无差异，半透明方块实心化）。见 OIT_FIRST_PLACE_BUG.md 2.3/2.4。
+		// 可预期正确的保底（近不透明方块视觉无差异，半透明方块实心化）。定调与实测
+		// 见 README「C10 OIT 说明」2026-08-10 节。
 		case ORDER_INDEPENDENT -> new ColorTargetState(Optional.empty(), writeMask);
 		};
 	}

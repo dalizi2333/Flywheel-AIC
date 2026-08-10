@@ -91,7 +91,7 @@ public final class FlwOitPipelines {
 				// 深度写入 = true（对齐 1.21.1 官方 OitFramebuffer.composite 的 depthMask(true)）：
 				// composite shader 输出最浅片元深度到 gl_FragDepth，OIT 方块挡住后方 MC translucent
 				// （玻璃/云被 OIT 挡住是官方明确选择的语义；移植时误写 false 导致玻璃/云叠上来变亮，
-				// 见 OIT_FIRST_PLACE_BUG.md 2.4 第 2 轮实测）。depth test ALWAYS（有 OIT 片元的像素才
+				// runClient 实测复现后恢复，见 README「C10 OIT 说明」2026-08-10 节）。depth test ALWAYS（有 OIT 片元的像素才
 				// 有 discard 守卫，无条件写深度不会破坏已有 opaque 深度——shader 用 gl_FragDepth 覆盖）。
 				.withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, true))
 				.build();

@@ -29,7 +29,7 @@ public class GlVertexArraySeparateAttributes extends GlVertexArray {
 	public void bindVertexBuffer(final int bindingIndex, final int vbo, final long offset, final int stride) {
 		// 26.1.2 OIT zombie 修复：必须无条件重绑——MeshPool 重建 GpuBuffer 时旧 handle 被删除
 		// 并被 GL 回收复用同名，按 handle 值缓存跳过会让 VAO 永远引用已删除的旧 buffer
-		// （zombie），绘制陈旧顶点数据（OIT 方块不可见/"齿化"根因，见 OIT_FIRST_PLACE_BUG.md）。
+		// （zombie），绘制陈旧顶点数据（OIT 方块不可见/"齿化"根因）。
 		GlStateTracker.bindVao(handle());
 		GL43C.glBindVertexBuffer(bindingIndex, vbo, offset, stride);
 	}
