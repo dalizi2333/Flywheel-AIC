@@ -46,6 +46,32 @@ public final class TestModelBlocks {
 	public static final DeferredItem<BlockItem> TEST_SOLID_BLOCK_ITEM = TestModelItems.ITEMS.registerSimpleBlockItem("test_solid_block",
 			TEST_SOLID_BLOCK, () -> new Item.Properties());
 
+	/**
+	 * 蓝色近不透明旋转方块载体（OIT 路径，alpha≈0.95）：与红色半透明方块并排时
+	 * 验证 OIT 下不同透明度内容的遮挡/透叠。
+	 */
+	public static final DeferredBlock<TestModelBlock> TEST_BLUE_BLOCK = BLOCKS.registerBlock("test_blue_block",
+			TestModelBlock::new, () -> BlockBehaviour.Properties.of()
+					.sound(SoundType.METAL)
+					.strength(2.0F));
+
+	/** Block item for the blue near-opaque block carrier. */
+	public static final DeferredItem<BlockItem> TEST_BLUE_BLOCK_ITEM = TestModelItems.ITEMS.registerSimpleBlockItem("test_blue_block",
+			TEST_BLUE_BLOCK, () -> new Item.Properties());
+
+	/**
+	 * 红色半透明慢速旋转方块载体（OIT 路径，alpha=0.5）：18°/tick 慢速便于
+	 * 目视观察交错透叠。
+	 */
+	public static final DeferredBlock<TestModelBlock> TEST_RED_BLOCK = BLOCKS.registerBlock("test_red_block",
+			TestModelBlock::new, () -> BlockBehaviour.Properties.of()
+					.sound(SoundType.METAL)
+					.strength(2.0F));
+
+	/** Block item for the red translucent block carrier. */
+	public static final DeferredItem<BlockItem> TEST_RED_BLOCK_ITEM = TestModelItems.ITEMS.registerSimpleBlockItem("test_red_block",
+			TEST_RED_BLOCK, () -> new Item.Properties());
+
 	private TestModelBlocks() {
 	}
 }

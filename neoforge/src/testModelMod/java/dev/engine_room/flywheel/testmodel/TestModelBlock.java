@@ -30,10 +30,16 @@ public class TestModelBlock extends Block implements EntityBlock {
 
 	@Override
 	public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
-		// Both test blocks share this class; pick the matching block entity type.
-		return this == TestModelBlocks.TEST_SOLID_BLOCK.get()
-				? TestModelBlockEntity.createForSolidBlock(pos, state)
-				: TestModelBlockEntity.createForOitBlock(pos, state);
+		// All test blocks share this class; pick the matching block entity type.
+		if (this == TestModelBlocks.TEST_SOLID_BLOCK.get()) {
+			return TestModelBlockEntity.createForSolidBlock(pos, state);
+		} else if (this == TestModelBlocks.TEST_BLUE_BLOCK.get()) {
+			return TestModelBlockEntity.createForBlueBlock(pos, state);
+		} else if (this == TestModelBlocks.TEST_RED_BLOCK.get()) {
+			return TestModelBlockEntity.createForRedBlock(pos, state);
+		}
+
+		return TestModelBlockEntity.createForOitBlock(pos, state);
 	}
 
 	@Override

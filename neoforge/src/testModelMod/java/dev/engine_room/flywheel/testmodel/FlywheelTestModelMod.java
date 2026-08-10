@@ -45,6 +45,8 @@ public class FlywheelTestModelMod {
 				e.accept(TestModelItems.TEST_MODEL.get());
 				e.accept(TestModelBlocks.TEST_BLOCK_ITEM.get());
 				e.accept(TestModelBlocks.TEST_SOLID_BLOCK_ITEM.get());
+				e.accept(TestModelBlocks.TEST_BLUE_BLOCK_ITEM.get());
+				e.accept(TestModelBlocks.TEST_RED_BLOCK_ITEM.get());
 			}
 		});
 
@@ -72,6 +74,13 @@ public class FlywheelTestModelMod {
 					.apply();
 			SimpleBlockEntityVisualizer.builder(TestModelBlockEntities.TEST_SOLID_BLOCK.get())
 					.factory(TestModelBlockEntityVisual::createSolid)
+					.apply();
+			// 蓝/红透明度对照方块（OIT 路径）：createBlue = 近不透明快转，createRed = 半透明慢转
+			SimpleBlockEntityVisualizer.builder(TestModelBlockEntities.TEST_BLUE_BLOCK.get())
+					.factory(TestModelBlockEntityVisual::createBlue)
+					.apply();
+			SimpleBlockEntityVisualizer.builder(TestModelBlockEntities.TEST_RED_BLOCK.get())
+					.factory(TestModelBlockEntityVisual::createRed)
 					.apply();
 		});
 

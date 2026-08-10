@@ -22,4 +22,14 @@ public class TestModelBlockEntity extends BlockEntity {
 	public static TestModelBlockEntity createForSolidBlock(BlockPos pos, BlockState state) {
 		return new TestModelBlockEntity(TestModelBlockEntities.TEST_SOLID_BLOCK.get(), pos, state);
 	}
+
+	/** Factory for the blue near-opaque rotating block. */
+	public static TestModelBlockEntity createForBlueBlock(BlockPos pos, BlockState state) {
+		return new TestModelBlockEntity(TestModelBlockEntities.TEST_BLUE_BLOCK.get(), pos, state);
+	}
+
+	/** Factory for the red translucent slow-rotating block. */
+	public static TestModelBlockEntity createForRedBlock(BlockPos pos, BlockState state) {
+		return new TestModelBlockEntity(TestModelBlockEntities.TEST_RED_BLOCK.get(), pos, state);
+	}
 }
