@@ -2,7 +2,7 @@
 
 > 分支：`26.1.2/oit-first-place-fix`（基于 dev-aic `58824b2e`）
 > 记录日期：2026-08-10
-> 状态：**已修复并通过 runClient 验证（全部正常），双审计通过**
+> 状态：**问题 1 已修复（VAO zombie buffer）；问题 2 已定位修复（C1 composite 深度写入回归 + C2 降级不透明化），已落地待最终回归**
 
 ## 前提与复现环境
 
@@ -67,10 +67,168 @@ dev-aic 分支从未考虑过开启着色器包，本文件所有问题的前提
 
 ---
 
-## 问题 2：`improvedTransparency` 开启后遮挡失效（仅记录，暂不排查）
+## 问题 2：遮挡正确性相关（仅记录，暂不排查）
 
-- [options.txt](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-git/neoforge/run/options.txt) 第 25 行 `improvedTransparency:true` 开启后问题更多，**遮挡会失效**
-- 优先级：先解决问题 1，问题 2 仅记录
+优先级：先解决问题 1，问题 2 仅记录。早期粗观察记录（improvedTransparency:true 开启后遮挡失效、enableOit 影响实心方块遮挡）已被下方 2×2 矩阵细化取代，以矩阵为准。
+
+### 2.1 `enableOit` × `improvedTransparency` 全组合矩阵（2026-08-10）
+
+前提：不启用着色器包。测试对象：Flywheel 三个 OIT 方块（铁齿轮 `test_model_block` / 红方块 / 蓝方块）与原版透明物（染色玻璃、遮光玻璃、普通玻璃、云）、实心方块（砂岩、草方块）之间的互相遮挡。
+
+| | `enableOit = false` | `enableOit = true` |
+|---|---|---|
+| **`improvedTransparency:false`** | 三个 Flywheel OIT 方块内/透过原版半透明方块（染色玻璃、遮光玻璃）或普通玻璃时是**正常的半透明效果**；但**透过 Flywheel OIT 方块看**原版半透明方块、普通玻璃或云时，原版半透明方块、普通玻璃和云**消失**；被垂直叠放的两个红方块**能看到中间应该被剔除的面** | **透过 Flywheel OIT 方块看**原版半透明方块、普通玻璃或云时，原版半透明方块、普通玻璃或云会**比砂岩这样的实心方块要亮很多**，疑似没有正确应用 OIT 效果；被垂直叠放的两个红方块**能看到中间应该被剔除的面** |
+| **`improvedTransparency:true`** | 砂岩这样的实心方块**无法遮挡** Flywheel OIT 方块，但玻璃方块的不透明边框可以遮挡；**透过 Flywheel OIT 方块看**原版半透明方块、普通玻璃或云时，原版半透明方块、普通玻璃或云会**比砂岩这样的实心方块要亮很多**，疑似没有正确应用 OIT 效果；被垂直叠放的两个红方块**能看到中间应该被剔除的面** | 铁齿轮这种完全不透明的 OIT 方块**正确遮挡了砂岩**，但**无法正确遮挡**原版半透明方块、普通玻璃或云；被垂直叠放的两个红方块**能看到中间应该被剔除的面** |
+
+### 2.2 共性与独立现象（供后续排查引用）
+
+- **P2-a**：OIT 方块**在近处**（相机侧）时，与原版透明物的混合正确（false/false 格"正常半透明效果"）
+- **P2-b**：**透过 OIT 方块看**原版半透明方块、普通玻璃或云时，它们要么**消失**（false/false），要么**比砂岩实心方块亮很多**（其余三格，疑似未正确应用 OIT）——方向性差异指向渲染 pass 顺序（Flywheel 透明早于原版 translucent）+ 深度/混合状态组合错误
+- **P2-c**：实心方块遮挡 OIT 方块的能力异常（true/false 格：砂岩挡不住 OIT 方块，玻璃不透明边框却可遮挡；true/true 格：铁齿轮能挡砂岩但挡不住原版透明物）
+- **P2-d（四格共性）**：垂直叠放两个红方块，**中间本应剔除的面可见**——OIT/降级路径的内面剔除或深度处理有缺陷
+
+### 2.3 OIT 关闭时的降级策略与问题归类（2026-08-10 讨论结论）
+
+**定调**：OIT 关闭（`enableOit = false`）时，ORDER_INDEPENDENT 材质应**降级为完全不透明**（彻底挡住后面），而非保留普通半透明效果。理由：降级为半透明无法与 MC 原版 translucent 在同一 pass 排序、自身多对象排序也必错，只能产生"半透明混合 + 不透明深度"的混合态伪影；不透明化是"可预期正确"的保底（近不透明方块视觉无差异，半透明方块实心化但可预期）。
+
+**在该策略下，矩阵 `enableOit = false` 列的现象重新归类：**
+
+| 现象 | 归类 |
+|---|---|
+| 透过 OIT 方块看原版半透明/玻璃/云**消失**（false/false 格） | 由"问题"转为**正确行为**（不透明方块本应挡住后面）；但需与"OIT 方块在近处时正常半透明"两向一致后再定 |
+| 透过 OIT 方块看原版半透明/玻璃/云**变亮**（true/false 格，P2-b） | **必修 bug**：不透明化后应彻底挡住，仍穿透 = 降级路径未正确落地 |
+| 砂岩实心方块**无法遮挡** OIT 方块（true/false 格，P2-c） | **必修 bug**：与 OIT 方块的混合策略无关，属 OIT 方块对 MC 实心方块的深度测试/写入问题 |
+| 垂直叠放两个红方块**内面可见**（P2-d，false 列） | **必修 bug**：剔除/深度问题，独立于混合策略 |
+
+注：P2-b/P2-c 在 `enableOit = true` 列的表现（变亮、挡不住原版透明物）与降级策略无关，属**真 OIT 路径深度处理缺陷**，另行排查。
+
+### 2.4 问题 2 根因猜想与探针验证（2026-08-10 调查中）
+
+**渲染时序（NeoForge 源码实锤）**：MC opaque（solid 写深度）→ `RenderLevelStageEvent.AfterOpaqueFeatures`（**Flywheel 在此渲染**：降级路径 RenderPass / 真 OIT 四阶段）→ MC translucent（原版玻璃/云，读深度不写深度）。见 [FlywheelNeoForge.java](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-git/neoforge/src/main/java/dev/engine_room/flywheel/impl/FlywheelNeoForge.java#L131-L143)。
+
+#### 候选 C1：`enableOit = true` 列 P2-b/P2-c 根因 —— composite 的 gl_FragDepth 被 depthMask=false 屏蔽
+
+[FlwOitPipelines.java](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-git/common/src/backend/java/dev/engine_room/flywheel/backend/compile/FlwOitPipelines.java) composite 委托管线 = `DepthStencilState(ALWAYS_PASS, false)`：**depthMask=false 把 [oit_composite.frag](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-git/common/src/backend/resources/assets/flywheel/flywheel/internal/oit_composite.frag) 第 27 行 `gl_FragDepth` 写入掩码屏蔽** → OIT 方块最终深度从未进入主缓冲 → 之后 MC translucent pass 画玻璃/云时深度缓冲里根本没有 OIT 方块 → 玻璃/云直接画在 OIT 之上 → TRANSLUCENT blend 叠加 = **变亮/穿透**（P2-b 三格、P2-c true/true 格"铁齿轮挡不住玻璃"）。
+
+对照解释"铁齿轮正确遮挡砂岩"（true/true 格）：**accumulate 阶段几何 depth test 是材质 LEQUAL**（`MaterialRenderState.setupOit → setupDepthTest`），砂岩在 opaque pass 先写深度 → 铁齿轮 accumulate 被剔除 → composite 该像素 `discard` → 正确显示砂岩。即 OIT vs 实心方块的遮挡判据在 accumulate，OIT vs MC 透明的遮挡判据在 composite 深度写入——后者被屏蔽。
+
+#### 候选 C2：`enableOit = false` 列 P2-b/P2-c 根因 —— 降级路径 TRANSLUCENT blend + depthWrite 混合态
+
+[FlwPipelines.java](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-git/common/src/backend/java/dev/engine_room/flywheel/backend/compile/FlwPipelines.java) `colorTargetState` 把 `ORDER_INDEPENDENT` 编译为 `BlendFunction.TRANSLUCENT`，而材质默认 `writeMask=COLOR_DEPTH`（[SimpleMaterial.java](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-git/common/src/lib/java/dev/engine_room/flywheel/lib/material/SimpleMaterial.java) builder 默认 `depthTest=LEQUAL`、`writeMask=COLOR_DEPTH`）→ **半透明混合 + 不透明深度**混合态：先画的 OIT 方块写深度，后画的 MC translucent 玻璃在远处被该深度挡掉（false/false 格"消失"）；improvedTransparency 改变目标（itemEntity 合成目标）后深度/混合错位表现为"变亮"。2.3 节已定调应降级为完全不透明。
+
+#### 候选 C3：P2-d 红方块叠放内面可见 —— 待前两实验修完后复测
+
+wavelet OIT 语义上内面参与 accumulate 混合（半透明无剔除概念）；降级路径 depthWrite=true 时贴合面深度相等、LEQUAL 通过 → 双面都画。旋转中方块"贴合面"因旋转分离可见属正常。**先修 C1/C2 再复测是否残留**。
+
+#### 探针与实验开关（已接入本分支，编译通过）
+
+探针：`[OIT-PROBE]` 前缀，变化才打印（[OitProbe.java](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-git/common/src/backend/java/dev/engine_room/flywheel/backend/engine/instancing/OitProbe.java)）。
+
+| key | 位置 | 内容 |
+|---|---|---|
+| `oitEnter` | renderOitDraws 入口 | target 尺寸/是否主目标/shaderTransparency/depthMask/depthFunc/cull/oitDraws 数 |
+| `oitDraw.<MODE>` | submitOitDraws 每 draw | bv/fi/ic/实例数 + 材质 cull/depthTest/writeMask.depth（×4 阶段） |
+| `compositePipeline` | FlwOitPipelines.compileComposite | composite 管线 depthWrite 开关与 blend |
+| `oitFallbackPipeline` | FlwPipelines.compile（ORDER_INDEPENDENT 材质） | 降级管线 opaqueFallback/blend/writeMask.depth/depthTest |
+
+实验开关（JVM -D 属性，分别验证 C1/C2）：
+
+| 开关 | 作用 | 验证对象 |
+|---|---|---|
+| `-Dflw.oitCompositeWriteDepth=true` | composite 管线打开深度写入（gl_FragDepth 生效） | C1 |
+| `-Dflw.oitOpaqueFallback=true` | OIT 关闭时 ORDER_INDEPENDENT 降级为完全不透明（无 blend） | C2 |
+
+#### runClient 验证脚本
+
+前提：不启用着色器包。四轮配置（改 `flywheel-client.toml` 的 `enableOit` + `options.txt` 的 `improvedTransparency` + JVM -D 属性）。
+
+**第 1 轮（基线复现）**：`enableOit=true`、`improvedTransparency=false`、不加 -D。
+- 肉眼：透过红/蓝方块看玻璃/云 → 应**变亮**（复现 P2-b）
+- 日志：`oitEnter`（mainTarget=true）、`compositePipeline depthWrite=false`
+
+#### 第 1 轮实测（2026-08-10 23:42，基线复现，无 -D）
+
+配置：`enableOit=true`、`improvedTransparency=false`、不开着色器包。日志（latest.log 节选）：
+
+```
+oitEnter: target=2304x1296 mainTarget=true shaderTransparency=false depthMask=true depthFunc=0x203 cull=true oitDraws=6
+oitDraw.DEPTH_RANGE:          bv=0 fi=0 ic=396 inst=1 cull=true depthTest=LEQUAL writeMask.depth=true   (齿轮)
+oitDraw.DEPTH_RANGE:          bv=264 fi=0 ic=36 inst=1  cull=true depthTest=LEQUAL writeMask.depth=true   (方块)
+oitDraw.DEPTH_RANGE:          bv=288 fi=0 ic=36 inst=1  cull=true depthTest=LEQUAL writeMask.depth=true   (方块)
+oitDraw.GENERATE_COEFFICIENTS: （同上三组 ×2 次，4 阶段仅 3 个模式有 draw）
+oitDraw.EVALUATE:             （同上三组 ×2 次）
+compositePipeline: depthWrite=false blend=TRANSLUCENT cull=false
+```
+
+实测结论：
+
+- **`compositePipeline: depthWrite=false` 实锤**：OIT composite 委托管线确认关闭深度写入 → C1 前置条件成立
+- **`oitEnter` 无异常**：目标=主渲染目标、shaderTransparency=false（false/false 格配置）、depthMask 进入时 true、oitDraws=6（2 齿轮 + 4 方块，每帧多帧冗余调用属正常）
+- **`oitDraw.*` 几何寻址全部正确**（bv=0/264/288，与 zombie 修复后一致），**材质状态一致**（cull=true、depthTest=LEQUAL、writeMask.depth=true）→ OIT 方块自身的深度/剔除设置与"遮挡判定在 accumulate 的 LEQUAL"分析一致
+- **肉眼复现**：透过红/蓝方块看玻璃/云 → 变亮（P2-b 复现）
+
+下一步：第 2 轮加 `-Dflw.oitCompositeWriteDepth=true` 验证 C1（变亮是否消失）。
+
+**第 2 轮（C1 验证）**：同上但加 `-Dflw.oitCompositeWriteDepth=true`。
+
+#### 第 2 轮实测（2026-08-10 23:47，C1 验证，depthWrite=true）
+
+配置：`enableOit=true`、`improvedTransparency=false`、`-Dflw.oitCompositeWriteDepth=true`。
+
+日志：`compositePipeline: depthWrite=true blend=TRANSLUCENT cull=false`（参数生效实锤）。
+
+视觉（用户实测）：红方块**仍半透明**、可看穿被遮挡的砂岩（composite TRANSLUCENT blend 正确）；**玻璃/云在红方块半透明范围内消失**；垂直叠放两个红方块**中间面仍可见**（P2-d）。
+
+**结论：C1 实锤 + 发现 26.1.2 移植回归**。查证 1.21.1 官方源码 [OitFramebuffer.java](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-1.21.1-dev/common/src/backend/java/dev/engine_room/flywheel/backend/engine/indirect/OitFramebuffer.java#L183-L187)：
+
+```java
+// The composite shader writes out the closest depth to gl_FragDepth.
+// depthMask = true: OIT stuff renders on top of other transparent stuff.
+// depthMask = false: other transparent stuff renders on top of OIT stuff.
+RenderSystem.depthMask(true);
+```
+
+- 1.21.1 官方 composite = **`depthMask(true)`**：OIT 方块**写深度、挡后方其他透明物**（玻璃/云被挡 = 官方明确选择的行为，官方注释承认"不完全正确，等 Neo wavelet OIT hooks"）
+- 26.1.2 dev-aic 移植写成 `depthMask(false)`（注释"裸 GL 版继承 accumulate 的 _depthMask(false)"）→ **移植回归**：OIT 不写深度 → 玻璃/云叠上来 → 基线"变亮"（P2-b）
+- 用户第 2 轮看到的"玻璃/云消失" = **1.21.1 官方语义**（OIT 挡其他透明），非新 bug
+- depthRange/transmittance/accumulate 三阶段深度设置两版本一致（均 depthMask=false）→ **P2-d 与 composite 无关**，在 accumulate 链，另行排查
+
+**C1 修复方向确认**：composite 恢复 `depthWrite=true`（对齐 1.21.1 官方），移除此处的实验开关。
+
+**第 3 轮（C2 验证）**：`enableOit=false`、`improvedTransparency=false`、加 `-Dflw.oitOpaqueFallback=true`。
+- 日志：`oitFallbackPipeline opaqueFallback=true blend=NONE(不透明)`
+- 肉眼关键判读：
+  - OIT 方块（红/蓝/齿轮）应**完全不透明**：挡住后方一切（实心/玻璃/云都不可见）
+  - 实心方块（砂岩）在 OIT 方块前方时应能**挡住** OIT 方块（修复 false 列 P2-c）
+  - 若以上成立 → C2 实锤 + 降级策略落地；若 OIT 方块仍半透明 → 开关未命中（查日志）
+
+#### 第 3 轮实测（2026-08-10 23:56，C2 验证，opaqueFallback=true）
+
+配置：`enableOit=false`、`improvedTransparency=false`、`-Dflw.oitOpaqueFallback=true`。
+
+日志：`oitFallbackPipeline: opaqueFallback=true blend=NONE(不透明) writeMask.depth=true depthTest=LEQUAL`（参数生效实锤）。
+
+视觉（用户实测）：
+
+1. **红/蓝方块和铁齿轮完全不透明** ✓
+2. **砂岩放在红/蓝方块前面（相机侧）能正常挡住它们** ✓（false 列 P2-c 修复）
+3. 红方块呈现**红羊毛纹理的实心方块**（model = `Models.block(RED_WOOL)`，降级为不透明后的正确原貌，非纯色是预期）
+4. 方块外**看不到中间面**（P2-d 随深度正确而解决）；走进方块内部仍可见内面——因 testModelBlock **碰撞箱比 1 格小**，属测试场景设计问题，非渲染 bug
+
+**结论：C2 实锤，降级不透明化即为正确策略。**
+
+#### 第 4 轮（P2-d 复测）
+
+已在第 3 轮覆盖：降级路径方块外看不到中间面（P2-d 随 C2 解决）；OIT 开启路径的 P2-d 待 C1 修复后复测（第 2 轮实测中垂直叠放红方块中间面仍可见，但同帧 composite 深度未写，归因待定）。
+
+## 修复落地（2026-08-10）
+
+| # | 修复 | 文件 | 依据 |
+|---|---|---|---|
+| C1 | composite 深度写入恢复 `depthWrite=true` | [FlwOitPipelines.java](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-git/common/src/backend/java/dev/engine_room/flywheel/backend/compile/FlwOitPipelines.java) | 对齐 1.21.1 官方 `depthMask(true)`（第 2 轮实测）；修复 OIT 开启时玻璃/云"变亮" |
+| C2 | ORDER_INDEPENDENT 降级为完全不透明（无 blend） | [FlwPipelines.java](file:///mnt/Data/Program Files (x86)/GoblinTechMotive/Flywheel-git/common/src/backend/java/dev/engine_room/flywheel/backend/compile/FlwPipelines.java) | 第 3 轮实测实锤；修复 OIT 关闭时"混合态"伪影 + false 列 P2-c |
+
+同时：移除全部临时探针（OitProbe 工具类 + 各探针点）与实验开关（`flw.oitCompositeWriteDepth`/`flw.oitOpaqueFallback`，build.gradle.kts 已还原）；`flywheel-client.toml` 恢复 `enableOit = true` 并更新注释（降级语义：不透明）。
 
 ---
 

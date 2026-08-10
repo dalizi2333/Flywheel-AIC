@@ -139,9 +139,13 @@ public class FlwPipelines {
 		case GLINT -> new ColorTargetState(Optional.of(BlendFunction.GLINT), writeMask);
 		case CRUMBLING -> new ColorTargetState(Optional.of(new BlendFunction(SourceFactor.DST_COLOR, DestFactor.SRC_COLOR, SourceFactor.ONE, DestFactor.ZERO)), writeMask);
 		case TRANSLUCENT -> new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), writeMask);
-		// OIT 材质默认走委托路径 = 按 TRANSLUCENT 渲染（BackendConfig.oitEnabled 开启时
-		// ORDER_INDEPENDENT 不进委托路径，走 OitFramebuffer 裸 GL 四阶段）
-		case ORDER_INDEPENDENT -> new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), writeMask);
+		// OIT 材质默认走委托路径 = 降级为完全不透明（BackendConfig.oitEnabled 开启时
+		// ORDER_INDEPENDENT 不进委托路径，走 OitFramebuffer 裸 GL 四阶段）。
+		// 降级策略（2026-08-10 定调并验证）：不按 TRANSLUCENT 渲染——TRANSLUCENT blend +
+		// writeMask.depth=true 是"半透明混合+不透明深度"混合态，自身多对象排序必错、与原版
+		// translucent 无法同 pass 排序，只会产生"透过看消失/变亮"类伪影；降级为完全不透明是
+		// 可预期正确的保底（近不透明方块视觉无差异，半透明方块实心化）。见 OIT_FIRST_PLACE_BUG.md 2.3/2.4。
+		case ORDER_INDEPENDENT -> new ColorTargetState(Optional.empty(), writeMask);
 		};
 	}
 
