@@ -253,8 +253,21 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	 * pack 声明 gbuffers OIT（ranks 非空）且 translucent 程序有输出 attachment。
 	 * 单秩（mellow）与双秩（Bliss 3,3 + frontmost）均启用；rank > 3 在
 	 * {@link IrisOitInfo} 构造时拒绝（vec4[4] 数组容纳上限）。
+	 * <p>
+	 * OIT_EMBED_FIX_PLAN F2 新增两道防线：
+	 * <ul>
+	 * <li>运行期失败：{@code oitDisabled} 置位后 ORDER_INDEPENDENT 回退 solid（不透明降级），
+	 * 消除"oitDraws 卡死消失"。</li>
+	 * <li>容量前移：双 FBO 附件峰值（mainFbo=1+drawBuffers、coeffsFbo=coefficientCount）超
+	 * {@code GL_MAX_COLOR_ATTACHMENTS} 时直接 false（Bliss 双秩单 FBO 需 13，双 FBO 峰值 8，
+	 * RTX 3060 上限 8 可跑；llvmpipe 上限 8 同样可跑）——不再渲染期构造抛异常。</li>
+	 * </ul>
 	 */
 	private boolean embeddedOitEnabled() {
+		if (oitDisabled) {
+			return false;
+		}
+
 		if (!(BackendConfig.INSTANCE.oitEnabled()
 				&& (BackendConfig.INSTANCE.oitBackend() == BackendConfig.OitBackend.EMBEDDED
 						|| BackendConfig.INSTANCE.oitBackend() == BackendConfig.OitBackend.AUTO))) {
@@ -265,11 +278,21 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			return false;
 		}
 
-		if (IrisEmbedBridge.INSTANCE.getGbuffersCoeffRanks().length == 0) {
+		int[] ranks = IrisEmbedBridge.INSTANCE.getGbuffersCoeffRanks();
+
+		if (ranks.length == 0) {
 			return false;
 		}
 
-		return IrisEmbedBridge.INSTANCE.getGbuffersDrawBuffers().length != 0;
+		int[] drawBuffers = IrisEmbedBridge.INSTANCE.getGbuffersDrawBuffers();
+
+		if (drawBuffers.length == 0) {
+			return false;
+		}
+
+		// F2 容量前移：双 FBO 附件峰值超限 → 降级（不透明），不在渲染期抛异常
+		var info = new IrisOitInfo(ranks, drawBuffers, IrisEmbedBridge.INSTANCE.getGbuffersOitOverrides());
+		return info.maxFboAttachments() <= org.lwjgl.opengl.GL11.glGetInteger(GL32.GL_MAX_COLOR_ATTACHMENTS);
 	}
 
 	/**
@@ -438,7 +461,7 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			}
 
 			oitFramebuffers.prepare();
-			if (oitFramebuffers.fbo == -1) {
+			if (!oitFramebuffers.isReady()) {
 				// 无 Iris 深度纹理（resize 窗口期等）→ 本帧跳过
 				return;
 			}
@@ -456,8 +479,9 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 			oitFramebuffers.depthRange();
 			submitOitDraws(PipelineCompiler.OitMode.DEPTH_RANGE, pipeline);
-			oitFramebuffers.renderTransmittance();
-			submitOitDraws(PipelineCompiler.OitMode.GENERATE_COEFFICIENTS, pipeline);
+			if (oitFramebuffers.renderTransmittance()) {
+				submitOitDraws(PipelineCompiler.OitMode.GENERATE_COEFFICIENTS, pipeline);
+			}
 			oitFramebuffers.accumulate();
 			submitOitDraws(PipelineCompiler.OitMode.EVALUATE, pipeline);
 			oitFramebuffers.composite(target);
@@ -467,6 +491,10 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			oitDisabled = true;
 			// GL_MAX 经裸 GL 设置（绕过缓存）——GlStateTracker 恢复不到，显式复位
 			GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+			// F2：置位后强制重分流——否则已进 oitDraws 的 ORDER_INDEPENDENT 因
+			// renderOitIris 早退永久消失（oitDisabled 后 splitDraws 认 oitDisabled 回退 solid）
+			needSort = true;
+			splitDraws();
 		}
 	}
 

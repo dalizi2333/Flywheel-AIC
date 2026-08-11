@@ -48,6 +48,15 @@ public record IrisOitInfo(int[] ranks, int[] drawBuffers, List<IrisOitAccumulate
 	}
 
 	/**
+	 * 双 FBO 附件峰值（对齐 Colorwheel `ClrwlOitFramebuffers` 的双 FBO 结构）：
+	 * mainFbo = 1(depthBounds) + accumulate(drawBuffers.length)，coeffsFbo = coefficientCount()，
+	 * 取两者最大值与 {@code GL_MAX_COLOR_ATTACHMENTS} 比较。F2 容量前移判定用。
+	 */
+	public int maxFboAttachments() {
+		return Math.max(1 + drawBuffers.length, coefficientCount());
+	}
+
+	/**
 	 * 按 drawBuffer 找 override；无则按系数秩 0（缺省 accumulate 语义）。
 	 */
 	public IrisOitAccumulateOverride overrideFor(int drawBuffer) {
