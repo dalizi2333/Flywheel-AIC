@@ -89,13 +89,15 @@ class IrisShaderPatcherTest {
 
 		String out = IrisShaderPatcher.patchFragment(input);
 
-		// "tex" 不误伤 texture/texcoord/noisetex/texture2D/textureMatrix
+		// "tex" 不误伤 texture/texcoord/noisetex/textureMatrix 标识符
 		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texture(noisetex"));
 		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texcoord = texture"));
-		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texture2D"));
 		org.junit.jupiter.api.Assertions.assertTrue(out.contains("textureMatrix"));
-		// gtexture 替换
-		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texture2D(flw_diffuseTex"));
+		// 老式 texture2D 调用经 120 兼容层有意转换为 texture()（IrisShaderPatcher Replacement 表，
+		// Bliss 等 120 语法 pack 适配）——调用形式不再保留，变量标识符不受影响
+		org.junit.jupiter.api.Assertions.assertFalse(out.contains("texture2D"));
+		// gtexture 替换 + 老式调用转换
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("texture(flw_diffuseTex"));
 	}
 
 	@Test
