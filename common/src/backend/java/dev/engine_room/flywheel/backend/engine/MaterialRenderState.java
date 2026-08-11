@@ -139,6 +139,12 @@ public final class MaterialRenderState {
 			GlStateManager._enableBlend();
 			GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
 		}
+		case ORDER_INDEPENDENT -> {
+			// 不透明降级（2026-08-10 契约，Transparency.ORDER_INDEPENDENT javadoc）：非 OIT
+			// 渲染按完全不透明处理。此前本 case 缺失 = blend 状态沿用上一个 draw（状态泄漏），
+			// Iris 嵌入路径的半透明降级曾踩中；OIT 四阶段路径不走本方法（见 setupOit）。
+			GlStateManager._disableBlend();
+		}
 		}
 	}
 

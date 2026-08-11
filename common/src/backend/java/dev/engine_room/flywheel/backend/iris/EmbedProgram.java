@@ -78,8 +78,11 @@ public enum EmbedProgram {
 				case LIGHTNING -> GBUFFERS_LIGHTNING;
 				case GLINT -> GBUFFERS_GLINT;
 				case CRUMBLING -> GBUFFERS_DAMAGEDBLOCK;
-				// 嵌入点首发不做 OIT：ORDER_INDEPENDENT 并入 TRANSLUCENT（PLAN_IRIS_EMBEDDING P3 恢复）
-				case TRANSLUCENT, ORDER_INDEPENDENT -> GBUFFERS_TRANSLUCENT;
+				case TRANSLUCENT -> GBUFFERS_TRANSLUCENT;
+				// 不透明降级（2026-08-10 契约）：本映射只在嵌入 OIT 未启用时可达到
+				// （启用时 ORDER_INDEPENDENT 走 submitOitDraws，显式用 GBUFFERS_TRANSLUCENT
+				// OIT 变体），故按 solid program 处理，与原生委托路径降级一致
+				case ORDER_INDEPENDENT -> GBUFFERS;
 			};
 		} else {
 			return switch (transparency) {
@@ -87,7 +90,9 @@ public enum EmbedProgram {
 				case ADDITIVE -> SHADOW_ADDITIVE;
 				case LIGHTNING -> SHADOW_LIGHTNING;
 				case GLINT -> SHADOW_GLINT;
-				case TRANSLUCENT, ORDER_INDEPENDENT -> SHADOW_TRANSLUCENT;
+				case TRANSLUCENT -> SHADOW_TRANSLUCENT;
+				// 不透明降级同主 pass（ORDER_INDEPENDENT 随 solid 进 shadow SOLID 相位）
+				case ORDER_INDEPENDENT -> SHADOW;
 				// 不应发生：crumbling 不进 shadow pass
 				case CRUMBLING -> SHADOW;
 			};

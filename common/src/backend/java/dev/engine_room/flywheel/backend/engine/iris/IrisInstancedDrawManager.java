@@ -78,7 +78,9 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	private final List<IrisDraw> solidDraws = new ArrayList<>();
 	private final List<IrisDraw> translucentDraws = new ArrayList<>();
 	/**
-	 * P3：ORDER_INDEPENDENT 材质分流（嵌入 OIT 启用时走四阶段，否则并入 translucent）。
+	 * P3：ORDER_INDEPENDENT 材质分流（嵌入 OIT 启用时走四阶段；未启用时降级为
+	 * 完全不透明并入 solid——2026-08-10 定调，与原生委托路径契约一致，见
+	 * {@link dev.engine_room.flywheel.api.material.Transparency#ORDER_INDEPENDENT}）。
 	 */
 	private final List<IrisDraw> oitDraws = new ArrayList<>();
 	private boolean needSort;
@@ -210,7 +212,8 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	/**
 	 * 半透明提交（S6：RenderLevelStageEvent.AfterTranslucentFeatures 时机——
 	 * translucent 地形之前，与 Colorwheel 的 translucentTerrain 注入位置语义一致）。
-	 * <p>P3：ORDER_INDEPENDENT 材质在嵌入 OIT 启用时走四阶段（renderOitIris）。
+	 * <p>P3：ORDER_INDEPENDENT 材质在嵌入 OIT 启用时走四阶段（renderOitIris）；
+	 * 未启用时降级为完全不透明，已随 solid 在主 pass 渲染（不进本方法）。
 	 */
 	public void renderTranslucent() {
 		if (!translucentDraws.isEmpty()) {
@@ -235,9 +238,11 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 			if (transparency == Transparency.ORDER_INDEPENDENT && oit) {
 				oitDraws.add(draw);
-			} else if (transparency == Transparency.TRANSLUCENT || transparency == Transparency.ORDER_INDEPENDENT) {
+			} else if (transparency == Transparency.TRANSLUCENT) {
 				translucentDraws.add(draw);
 			} else {
+				// ORDER_INDEPENDENT（嵌入 OIT 未启用）走到这里：降级为完全不透明随 solid
+				// 渲染（2026-08-10 契约：TRANSLUCENT 混合态排序必错，不透明是可预期正确的保底）
 				solidDraws.add(draw);
 			}
 		}
