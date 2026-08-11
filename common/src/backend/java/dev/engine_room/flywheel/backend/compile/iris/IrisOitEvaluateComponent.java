@@ -69,19 +69,25 @@ public class IrisOitEvaluateComponent implements SourceComponent {
 			}
 
 			if (override.isFrontmost()) {
-				// frontmost：颜色直接按深度透射率缩放（Bliss colortex11/14，RGBA16）
+				// frontmost：颜色直接按深度透射率缩放（Bliss colortex11/14，RGBA16）。
+				// 保持读 pack 输出原样（含其 alpha），不动 alpha——Bliss frontmost 语义未动。
 				sb.append("    ").append(outName).append(" *= depth_transmittance;\n");
 			} else {
 				int coeffId = override.coefficientId();
 				int rank = ranks[coeffId];
 
+				// 系数秩目标：alpha 权威来源用 flw_vertexColor.a（OIT 材质语义 = 实例色 alpha），
+				// 不读 pack 输出 alpha——mellow 的 clrwl_gbuffers 只乘 rgb 丢 vertexColor.a，
+				// 读 pack alpha 会恒 1 导致全不透明（OIT_EMBED_FIX_PLAN 2026-08-12 验收，方案 A）。
+				// 预乘因子必须与写入 .a 的 alpha 一致（composite 的 rgb/a 归一化依赖此）。
 				sb.append("    {\n");
-				sb.append("        float transmittance").append(drawBuffer).append(" = 1. - ").append(outName).append(".a;\n");
+				sb.append("        float transmittance").append(drawBuffer).append(" = 1. - flw_vertexColor.a;\n");
 				sb.append("        float depth").append(drawBuffer).append(" = flw_depth;\n");
 				// Don't do the depth adjustment if this fragment is opaque.
 				sb.append("        if (transmittance").append(drawBuffer).append(" > 1e-5) { depth").append(drawBuffer).append(" -= depth_adjustment; }\n");
 				sb.append("        float corrected").append(drawBuffer).append(" = signal_corrected_transmittance(depth").append(drawBuffer).append(", transmittance").append(drawBuffer).append(", _flw_coefficients").append(coeffId).append(", ").append(rank).append(");\n");
-				sb.append("        ").append(outName).append(".rgb *= ").append(outName).append(".a;\n");
+				sb.append("        ").append(outName).append(".rgb *= flw_vertexColor.a;\n");
+				sb.append("        ").append(outName).append(".a = flw_vertexColor.a;\n");
 				sb.append("        ").append(outName).append(" *= corrected").append(drawBuffer).append(";\n");
 				sb.append("    }\n");
 			}

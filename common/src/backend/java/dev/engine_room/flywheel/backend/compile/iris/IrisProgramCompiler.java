@@ -152,7 +152,7 @@ public class IrisProgramCompiler {
 	private SourceComponent oitPostShader(IrisShaderKey key, java.util.Map<Integer, String> packOutputs) {
 		return switch (key.oit()) {
 			case DEPTH_RANGE -> new IrisOitDepthRangeComponent();
-			case GENERATE_COEFFICIENTS -> new IrisOitCollectComponent(key.oitInfo(), packOutputs);
+			case GENERATE_COEFFICIENTS -> new IrisOitCollectComponent(key.oitInfo());
 			case EVALUATE -> new IrisOitEvaluateComponent(key.oitInfo(), packOutputs);
 			case OFF -> new SourceComponent() {
 				@Override
