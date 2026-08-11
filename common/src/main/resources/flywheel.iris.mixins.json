@@ -7,7 +7,6 @@
   "client": [
     "IrisRenderingPipelineMixin",
     "ProgramSetMixin",
-    "ProgramSourceMixin",
     "ShaderPackMixin",
     "ShaderPackSourceNamesMixin",
     "ShadowRenderTargetsMixin",

@@ -23,12 +23,15 @@ public interface BackendConfig {
 	 *
 	 * <ul>
 	 * <li>{@link #AUTO}（默认）：按运行环境自动选择——无 Iris 用 NATIVE，Iris+shaderpack 用 EMBEDDED。</li>
-	 * <li>{@link #NATIVE}：强制 Flywheel 原生 OitFramebuffer（无 Iris 环境）。</li>
+	 * <li>{@link #NATIVE}：强制 Flywheel 原生 OitFramebuffer。Iris+shaderpack 下嵌入点
+	 * 侧不启用，ORDER_INDEPENDENT 材质降级为完全不透明（"选了原生却无 OIT"是显式选择
+	 * 的语义，非缺陷）。</li>
 	 * <li>{@link #EMBEDDED}：强制嵌入点 OIT（Iris + 兼容 shaderpack 环境）。P3 实装：
 	 * 嵌入点 OIT 四阶段（IrisOitFramebuffers，mellow 单秩 4 层 + Bliss 双秩扩展）；
-	 * pack 不支持（未声明 oit/双秩）时嵌入点侧不启用，ORDER_INDEPENDENT 材质降级为
-	 * 完全不透明（与 {@link #oitEnabled()} 关闭时的契约一致）。</li>
+	 * pack 未声明 oit 时嵌入点侧不启用，ORDER_INDEPENDENT 材质降级为完全不透明
+	 * （与 {@link #oitEnabled()} 关闭时的契约一致）；无 Iris 时本项被原生路径忽略。</li>
 	 * </ul>
+	 * <p>三态均只控制 OIT 路径，非 OIT 渲染不受影响。</p>
 	 *
 	 * @return 当前 OIT 后端选择。
 	 */
