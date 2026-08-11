@@ -124,6 +124,22 @@ class IrisShaderPatcherTest {
 	}
 
 	@Test
+	void convertsAssignedVaryingWithCompoundAssignment() {
+		// W5：复合赋值（+=）同样是给 varying 赋值 → 转普通全局而非只读 in
+		// （否则对只读 in 赋值 GLSL 编译错误，link 失败）。
+		// 声明须独占一行（VARYING_DECL 是行锚定正则），赋值在同源其他位置。
+		String fragment = """
+				varying vec2 texCoord;
+				void main() { texCoord += vec2(1.0); gl_FragData[0] = vec4(1.0); }
+				""";
+
+		String out = IrisShaderPatcher.patchFragment(fragment);
+
+		org.junit.jupiter.api.Assertions.assertTrue(out.contains("vec2 texCoord;"));
+		org.junit.jupiter.api.Assertions.assertFalse(out.contains("in vec2 texCoord;"));
+	}
+
+	@Test
 	void deletesEntityColorDeclaration() {
 		String input = """
 				uniform vec4 entityColor;

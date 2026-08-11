@@ -434,10 +434,11 @@ public final class IrisShaderPatcher {
 	}
 
 	/**
-	 * 源中是否存在对该变量的赋值（含分量赋值 .st/.xy，排除 ==/>=/<=/!= 比较）。
+	 * 源中是否存在对该变量的赋值（含分量赋值 .st/.xy 与复合赋值 +=/-=/*=/=，
+	 * 排除 ==/>=/<=/!= 比较）。
 	 */
 	private static boolean isAssigned(String source, String name) {
-		var pattern = Pattern.compile("\\b" + Pattern.quote(name) + "\\b(?:\\.[A-Za-z0-9]+)?\\s*=(?![=<>!])");
+		var pattern = Pattern.compile("\\b" + Pattern.quote(name) + "\\b(?:\\.[A-Za-z0-9]+)?\\s*[+\\-*/]?=(?![=<>!])");
 		return pattern.matcher(source)
 				.find();
 	}
