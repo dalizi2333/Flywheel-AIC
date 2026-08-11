@@ -16,7 +16,7 @@ Flywheel-AIC 临时分支首个 Alpha 版本（MC 26.1.2 / NeoForge 26.1.2.53-be
   - C7 shader 加载：`#include` → `#moj_import`，委托 `GlslPreprocessor`
   - C8 程序编译：委托 `precompilePipeline`
   - C9 Instancing 后端：RenderPipeline/RenderPass 绘制链路（顶点/texel buffer/实例化 drawIndexed）
-  - C10 OIT 接回：OitFramebuffer 裸 GL 四阶段 + composite 全屏 quad 委托 RenderPipeline；默认 `enableOit=false` 时 ORDER_INDEPENDENT 按 TRANSLUCENT 走委托路径（API 契约允许）
+  - C10 OIT 接回：OitFramebuffer 裸 GL 四阶段 + composite 全屏 quad 委托 RenderPipeline；默认 `enableOit=false` 时 ORDER_INDEPENDENT 降级为完全不透明走委托路径（2026-08-10 定调，API 契约已同步修订）
   - C11 LevelAttached → NeoForge `AttachmentHolder`
   - C12 渲染调度：`uploadTiming` 配置项（默认 AFTER_OPAQUE 等价 dev-aic 基线）
   - C14 光照方向：常量复制自 MC `Lighting`（DIFFUSE/NETHER 变体按维度分支）
@@ -31,6 +31,10 @@ Flywheel-AIC 临时分支首个 Alpha 版本（MC 26.1.2 / NeoForge 26.1.2.53-be
 - 齿轮光照/视角：26.1.2 BLOCK 顶点格式补 NORMAL、最终投影捕获
 - runClient 黑屏 + InternalVertex 崩溃：顶点格式 padding + 程序延迟重建
 - 物品模型紫黑立方体、OIT 撕裂（glFinish 同步）、MeshPool 空 draws 崩溃等
+- OIT 裸 GL 路径 VAO zombie buffer：三个 GlVertexArray 实现去除 handle 值缓存重绑短路（MeshPool 扩容同名 handle 回收致陈旧顶点，首个 OIT 方块不可见/拆除后网格串扰）
+- OIT composite 深度写入恢复（depthMask(true) 对齐官方）：OIT 方块正确遮挡后方原版透明物
+- OIT 关闭降级语义：ORDER_INDEPENDENT 按完全不透明委托（原 TRANSLUCENT 混合态排序伪影废弃，2026-08-10 定调）
+- fabulous（improvedTransparency:true）下 composite 后 OIT 深度拷回主目标：修复透过铁齿轮看到玻璃/云
 
 ### 工程
 

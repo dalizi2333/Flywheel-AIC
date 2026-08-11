@@ -8,10 +8,11 @@ public interface BackendConfig {
 	/**
 	 * 是否启用真 OIT（ORDER_INDEPENDENT 材质的裸 GL 四阶段渲染）。
 	 *
-	 * <p>默认 {@code false}（不支持 OIT）：ORDER_INDEPENDENT 材质按 TRANSLUCENT
-	 * 走 RenderPipeline 委托路径（零额外 GPU 开销，无撕裂/同步问题；复杂透明场景
-	 * 可能出现排序 artifact，API 契约允许）。OIT 实现（OitFramebuffer 四阶段）
-	 * 保留，配置开启时恢复真 OIT。</p>
+	 * <p>默认 {@code false}（不支持 OIT）：ORDER_INDEPENDENT 材质降级为完全不透明，
+	 * 走 RenderPipeline 委托路径（零额外 GPU 开销，无撕裂/同步问题；2026-08-10 定调：
+	 * TRANSLUCENT 混合态排序必错且伪影重现，故按不透明渲染，契约见
+	 * {@link dev.engine_room.flywheel.api.material.Transparency#ORDER_INDEPENDENT}）。
+	 * OIT 实现（OitFramebuffer 四阶段）保留，配置开启时恢复真 OIT。</p>
 	 *
 	 * @return 当前 OIT 支持开关。
 	 */

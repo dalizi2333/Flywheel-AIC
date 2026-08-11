@@ -18,11 +18,6 @@ public class GlVertexArrayDSA extends GlVertexArray {
 	private final BitSet attributeEnabled = new BitSet(MAX_ATTRIBS);
 	private final VertexAttribute[] attributes = new VertexAttribute[MAX_ATTRIBS];
 	private final int[] attributeBindings = Util.make(new int[MAX_ATTRIBS], a -> Arrays.fill(a, -1));
-	private final int[] bindingBuffers = new int[MAX_ATTRIB_BINDINGS];
-	private final long[] bindingOffsets = new long[MAX_ATTRIB_BINDINGS];
-	private final int[] bindingStrides = new int[MAX_ATTRIB_BINDINGS];
-
-	private int elementBufferBinding = 0;
 
 	public GlVertexArrayDSA() {
 		handle(GL45C.glCreateVertexArrays());
@@ -30,12 +25,10 @@ public class GlVertexArrayDSA extends GlVertexArray {
 
 	@Override
 	public void bindVertexBuffer(final int bindingIndex, final int vbo, final long offset, final int stride) {
-		if (bindingBuffers[bindingIndex] != vbo || bindingOffsets[bindingIndex] != offset || bindingStrides[bindingIndex] != stride) {
-			GL45C.glVertexArrayVertexBuffer(handle(), bindingIndex, vbo, offset, stride);
-			bindingBuffers[bindingIndex] = vbo;
-			bindingOffsets[bindingIndex] = offset;
-			bindingStrides[bindingIndex] = stride;
-		}
+		// 26.1.2 OIT zombie 修复：必须无条件重绑——MeshPool 重建 GpuBuffer 时旧 handle 被删除
+		// 并被 GL 回收复用同名，按 handle 值缓存跳过会让 VAO 永远引用已删除的旧 buffer
+		// （zombie），绘制陈旧顶点数据（OIT 方块不可见/"齿化"根因）。
+		GL45C.glVertexArrayVertexBuffer(handle(), bindingIndex, vbo, offset, stride);
 	}
 
 	@Override
@@ -71,10 +64,8 @@ public class GlVertexArrayDSA extends GlVertexArray {
 
 	@Override
 	public void setElementBuffer(int ebo) {
-		if (elementBufferBinding != ebo) {
-			GL45C.glVertexArrayElementBuffer(handle(), ebo);
-			elementBufferBinding = ebo;
-		}
+		// 同 bindVertexBuffer：同名 handle 回收时缓存短路会残留 zombie EBO 绑定
+		GL45C.glVertexArrayElementBuffer(handle(), ebo);
 	}
 
 	private static boolean isSupported() {

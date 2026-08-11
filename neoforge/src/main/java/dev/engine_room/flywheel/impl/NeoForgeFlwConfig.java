@@ -131,7 +131,7 @@ public class NeoForgeFlwConfig implements FlwConfig {
 			uploadTiming = builder.comment("When instance data is uploaded. AFTER_OPAQUE = upload+draw together in AfterOpaqueFeatures (default, avoids ~4% fps drop). FRAME_START = upload before frame.execute (C12, uploads instance data early).")
 					.defineEnum("uploadTiming", BackendConfig.UploadTiming.AFTER_OPAQUE);
 
-			enableOit = builder.comment("Whether to render ORDER_INDEPENDENT materials with true OIT (raw GL four-pass pipeline). Default false: they are rendered as TRANSLUCENT through the delegated RenderPipeline path (zero extra GPU cost; sorting artifacts possible for complex transparency, API contract permits). True OIT has a ~0.5ms full-screen GPU cost and requires frame sync (tearing) on this branch.")
+			enableOit = builder.comment("Whether to render ORDER_INDEPENDENT materials with true OIT (raw GL four-pass pipeline). Default false: they are rendered as fully opaque through the delegated RenderPipeline path (zero extra GPU cost; opaque fallback is the sanctioned degrade strategy per the 2026-08-10 decision and the Transparency.ORDER_INDEPENDENT contract). True OIT has a ~0.5ms full-screen GPU cost and requires frame sync (tearing) on this branch.")
 					.define("enableOit", false);
 
 			oitBackend = builder.comment("Which OIT backend to use when enableOit is true. AUTO = pick by environment (no Iris: NATIVE; Iris + compatible shaderpack: EMBEDDED). NATIVE = Flywheel's own OitFramebuffer. EMBEDDED = embedded-point OIT (P3: IrisOitFramebuffers four-pass, mellow single-rank 4-layer; packs without oit declaration or dual-rank are skipped, ORDER_INDEPENDENT renders as TRANSLUCENT). Only takes effect when enableOit is true.")

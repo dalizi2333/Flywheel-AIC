@@ -88,10 +88,12 @@ public final class FlwOitPipelines {
 				// final color = (1 - transmittance_total) * sum(...) / sum(...) + color_dst * transmittance_total
 				// alpha 输出 (1 - transmittance_total)（fabulous blit shader 消费）——与裸 GL composite 一致
 				.withColorTargetState(new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT), ColorTargetState.WRITE_ALL))
-				// 与裸 GL composite 等价：depth test ALWAYS 通过，但 depthMask=false 不写深度
-				// （裸 GL 版继承 accumulate 的 _depthMask(false)）——后续透明内容叠在 OIT 之上；
-				// shader 的 gl_FragDepth 写入被掩码屏蔽
-				.withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+				// 深度写入 = true（对齐 1.21.1 官方 OitFramebuffer.composite 的 depthMask(true)）：
+				// composite shader 输出最浅片元深度到 gl_FragDepth，OIT 方块挡住后方 MC translucent
+				// （玻璃/云被 OIT 挡住是官方明确选择的语义；移植时误写 false 导致玻璃/云叠上来变亮，
+				// runClient 实测复现后恢复，见 README「C10 OIT 说明」2026-08-10 节）。depth test ALWAYS（有 OIT 片元的像素才
+				// 有 discard 守卫，无条件写深度不会破坏已有 opaque 深度——shader 用 gl_FragDepth 覆盖）。
+				.withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, true))
 				.build();
 
 		RenderSystem.getDevice().precompilePipeline(pipeline, shaderSource);

@@ -120,7 +120,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	private boolean crumblingDisabled;
 
 	/**
-	 * C12: upload 阶段产出的本帧材质块 slice，供 draw 阶段（FrameGraph executes）使用。
+	 * C12: upload 阶段产出的本帧材质块 slice（与 {@link #draws} 对齐），供 draw 阶段（FrameGraph executes）使用。
 	 */
 	@Nullable
 	private GpuBufferSlice[] materialSlices;
@@ -217,8 +217,13 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		// UBO 上传必须在 createRenderPass 之前（MC 禁止 pass 内 writeToBuffer）
 		var uboSlices = Uniforms.uploadAll(encoder);
 
-		// 绘制目标：等价基线（shader transparency 开启时绘制到 item entity 合成目标，否则主目标）
-		RenderTarget target = DrawManager.renderTargetForFrame();
+		// 委托路径单 pass 画主目标（Q4，2026-08-11）：不透明与半透明材质同目标同深度体系，
+		// 与非 fabulous 同构——Flywheel 深度直写 main，MC 随后 copyDepthFrom(main→
+		// translucent/itemEntity/particles 三目标) 散播深度，玻璃等 translucent 的深度测试
+		// 消费 Flywheel 深度；云/天气层无深度拷贝，遮挡靠合成链 transparency.fsh 的逐像素
+		// 深度排序混合（main 为 layer[0] α=1 不透明背景），半透明材质画 main 的混合结果
+		// 作为背景被保留。（Q2/Q3 的 itemEntity 目标 + 前置/后置深度拷贝因此整体删除。）
+		var target = Minecraft.getInstance().getMainRenderTarget();
 
 		try (RenderPass pass = encoder.createRenderPass(
 						() -> "Flywheel instancing",
@@ -243,7 +248,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		}
 
 		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
-		renderOitDraws(target, uboSlices);
+		renderOitDraws(DrawManager.renderTargetForFrame(), uboSlices);
 	}
 	
 	@Override
@@ -277,11 +282,14 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 					draws.add(draw);
 				}
 			}
-		
+			
 			needSort = false;
 		}
 		
 		if (allDraws.isEmpty()) {
+			// 清空暂存字段：draw() 阶段以 null 检查跳过，避免用上帧 stale slices 建空 pass
+			this.materialSlices = null;
+			this.uboSlices = null;
 			return;
 		}
 		
@@ -319,11 +327,15 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 		var encoder = RenderSystem.getDevice()
 				.createCommandEncoder();
 
+		// 委托路径单 pass 画主目标（Q4，2026-08-11）：同 render() 入口（见其注释）。
+		// 上层传入的 target 仅保留给 OIT 段使用（fabulous=itemEntity 合成目标）。
+		var mainTarget = Minecraft.getInstance().getMainRenderTarget();
+
 		try (RenderPass pass = encoder.createRenderPass(
 				() -> "Flywheel instancing",
-				target.getColorTextureView(),
+				mainTarget.getColorTextureView(),
 				OptionalInt.empty(),
-				target.getDepthTextureView(),
+				mainTarget.getDepthTextureView(),
 				OptionalDouble.empty())) {
 			RenderSystem.bindDefaultUniforms(pass);
 			Uniforms.bindToPass(pass, uboSlices);
@@ -341,7 +353,8 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 			}
 		}
 
-		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）
+		// C10: OIT 四阶段在非 OIT RenderPass 之后执行（裸 GL 段，含状态恢复与降级）。
+		// target 透传上层参数（当前调用方 EngineImpl 传 renderTargetForFrame，fabulous=itemEntity）。
 		renderOitDraws(target, uboSlices);
 	}
 	
@@ -384,7 +397,8 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
 	 * 异常残留 GL_MAX 会跨帧污染 MC 透明渲染。
 	 * 降级：OIT 段异常仅置 oitDisabled 跳过 OIT（打一次 ERROR），不触发整后端 fallback。
 	 *
-	 * @param target 本帧绘制目标（与 RenderPass 入口一致，OIT composite 回主目标后恢复）
+	 * @param target 本帧 OIT 段绘制目标（renderTargetForFrame：fabulous=itemEntity 合成目标，
+	 * 否则主目标；委托 RenderPass 固定画主目标，两者 fabulous 下不同）。OIT composite 回主目标后恢复。
 	 */
 	private void renderOitDraws(RenderTarget target, GpuBufferSlice[] uboSlices) {
 		if (oitDraws.isEmpty() || oitDisabled) {

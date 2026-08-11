@@ -241,6 +241,16 @@ public class OitFramebuffer {
 			pass.setViewport(0, 0, compositeTarget.width, compositeTarget.height);
 			pass.draw(0, 3);
 		}
+
+		// Q1 修复（2026-08-10）：fabulous（improvedTransparency）开启时 OIT composite 写到
+		// itemEntity 合成目标，其深度缓冲含 OIT 最浅片元深度；但后续 MC translucent pass
+		// （玻璃/云）画主渲染目标、深度测试找不到 OIT 深度 → 透过 OIT 方块可见。
+		// 把合成目标深度拷回主目标，让主目标透射 pass 的深度测试能找到 OIT 遮挡。
+		// （等价于 MC 原生 translucent/itemEntity 目标的 copyDepthFrom 反向——后者把主目标
+		// opaque 深度灌给分目标，这里把 OIT 深度还回主目标。）
+		if (Minecraft.useShaderTransparency() && compositeTarget != Minecraft.getInstance().getMainRenderTarget()) {
+			Minecraft.getInstance().getMainRenderTarget().copyDepthFrom(compositeTarget);
+		}
 	}
 
 	/**
