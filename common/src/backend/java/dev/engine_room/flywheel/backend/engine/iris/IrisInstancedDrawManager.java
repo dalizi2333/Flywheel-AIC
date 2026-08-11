@@ -302,8 +302,16 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		}
 
 		// F2 容量前移：双 FBO 附件峰值超限 → 降级（不透明），不在渲染期抛异常
-		var info = new IrisOitInfo(ranks, drawBuffers, IrisEmbedBridge.INSTANCE.getGbuffersOitOverrides());
-		return info.maxFboAttachments() <= org.lwjgl.opengl.GL11.glGetInteger(GL32.GL_MAX_COLOR_ATTACHMENTS);
+		try {
+			var info = new IrisOitInfo(ranks, drawBuffers, IrisEmbedBridge.INSTANCE.getGbuffersOitOverrides());
+			return info.maxFboAttachments() <= org.lwjgl.opengl.GL11.glGetInteger(GL32.GL_MAX_COLOR_ATTACHMENTS);
+		} catch (IllegalArgumentException e) {
+			// W2：pack 声明非法 rank（如 ranks=4）→ 记日志并禁用 OIT，不抛异常——
+			// 否则 EngineImpl catch → triggerFallback → allChanged → 下帧再抛，逐帧重载刷屏
+			FlwBackend.LOGGER.warn("Invalid OIT coefficientRanks, OIT disabled", e);
+			oitDisabled = true;
+			return false;
+		}
 	}
 
 	/**

@@ -1,6 +1,11 @@
 package dev.engine_room.flywheel.backend.compile.iris;
 
+import java.util.ArrayList;
 import java.util.List;
+
+import org.slf4j.Logger;
+
+import com.mojang.logging.LogUtils;
 
 import dev.engine_room.flywheel.backend.engine.iris.IrisOitAccumulateOverride;
 
@@ -17,11 +22,37 @@ import dev.engine_room.flywheel.backend.engine.iris.IrisOitAccumulateOverride;
  */
 public record IrisOitInfo(int[] ranks, int[] drawBuffers, List<IrisOitAccumulateOverride> overrides) {
 
+	private static final Logger LOGGER = LogUtils.getLogger();
+
 	public IrisOitInfo {
 		for (int rank : ranks) {
 			if (rank < 1 || rank > 3) {
 				throw new IllegalArgumentException("Unsupported OIT rank: " + rank + " (P3 支持 rank 1-3，vec4[4] 数组容纳)");
 			}
+		}
+
+		// W4：override 的系数秩下标越界（>= ranks.length）→ 记日志丢弃。
+		// 否则 IrisOitEvaluateComponent 的 ranks[coeffId] AIOOBE 绕过 per-key 负缓存，
+		// 整包 OIT 被 oitDisabled 一刀切；越界 override 本就是 pack 声明错误。
+		boolean hasInvalid = false;
+		for (IrisOitAccumulateOverride override : overrides) {
+			if (!override.isFrontmost() && override.coefficientId() >= ranks.length) {
+				hasInvalid = true;
+				break;
+			}
+		}
+
+		if (hasInvalid) {
+			var filtered = new ArrayList<IrisOitAccumulateOverride>(overrides.size());
+			for (IrisOitAccumulateOverride override : overrides) {
+				if (!override.isFrontmost() && override.coefficientId() >= ranks.length) {
+					LOGGER.warn("Invalid OIT override for drawBuffer {}: coefficientId {} >= rank count {}, dropped",
+							override.drawBuffer(), override.coefficientId(), ranks.length);
+					continue;
+				}
+				filtered.add(override);
+			}
+			overrides = List.copyOf(filtered);
 		}
 
 		// 引用防篡改：record 组件数组默认直通，调用方修改会破坏 key 不变性

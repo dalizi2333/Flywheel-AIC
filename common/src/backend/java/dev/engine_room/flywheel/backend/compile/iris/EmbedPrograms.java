@@ -74,7 +74,16 @@ public class EmbedPrograms {
 				return null;
 			}
 
-			var source = compiler.compile(key);
+			IrisProgramCompiler.EmbeddedSources source;
+			try {
+				source = compiler.compile(key);
+			} catch (RuntimeException e) {
+				// W4：编译期异常（malformed pack 的越界 ranks、缺失输出等）纳入负缓存——
+				// 否则 renderIris 外层 catch 每帧重试编译 + 重复日志，或整包 OIT 被一刀切
+				LOGGER.error("Failed to compile Iris embedding program {}", key, e);
+				brokenShaders.add(key);
+				return null;
+			}
 
 			if (source == null) {
 				return null;
