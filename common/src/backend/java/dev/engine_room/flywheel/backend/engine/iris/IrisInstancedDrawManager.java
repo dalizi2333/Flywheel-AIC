@@ -672,6 +672,13 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 	@Override
 	public void delete() {
+		// W3：退世界/切后端（引擎销毁）时 Iris pipeline 可能仍存活、不触发
+		// onIrisPipelineDestroy——programCache 的 GL 程序必须在此显式释放，否则反复
+		// 进出世界累积泄漏
+		if (programCache != null) {
+			programCache.delete();
+			programCache = null;
+		}
 		deleteFramebuffers();
 		deleteOitResources();
 		meshPool.delete();
