@@ -14,6 +14,7 @@ import dev.engine_room.flywheel.backend.compile.PipelineCompiler;
 import dev.engine_room.flywheel.backend.gl.GlCompat;
 import dev.engine_room.flywheel.backend.glsl.GlslVersion;
 import dev.engine_room.flywheel.backend.glsl.ShaderSources;
+import dev.engine_room.flywheel.backend.glsl.SourceComponent;
 import dev.engine_room.flywheel.backend.iris.EmbedProgram;
 import dev.engine_room.flywheel.backend.iris.IrisEmbedBridge;
 import dev.engine_room.flywheel.backend.iris.IrisVertex;
@@ -69,7 +70,11 @@ public class IrisProgramCompiler {
 		}
 
 		var patchedVertex = IrisShaderPatcher.patchVertex(packVertex);
-		var patchedFragment = IrisShaderPatcher.patchFragment(packFragment);
+		// F3：DEPTH_RANGE/GENERATE_COEFFICIENTS 变体把 pack 输出降级为普通全局
+		// （防与 OIT 变体自带 out 位置冲突）；EVALUATE/OFF 保留 pack out。
+		boolean customOutputs = key.oit() == PipelineCompiler.OitMode.DEPTH_RANGE
+				|| key.oit() == PipelineCompiler.OitMode.GENERATE_COEFFICIENTS;
+		var patchedFragment = IrisShaderPatcher.patchFragment(packFragment, customOutputs);
 
 		var vertex = compileVertex(key, patchedVertex);
 		var fragment = compileFragment(key, patchedFragment);
@@ -105,7 +110,7 @@ public class IrisProgramCompiler {
 		return compilation.source();
 	}
 
-	private String compileFragment(IrisShaderKey key, String patchedPack) {
+	private String compileFragment(IrisShaderKey key, IrisShaderPatcher.PatchedFragment patchedPack) {
 		var material = key.material();
 		var shaders = material.shaders();
 
@@ -123,21 +128,49 @@ public class IrisProgramCompiler {
 		if (key.oit() != PipelineCompiler.OitMode.OFF) {
 			// P3：OIT 变体补注透射率小波函数（iris/wavelet.glsl——AIC 版 rank 参数化：
 			// sampler2DArray 系数支持双秩，内联 linear_depth/tented_blue_noise 防 pack
-			// 同名冲突）；收集/评估函数按 pack 配置（ranks/drawBuffers/overrides）生成。
+			// 同名冲突）；_clrwl_post_shader 定义按 pack 配置（ranks/drawBuffers/overrides）
+			// 在 main 之后生成（见下方 getOitPostShader）。
 			compilation.appendComponent(sources.get(IRIS_WAVELET_GLSL));
-			if (key.oit() == PipelineCompiler.OitMode.GENERATE_COEFFICIENTS) {
-				compilation.appendComponent(new IrisOitCollectComponent(key.oitInfo()));
-			} else if (key.oit() == PipelineCompiler.OitMode.EVALUATE) {
-				compilation.appendComponent(new IrisOitEvaluateComponent(key.oitInfo()));
-			}
 		}
-		compilation.appendComponent(new IrisShaderComponent(key.program().programName() + ".fsh", patchedPack));
+		compilation.appendComponent(new IrisShaderComponent(key.program().programName() + ".fsh", patchedPack.code()));
 		// main.frag 的 import 显式前置（同 vertex；common.frag 自带 packed_material import）
 		compilation.appendComponent(sources.get(ResourceUtil.rl("internal/iris/common.frag")));
 		compilation.appendComponent(sources.get(INSTANCING_LIGHT_GLSL));
 		compilation.appendComponent(sources.get(INSTANCING_MAIN_FRAG));
+		// F3：_clrwl_post_shader 定义追加在 main 之后（对齐 Colorwheel——其读取/改写 pack
+		// 输出，须待 pack 声明在前）。非 OIT 变体注入 no-op。
+		compilation.appendComponent(oitPostShader(key, patchedPack.outputs()));
 
 		return compilation.source();
+	}
+
+	/**
+	 * F3：按 OIT 模式生成 {@code _clrwl_post_shader} 定义组件（追加在 main 之后）。
+	 * DEPTH_RANGE 写 _flw_depthRange_out；GENERATE_COEFFICIENTS 收集系数；
+	 * EVALUATE 原地改写 pack 输出；OFF 注入 no-op（iris_compat.frag 恒调用）。
+	 */
+	private SourceComponent oitPostShader(IrisShaderKey key, java.util.Map<Integer, String> packOutputs) {
+		return switch (key.oit()) {
+			case DEPTH_RANGE -> new IrisOitDepthRangeComponent();
+			case GENERATE_COEFFICIENTS -> new IrisOitCollectComponent(key.oitInfo(), packOutputs);
+			case EVALUATE -> new IrisOitEvaluateComponent(key.oitInfo(), packOutputs);
+			case OFF -> new SourceComponent() {
+				@Override
+				public java.util.Collection<? extends SourceComponent> included() {
+					return java.util.List.of();
+				}
+
+				@Override
+				public String source() {
+					return "void _clrwl_post_shader() {}\n";
+				}
+
+				@Override
+				public String name() {
+					return "flywheel:iris_noop_post_shader";
+				}
+			};
+		};
 	}
 
 	private void setupCommon(Compilation compilation, IrisShaderKey key) {

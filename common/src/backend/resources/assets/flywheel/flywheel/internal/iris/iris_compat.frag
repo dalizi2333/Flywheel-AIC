@@ -16,9 +16,15 @@ vec4 clrwl_vertexMidMesh;
 // pack 的 main 经 patcher 改名；前向声明供 _clrwl_main 调用（定义拼接在后方）
 void _clrwl_shader_main();
 
+// OIT_EMBED_FIX_PLAN F3：OIT 后置钩子（对齐 Colorwheel `_clrwl_post_shader`）。
+// 定义由编译链在 main 之后按 OIT 模式注入：DEPTH_RANGE 写 _flw_depthRange_out、
+// GENERATE_COEFFICIENTS 收集系数、EVALUATE 原地改写 pack 输出；非 OIT 变体注入 no-op。
+void _clrwl_post_shader();
+
 void _clrwl_main()
 {
     _clrwl_shader_main();
+    _clrwl_post_shader();
 }
 
 // 材质雾过滤：AIC 用 UberShaderComponent 按材质生成 switch（flw_fogFilter）；

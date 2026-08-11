@@ -143,4 +143,123 @@ class IrisShaderPatcherTest {
 		String out = IrisShaderPatcher.patchVertex(input);
 		org.junit.jupiter.api.Assertions.assertEquals("void " + IrisShaderPatcher.SHADER_MAIN + "() { gl_Position = ftransform(); }", out.trim());
 	}
+
+	// ===== F3：pack fragment 输出提取（OIT 变体用）=====
+
+	@Test
+	void extractsLayoutOutputKeepsOutWhenNotCustom() {
+		String input = """
+				#version 150
+
+				layout(location = 0) out vec4 Color;
+
+				void main() {
+				    Color = texture(gtexture, texcoord);
+				}
+				""";
+
+		var patched = IrisShaderPatcher.patchFragment(input, false);
+
+		// 非 customOutputs（EVALUATE/OFF）：保留 out 声明（位置即 accumulate/gbuffers 目标）
+		org.junit.jupiter.api.Assertions.assertTrue(patched.code().contains("layout(location = 0) out vec4 Color;"));
+		org.junit.jupiter.api.Assertions.assertEquals("Color", patched.outputs().get(0));
+		org.junit.jupiter.api.Assertions.assertEquals(1, patched.outputs().size());
+	}
+
+	@Test
+	void extractsLayoutOutputConvertsToGlobalWhenCustom() {
+		String input = """
+				#version 150
+
+				layout(location = 0) out vec4 Color;
+
+				void main() {
+				    Color = texture(gtexture, texcoord);
+				}
+				""";
+
+		var patched = IrisShaderPatcher.patchFragment(input, true);
+
+		// customOutputs（DEPTH_RANGE/COLLECT）：剥 layout+out 降为普通全局，防位置冲突
+		org.junit.jupiter.api.Assertions.assertFalse(patched.code().contains("out vec4 Color"));
+		org.junit.jupiter.api.Assertions.assertTrue(patched.code().contains("vec4 Color;"));
+		org.junit.jupiter.api.Assertions.assertEquals("Color", patched.outputs().get(0));
+	}
+
+	@Test
+	void extractsMultipleLayoutOutputs() {
+		String input = """
+				#version 150
+
+				layout(location = 0) out vec4 colortex2;
+				layout(location = 1) out vec4 colortex7;
+				layout(location = 2) out vec4 colortex11;
+				layout(location = 3) out vec4 colortex14;
+
+				void main() {
+				    colortex2 = vec4(1.0);
+				}
+				""";
+
+		var patched = IrisShaderPatcher.patchFragment(input, false);
+
+		org.junit.jupiter.api.Assertions.assertEquals(4, patched.outputs().size());
+		org.junit.jupiter.api.Assertions.assertEquals("colortex2", patched.outputs().get(0));
+		org.junit.jupiter.api.Assertions.assertEquals("colortex7", patched.outputs().get(1));
+		org.junit.jupiter.api.Assertions.assertEquals("colortex11", patched.outputs().get(2));
+		org.junit.jupiter.api.Assertions.assertEquals("colortex14", patched.outputs().get(3));
+	}
+
+	@Test
+	void extractsOutColorStyleOutput() {
+		String input = """
+				#version 150
+
+				out vec4 outColor0;
+
+				void main() {
+				    outColor0 = texture(gtexture, texcoord);
+				}
+				""";
+
+		var patched = IrisShaderPatcher.patchFragment(input, false);
+
+		org.junit.jupiter.api.Assertions.assertEquals("outColor0", patched.outputs().get(0));
+	}
+
+	@Test
+	void fragColorBecomesFragDataOutput() {
+		String input = """
+				#version 150
+
+				void main() {
+				    gl_FragColor = texture(gtexture, texcoord);
+				}
+				""";
+
+		var patched = IrisShaderPatcher.patchFragment(input, false);
+
+		// gl_FragColor → gl_FragData[0] → _flw_fragData0，非 customOutputs 注入 out 声明
+		org.junit.jupiter.api.Assertions.assertFalse(patched.code().contains("gl_FragColor"));
+		org.junit.jupiter.api.Assertions.assertTrue(patched.code().contains("layout(location = 0) out vec4 _flw_fragData0;"));
+		org.junit.jupiter.api.Assertions.assertEquals("_flw_fragData0", patched.outputs().get(0));
+	}
+
+	@Test
+	void fragDataBecomesGlobalWhenCustom() {
+		String input = """
+				#version 150
+
+				void main() {
+				    gl_FragData[0] = texture(gtexture, texcoord);
+				}
+				""";
+
+		var patched = IrisShaderPatcher.patchFragment(input, true);
+
+		// customOutputs：注入普通全局（非 out），供 collect/depth_range post-shader 读取
+		org.junit.jupiter.api.Assertions.assertTrue(patched.code().contains("vec4 _flw_fragData0;"));
+		org.junit.jupiter.api.Assertions.assertFalse(patched.code().contains("out vec4 _flw_fragData0"));
+		org.junit.jupiter.api.Assertions.assertEquals("_flw_fragData0", patched.outputs().get(0));
+	}
 }

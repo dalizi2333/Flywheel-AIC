@@ -158,6 +158,22 @@ public final class IrisShaderPatcher {
 	 * location 0 绑定嵌入点 framebuffer；更高索引无绑定 → 写丢弃（单目标限制，视觉差异可接受）。
 	 */
 	private static final Pattern FRAG_DATA_PATTERN = Pattern.compile("gl_FragData\\[(\\d)\\]");
+
+	/**
+	 * F3：pack 显式 fragment 输出声明 {@code layout(location = N) out <type> <name>;}。
+	 * 单变量声明（多变量声明不支持，超范围时该 pack 的 OIT 变体走 brokenShaders 降级）。
+	 * 捕获：1=location 索引，2=类型，3=变量名。
+	 */
+	private static final Pattern LAYOUT_OUT_DECLARATION = Pattern.compile(
+			"^[ \\t]*layout[ \\t]*\\([ \\t]*location[ \\t]*=[ \\t]*(\\d+)[ \\t]*\\)[ \\t]+out[ \\t]+(\\w+)[ \\t]+(\\w+)[ \\t]*;[ \\t\\r]*$",
+			Pattern.MULTILINE);
+
+	/**
+	 * F3：Iris 风格输出 {@code out vec4 outColorN;}（无 layout，位置取名字后缀）。
+	 * 捕获：1=完整变量名，2=数字后缀。
+	 */
+	private static final Pattern OUTCOLOR_DECLARATION = Pattern.compile(
+			"^[ \\t]*out[ \\t]+vec4[ \\t]+(outColor(\\d+))[ \\t]*;[ \\t\\r]*$", Pattern.MULTILINE);
 	
 	/**
 	 * gl_Fog（GLSL 120 雾内建，140 后移除，C7616）：改 irisInt_Fog + 注入替代声明（Iris CommonTransformer 同款）。
@@ -196,17 +212,42 @@ public final class IrisShaderPatcher {
 	 * 处理顶点着色器源。
 	 */
 	public static String patchVertex(String source) {
-		return patch(source, "out");
+		return patch(source, "out", false, new java.util.LinkedHashMap<>());
 	}
 
 	/**
-	 * 处理片元着色器源。
+	 * 处理片元着色器源（非 OIT / 默认路径：pack 输出保留为 out，outputs 仅记录供 OIT 用）。
 	 */
 	public static String patchFragment(String source) {
-		return patch(source, "in");
+		return patchFragment(source, false).code();
 	}
 
-	private static String patch(String source, String varyingKeyword) {
+	/**
+	 * 处理片元着色器源（OIT 变体入口）。
+	 * <p>
+	 * OIT_EMBED_FIX_PLAN F3：除常规 patch 外，提取 pack 的 fragment 输出变量
+	 * （{@code layout(location=N) out <type> <name>;} / {@code out vec4 outColorN;} /
+	 * {@code gl_FragData[N]} / {@code gl_FragColor}）→ {@code Map<Integer,String>}
+	 * （location→变量名）。{@code customOutputs=true}（DEPTH_RANGE / GENERATE_COEFFICIENTS
+	 * 变体）时把 pack 输出声明降级为普通全局（防与 OIT 变体自己的 out 位置冲突，
+	 * 对齐 Colorwheel {@code ClrwlASTTransformer} 的 usesCustomOutputs 语义）；
+	 * {@code customOutputs=false}（EVALUATE 变体）时保留为 out（其位置即 accumulate 目标）。
+	 *
+	 * @param customOutputs true=pack 输出转普通全局；false=保留 out
+	 */
+	public static PatchedFragment patchFragment(String source, boolean customOutputs) {
+		var outputs = new java.util.LinkedHashMap<Integer, String>();
+		String patched = patch(source, "in", customOutputs, outputs);
+		return new PatchedFragment(patched, java.util.Collections.unmodifiableMap(outputs));
+	}
+
+	/**
+	 * patch 产物：文本 + pack fragment 输出表（location→变量名）。
+	 */
+	public record PatchedFragment(String code, java.util.Map<Integer, String> outputs) {
+	}
+
+	private static String patch(String source, String varyingKeyword, boolean customOutputs, java.util.Map<Integer, String> outputs) {
 		String out = VERSION_LINE.matcher(source).replaceAll("");
 		out = EXTENSION_LINE.matcher(out).replaceAll("");
 
@@ -250,30 +291,69 @@ public final class IrisShaderPatcher {
 		// main 改名最后做：替换表不含 main 内容，词边界防误伤注释中的 "void main()"
 		out = MAIN_FUNCTION.matcher(out).replaceFirst("void " + SHADER_MAIN + "()");
 
-		// 老式 pack 的 gl_FragData[N]（GLSL 120 MRT，420 后移除）：替换为 460 输出变量 +
-		// 注入 out 声明（main 已改名；仅源含 gl_FragData 时注入，避免与新式 pack 自带 out 冲突）
-		Matcher fragDataMatcher = FRAG_DATA_PATTERN.matcher(out);
-		if (fragDataMatcher.find()) {
-			fragDataMatcher.reset();
-			Set<Integer> used = new LinkedHashSet<>();
-			StringBuilder replaced = new StringBuilder();
-			while (fragDataMatcher.find()) {
-				used.add(Integer.parseInt(fragDataMatcher.group(1)));
-				fragDataMatcher.appendReplacement(replaced, "_flw_fragData" + fragDataMatcher.group(1));
-			}
-			fragDataMatcher.appendTail(replaced);
-			out = replaced.toString();
+		// ===== F3：OIT 变体输出处理（仅 fragment 侧；提取 pack 输出 + 按变体降级全局）=====
+		// customOutputs=true（DEPTH_RANGE/GENERATE_COEFFICIENTS 变体）：pack 输出声明降级为
+		// 普通全局，防与 OIT 变体自带 out（_flw_depthRange_out/_flw_coeffs{i}{d}）位置冲突；
+		// false（EVALUATE/OFF）：保留 pack out（其位置即 accumulate/gbuffers 目标）。
+		boolean isFragment = varyingKeyword.equals("in");
+		if (isFragment) {
+			// gl_FragColor → gl_FragData[0]（Colorwheel 同款，统一走 fragData 通路）
+			out = out.replaceAll("gl_FragColor(?![\\w$])", "gl_FragData[0]");
 
-			StringBuilder decl = new StringBuilder();
-			for (int i : used) {
-				decl.append("layout(location = ")
-						.append(i)
-						.append(") out vec4 _flw_fragData")
-						.append(i)
-						.append(";\n");
+			// 老式 pack 的 gl_FragData[N]（GLSL 120 MRT，420 后移除）：替换为输出变量 +
+			// 注入声明（main 已改名；仅源含 gl_FragData 时注入，避免与新式 pack 自带 out 冲突）
+			Matcher fragDataMatcher = FRAG_DATA_PATTERN.matcher(out);
+			if (fragDataMatcher.find()) {
+				fragDataMatcher.reset();
+				Set<Integer> used = new LinkedHashSet<>();
+				StringBuilder replaced = new StringBuilder();
+				while (fragDataMatcher.find()) {
+					used.add(Integer.parseInt(fragDataMatcher.group(1)));
+					fragDataMatcher.appendReplacement(replaced, "_flw_fragData" + fragDataMatcher.group(1));
+				}
+				fragDataMatcher.appendTail(replaced);
+				out = replaced.toString();
+
+				StringBuilder decl = new StringBuilder();
+				for (int i : used) {
+					outputs.put(i, "_flw_fragData" + i);
+					if (customOutputs) {
+						decl.append("vec4 _flw_fragData").append(i).append(";\n");
+					} else {
+						decl.append("layout(location = ").append(i).append(") out vec4 _flw_fragData").append(i).append(";\n");
+					}
+				}
+				out = out.replaceFirst(Pattern.quote("void " + SHADER_MAIN + "()"),
+						decl + "\nvoid " + SHADER_MAIN + "()");
 			}
-			out = out.replaceFirst(Pattern.quote("void " + SHADER_MAIN + "()"),
-					decl + "\nvoid " + SHADER_MAIN + "()");
+
+			// pack 显式 out 声明：layout(location = N) out <type> <name>;
+			Matcher layoutOut = LAYOUT_OUT_DECLARATION.matcher(out);
+			StringBuffer sb = new StringBuffer();
+			while (layoutOut.find()) {
+				int index = Integer.parseInt(layoutOut.group(1));
+				String type = layoutOut.group(2);
+				String name = layoutOut.group(3);
+				outputs.putIfAbsent(index, name);
+				// customOutputs：剥 layout+out 降为普通全局；否则原样保留
+				String replacement = customOutputs ? (type + " " + name + ";") : layoutOut.group(0);
+				layoutOut.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+			}
+			layoutOut.appendTail(sb);
+			out = sb.toString();
+
+			// Iris 风格 outColorN（无 layout，位置取自名字后缀）
+			Matcher outColor = OUTCOLOR_DECLARATION.matcher(out);
+			sb = new StringBuffer();
+			while (outColor.find()) {
+				String name = outColor.group(1);
+				int index = Integer.parseInt(outColor.group(2));
+				outputs.putIfAbsent(index, name);
+				String replacement = customOutputs ? ("vec4 " + name + ";") : outColor.group(0);
+				outColor.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+			}
+			outColor.appendTail(sb);
+			out = sb.toString();
 		}
 
 		// gl_Fog（GLSL 120 雾内建，140 后移除，C7616——Complementary 等 pack 的

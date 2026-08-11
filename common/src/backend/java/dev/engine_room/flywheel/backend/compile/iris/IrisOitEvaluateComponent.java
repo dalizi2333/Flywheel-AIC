@@ -2,25 +2,37 @@ package dev.engine_room.flywheel.backend.compile.iris;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import dev.engine_room.flywheel.backend.engine.iris.IrisOitAccumulateOverride;
 import dev.engine_room.flywheel.backend.glsl.SourceComponent;
 
 /**
- * PLAN_IRIS_EMBEDDING.md P3：嵌入点 OIT 评估/累积阶段生成器（Colorwheel 式按
- * drawBuffers × overrides 参数化）。
+ * OIT_EMBED_FIX_PLAN F3：嵌入点 OIT 评估/累积阶段后置钩子（对齐 Colorwheel
+ * {@code OitEvaluateComponent}）。
  * <p>
- * 生成 {@code _FLW_EVALUATE} 变体所需的系数采样器（每秩 {@code _flw_coefficients{i}}
- * sampler2DArray）、accumulate 输出（每 drawBuffer {@code _flw_accumulate{db}}）
- * 与评估函数 {@code _flw_oit_evaluate(vec4 color)}。带 coefficientId 的 drawBuffer
- * 走系数评估（signal_corrected_transmittance），frontmost 走
- * frontmost_transmittance_from_depth（Bliss 的 colortex11/14）。
+ * {@code _FLW_EVALUATE} 变体不声明自有输出——**pack 的 out 即 accumulate 目标**
+ * （patcher 保留为 out，位置 0..drawBuffers.length-1 对应 mainFbo 的 ATTACHMENT1+i）。
+ * 生成的 {@code _clrwl_post_shader()} 对每个 pack 输出**原地读改写**：系数秩目标乘
+ * {@code signal_corrected_transmittance}（先 rgb *= a 再整体乘透射率），frontmost 目标乘
+ * {@code frontmost_transmittance_from_depth}（Bliss colortex11/14）。
+ * <p>
+ * 系数采样器 {@code _flw_coefficients{i}}（每秩一张 sampler2DArray）由本组件声明；
+ * {@code linear_depth}/{@code tented_blue_noise}/{@code signal_corrected_transmittance}/
+ * {@code frontmost_transmittance_from_depth} 与 {@code _flw_depthRange}/{@code _flw_blueNoise}
+ * 由编译链注入的 {@code iris/wavelet.glsl} 提供。
  */
 public class IrisOitEvaluateComponent implements SourceComponent {
 	private final IrisOitInfo info;
+	private final Map<Integer, String> packOutputs;
 
-	public IrisOitEvaluateComponent(IrisOitInfo info) {
+	/**
+	 * @param info        pack 声明的 OIT 配置（ranks/drawBuffers/overrides）
+	 * @param packOutputs pack fragment 输出表（location→变量名；Iris 约定 location==drawBuffers 下标）
+	 */
+	public IrisOitEvaluateComponent(IrisOitInfo info, Map<Integer, String> packOutputs) {
 		this.info = info;
+		this.packOutputs = packOutputs;
 	}
 
 	@Override
@@ -37,14 +49,9 @@ public class IrisOitEvaluateComponent implements SourceComponent {
 		for (int i = 0; i < ranks.length; i++) {
 			sb.append("uniform sampler2DArray _flw_coefficients").append(i).append(";\n");
 		}
-
-		// accumulate 输出声明（每 drawBuffer 一个）
-		for (int drawBuffer : info.drawBuffers()) {
-			sb.append("out vec4 _flw_accumulate").append(drawBuffer).append(";\n");
-		}
 		sb.append("\n");
 
-		sb.append("void _flw_oit_evaluate(vec4 color) {\n");
+		sb.append("void _clrwl_post_shader() {\n");
 		sb.append("    float linearDepth = linear_depth();\n");
 		sb.append("    vec2 depthRange = texelFetch(_flw_depthRange, ivec2(gl_FragCoord.xy), 0).rg;\n");
 		sb.append("    float delta = depthRange.x + depthRange.y;\n");
@@ -52,26 +59,30 @@ public class IrisOitEvaluateComponent implements SourceComponent {
 		sb.append("    float depth_adjustment = tented_blue_noise(flw_depth) * _flw_oitNoise;\n");
 		sb.append("    float depth_transmittance = frontmost_transmittance_from_depth(linearDepth, depthRange);\n");
 
-		for (int drawBuffer : info.drawBuffers()) {
+		int[] drawBuffers = info.drawBuffers();
+		for (int i = 0; i < drawBuffers.length; i++) {
+			int drawBuffer = drawBuffers[i];
 			IrisOitAccumulateOverride override = info.overrideFor(drawBuffer);
-			String out = "_flw_accumulate" + drawBuffer;
+			String outName = packOutputs.get(i);
+			if (outName == null) {
+				throw new IllegalArgumentException("pack fragment 缺少 location " + i + " 的输出（accumulate drawBuffer " + drawBuffer + " 需要）");
+			}
 
 			if (override.isFrontmost()) {
 				// frontmost：颜色直接按深度透射率缩放（Bliss colortex11/14，RGBA16）
-				sb.append("    ").append(out).append(" = color * depth_transmittance;\n");
+				sb.append("    ").append(outName).append(" *= depth_transmittance;\n");
 			} else {
 				int coeffId = override.coefficientId();
 				int rank = ranks[coeffId];
 
 				sb.append("    {\n");
-				sb.append("        float transmittance = 1. - color.a;\n");
-				sb.append("        float depth = flw_depth;\n");
-				sb.append("        // Don't do the depth adjustment if this fragment is opaque.\n");
-				sb.append("        if (transmittance > 1e-5) {\n");
-				sb.append("            depth -= depth_adjustment;\n");
-				sb.append("        }\n");
-				sb.append("        float corrected = signal_corrected_transmittance(depth, transmittance, _flw_coefficients").append(coeffId).append(", ").append(rank).append(");\n");
-				sb.append("        ").append(out).append(" = vec4(color.rgb * color.a, color.a) * corrected;\n");
+				sb.append("        float transmittance").append(drawBuffer).append(" = 1. - ").append(outName).append(".a;\n");
+				sb.append("        float depth").append(drawBuffer).append(" = flw_depth;\n");
+				// Don't do the depth adjustment if this fragment is opaque.
+				sb.append("        if (transmittance").append(drawBuffer).append(" > 1e-5) { depth").append(drawBuffer).append(" -= depth_adjustment; }\n");
+				sb.append("        float corrected").append(drawBuffer).append(" = signal_corrected_transmittance(depth").append(drawBuffer).append(", transmittance").append(drawBuffer).append(", _flw_coefficients").append(coeffId).append(", ").append(rank).append(");\n");
+				sb.append("        ").append(outName).append(".rgb *= ").append(outName).append(".a;\n");
+				sb.append("        ").append(outName).append(" *= corrected").append(drawBuffer).append(";\n");
 				sb.append("    }\n");
 			}
 		}
