@@ -32,9 +32,9 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
  * translucent 之前）与 "translucent terrain"（TRANSLUCENT，translucent 地形之前）
  * 注入，经 {@link IrisEmbedCompat#renderShadow} 转发到嵌入点引擎。
  * <p>
- * 门控：colorwheel.properties 的 {@code shadow} 键（默认 false，pack 未声明时
- * 不渲染）——锚点字符串在 Iris 侧存在性经 require=0 保底（锚点漂移不阻断启动，
- * 仅丢失嵌入点 shadow）。
+ * 门控：colorwheel.properties 的 {@code shadow} 键（默认 true——与 Colorwheel 契约
+ * 一致；pack 显式 {@code shadow = false} 时跳过）——锚点字符串在 Iris 侧存在性经
+ * require=0 保底（锚点漂移不阻断启动，仅丢失嵌入点 shadow）。
  */
 @Mixin(ShadowRenderer.class)
 public abstract class ShadowRendererMixin implements ShadowRendererAccessor {

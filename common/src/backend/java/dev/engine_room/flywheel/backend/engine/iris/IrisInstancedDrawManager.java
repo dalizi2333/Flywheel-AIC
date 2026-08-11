@@ -87,6 +87,14 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 	private boolean needSort;
 
 	/**
+	 * S4：热路径 scratch 复用（渲染单线程访问，安全）——setupEmbeddedMatrices 每 draw
+	 * 写矩阵、renderShadowSolid 每帧合并 shadow 列表，避免反复堆分配。
+	 */
+	private final float[] modelMatrixScratch = new float[16];
+	private final float[] normalMatrixScratch = new float[9];
+	private final List<IrisDraw> shadowScratch = new ArrayList<>();
+
+	/**
 	 * P3：嵌入点 OIT 帧缓冲与 composite 程序（lazy 创建，per-pipeline 生命周期）。
 	 */
 	@Nullable
@@ -192,9 +200,11 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		// fromTransparency(ORDER_INDEPENDENT, true)=SHADOW 程序，OitMode.OFF，blend off。
 		var shadowDraws = solidDraws;
 		if (!oitDraws.isEmpty()) {
-			shadowDraws = new ArrayList<>(solidDraws.size() + oitDraws.size());
-			shadowDraws.addAll(solidDraws);
-			shadowDraws.addAll(oitDraws);
+			// S4：复用字段 scratch 列表，避免每帧新建（renderIris 同步消费不保留引用）
+			shadowScratch.clear();
+			shadowScratch.addAll(solidDraws);
+			shadowScratch.addAll(oitDraws);
+			shadowDraws = shadowScratch;
 		}
 
 		renderIris(shadowDraws, true);
@@ -498,9 +508,8 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 			oitFramebuffers.depthRange();
 			submitOitDraws(PipelineCompiler.OitMode.DEPTH_RANGE, pipeline);
-			if (oitFramebuffers.renderTransmittance()) {
-				submitOitDraws(PipelineCompiler.OitMode.GENERATE_COEFFICIENTS, pipeline);
-			}
+			oitFramebuffers.renderTransmittance();
+			submitOitDraws(PipelineCompiler.OitMode.GENERATE_COEFFICIENTS, pipeline);
 			oitFramebuffers.accumulate();
 			submitOitDraws(PipelineCompiler.OitMode.EVALUATE, pipeline);
 			oitFramebuffers.composite(target);
@@ -563,12 +572,12 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 
 		if (program.modelMatrixUniform != -1) {
 			org.lwjgl.opengl.GL31.glUniformMatrix4fv(program.modelMatrixUniform, false, embedded.poseComposed()
-					.get(new float[16]));
+					.get(modelMatrixScratch));
 		}
 
 		if (program.normalMatrixUniform != -1) {
 			org.lwjgl.opengl.GL31.glUniformMatrix3fv(program.normalMatrixUniform, false, embedded.normalComposed()
-					.get(new float[9]));
+					.get(normalMatrixScratch));
 		}
 	}
 

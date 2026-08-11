@@ -147,10 +147,11 @@ public class IrisOitFramebuffers {
 
 	/**
 	 * Generate the coefficients to the transmittance function（blend ADD，绑 coeffsFbo）。
-	 *
-	 * @return false 表示无系数（仅 frontmost），跳过 GENERATE_COEFFICIENTS 阶段提交。
+	 * <p>
+	 * 恒需执行：进入 OIT 路径时 ranks 必非空（embeddedOitEnabled 前置校验），系数纹理
+	 * 总是存在；原 javadoc 的 false 分支（仅 frontmost）不可达，故为 void（S5）。
 	 */
-	public boolean renderTransmittance() {
+	public void renderTransmittance() {
 		GlStateManager._glBindFramebuffer(GL32.GL_FRAMEBUFFER, coeffsFbo);
 
 		GlStateManager._depthMask(false);
@@ -170,8 +171,6 @@ public class IrisOitFramebuffers {
 			GL11.glClearColor(0, 0, 0, 0);
 			GlStateManager._clear(GL32.GL_COLOR_BUFFER_BIT);
 		}
-
-		return true;
 	}
 
 	/**

@@ -385,7 +385,7 @@ public final class IrisShaderPatcher {
 	private static String convertVaryings(String source, String varyingKeyword) {
 		if (varyingKeyword.equals("out")) {
 			// vsh：varying 是输出，赋值合法，直接转 out（含 flat/noperspective/centroid 限定符）
-			return source.replace("varying", "out");
+			return source.replaceAll("(?<![\\w$])varying(?![\\w$])", "out");
 		}
 
 		// 快速门控：无 varying 的文本（现代语法 pack，如 Complementary r5.8.1）直接返回，
@@ -428,9 +428,10 @@ public final class IrisShaderPatcher {
 			m.appendReplacement(sb, Matcher.quoteReplacement(converted.toString()));
 		}
 		m.appendTail(sb);
-		// fallback：清理所有残留 varying（防限定符变体等未匹配形式残留）
+		// fallback：清理所有残留 varying（防限定符变体等未匹配形式残留）；词边界防误伤
+		// varyingWeight 类标识符（S3）
 		return sb.toString()
-				.replace("varying", varyingKeyword);
+				.replaceAll("(?<![\\w$])varying(?![\\w$])", varyingKeyword);
 	}
 
 	/**

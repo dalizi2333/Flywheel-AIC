@@ -190,11 +190,6 @@ public class EmbedIrisProgram {
 		images.update();
 	}
 
-	public void unbind() {
-		ProgramUniforms.clearActiveUniforms();
-		ProgramSamplers.clearActiveSamplers();
-	}
-
 	public void setInstancingUniforms(int baseVertex, int baseInstance) {
 		if (baseVertexUniform != -1) {
 			GL31.glUniform1ui(baseVertexUniform, baseVertex);

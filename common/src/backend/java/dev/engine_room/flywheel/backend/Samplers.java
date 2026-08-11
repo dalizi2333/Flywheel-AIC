@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.backend;
 
+import com.google.common.base.Preconditions;
+
 import dev.engine_room.flywheel.backend.gl.GlTextureUnit;
 
 public class Samplers {
@@ -21,9 +23,18 @@ public class Samplers {
 	public static final GlTextureUnit NOISE = GlTextureUnit.T12;
 
 	/**
+	 * 系数采样器单元数量（T8-T11，共 4 个；T12 起为 NOISE，不可越界占用）。
+	 */
+	public static final int COEFFICIENT_COUNT = 4;
+
+	/**
 	 * P3：系数秩采样器单元（T8 起，Bliss 双秩用 T8/T9）。
+	 *
+	 * @param idx 系数秩下标（0..{@value #COEFFICIENT_COUNT}-1）
+	 * @throws IllegalArgumentException idx 越界（> 4 秩会撞上 NOISE，pack 声明超范围）
 	 */
 	public static GlTextureUnit getCoefficient(int idx) {
+		Preconditions.checkArgument(idx >= 0 && idx < COEFFICIENT_COUNT, "OIT coefficient index out of range: %s (max %s)", idx, COEFFICIENT_COUNT - 1);
 		return GlTextureUnit.fromGlEnum(COEFFICIENTS0.glEnum + idx);
 	}
 }
