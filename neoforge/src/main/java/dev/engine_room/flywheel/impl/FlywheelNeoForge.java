@@ -145,14 +145,14 @@ public final class FlywheelNeoForge {
 		});
 
 		gameEventBus.addListener(FlwCommands::registerClientCommands);
-		
-			// PLAN_IRIS_EMBEDDING.md S6：嵌入点半透明时机（translucent 地形之前，
-			// 与 Colorwheel 的 translucentTerrain 注入位置语义一致）；仅嵌入点引擎生效
-			gameEventBus.addListener((RenderLevelStageEvent.AfterTranslucentFeatures e) -> {
-				IrisEmbedCompat.renderTranslucent(e.getLevelRenderer());
-			});
 
-			// 26.1.2: CustomizeGuiOverlayEvent.DebugText 已随 debug overlay 重构删除，
+		// PLAN_IRIS_EMBEDDING.md S6：嵌入点半透明时机（translucent 地形之前，
+		// 与 Colorwheel 的 translucentTerrain 注入位置语义一致）；仅嵌入点引擎生效
+		gameEventBus.addListener((RenderLevelStageEvent.AfterTranslucentFeatures e) -> {
+			IrisEmbedCompat.renderTranslucent(e.getLevelRenderer());
+		});
+
+		// 26.1.2: CustomizeGuiOverlayEvent.DebugText 已随 debug overlay 重构删除，
 		// F3 调试文本改用 RegisterDebugEntriesEvent + DebugScreenEntry 体系
 		modEventBus.addListener((RegisterDebugEntriesEvent e) -> {
 			var id = Identifier.fromNamespaceAndPath(Flywheel.ID, "debug_info");

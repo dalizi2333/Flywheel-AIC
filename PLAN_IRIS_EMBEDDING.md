@@ -22,6 +22,7 @@
 ## 分支与提交策略（AGENTS.md 工作流）
 
 - 单一分支 `26.1.2/iris-embed`，按 P1/P2 分阶段提交，每步独立提交（中文提交信息，说明改动+验证结果）
+- 2026-08-11 sync：`26.1.2/iris-embed-sync` 从 iris-embed 切出承接 `26.1.2/dev-aic` 合并（oit-first-place-fix：Q1-Q5 委托路径修复 + VAO zombie 修复 + FlwPipelineKey 缓存键 + 不透明降级契约），iris-embed 本体不动保底；视觉验证通过并经用户确认后 sync 回合 `26.1.2/dev-aic`
 - 渲染路径/mixin 改动后必须跑 `:neoforge:runTest` + `:neoforge:runTestCompat` 双审计（无头环境加 `xvfb-run -a`）
 - 提交需用户明确批准；合并回 `26.1.2/dev-aic` 需用户确认
 - 代码规范：tab 缩进、无通配符导入、导入顺序 `$* | java.** | javax.** | org.** | com.** | *`；参考重写（MIT 的 Colorwheel/mellow 可借鉴，Steadfast 仅运行时兼容）
@@ -51,7 +52,7 @@
 
 ### S3 — 嵌入点契约与顶点布局（✅ 已完成，EmbedProgram 随 S2 提前落地）
 
-- ✅ `common/src/backend/java/dev/engine_room/flywheel/backend/iris/EmbedProgram.java`：11 个 program（6 gbuffers + 5 shadow），**契约字符串 1:1 保留**（`clrwl_gbuffers`/`clrwl_gbuffers_additive`/`clrwl_gbuffers_glint`/`clrwl_gbuffers_lightning`/`clrwl_gbuffers_translucent`/`clrwl_gbuffers_damagedblock` + SHADOW 系列），带 base 链（TRANSLUCENT→GBUFFERS）+ Iris `ProgramId` fallback 链（Terrain/Water/ArmorGlint/DamagedBlock/Shadow）+ afterTranslucent 标志 + `fromTransparency(Transparency, isShadow)`（ORDER_INDEPENDENT 暂并入 TRANSLUCENT）
+- ✅ `common/src/backend/java/dev/engine_room/flywheel/backend/iris/EmbedProgram.java`：11 个 program（6 gbuffers + 5 shadow），**契约字符串 1:1 保留**（`clrwl_gbuffers`/`clrwl_gbuffers_additive`/`clrwl_gbuffers_glint`/`clrwl_gbuffers_lightning`/`clrwl_gbuffers_translucent`/`clrwl_gbuffers_damagedblock` + SHADOW 系列），带 base 链（TRANSLUCENT→GBUFFERS）+ Iris `ProgramId` fallback 链（Terrain/Water/ArmorGlint/DamagedBlock/Shadow）+ afterTranslucent 标志 + `fromTransparency(Transparency, isShadow)`（ORDER_INDEPENDENT 暂并入 TRANSLUCENT；2026-08-11 起改不透明降级 → GBUFFERS/SHADOW）
 - ✅ `common/src/backend/java/dev/engine_room/flywheel/backend/iris/IrisVertex.java` + `IrisVertexView.java`：10 项布局 position/color/tex/light/normal + entity(SHORT2)/midTexCoord(FLOAT2)/tangent(BYTE4)/midBlock(BYTE4) + overlay(SHORT2 尾置)；**字段偏移在静态初始化时从 LAYOUT 动态解析**（不手写魔法数）
 - ✅ 布局 shader `assets/flywheel/flywheel/internal/iris/vertex_input.vert`（clrwl_vertex* 全局变量名是嵌入点契约，不得改名）
 - ✅ `common/src/backend/java/dev/engine_room/flywheel/backend/engine/iris/IrisMeshPool.java`：基于 AIC MeshPool 改造（GpuBuffer 双路径/IndexPool/ReferenceCounted/draw），上传时计算 meshCenter + tangent/midTexCoord（QuadMesh 用 Iris NormalHelper 真算，IrisVertexFormats.TERRAIN 源只 patchMidUVCoords 防退化三角形）
@@ -74,7 +75,7 @@
 
 ✅ S5a：嵌入点版 `common.vert`（`_clrwl_main`：mesh center 虚拟顶点变换 + 嵌入矩阵 + midMesh 更新 + fog 距离 + 调 pack main；instancing_main.vert 改 import）+ `IrisInstancedDrawManager`（复用 InstancedInstancer/InstancedLight/Uniforms，裸 GL 绘制到 Iris gbuffers framebuffer，per-program framebuffer 缓存，材质参数首发 uniform 直传）+ `Backends` 接线（engineFactory → IrisInstancedDrawManager，supported 实装：Iris + shaderpack + hasClrwlSupport）+ 桥扩展（create/destroyGbuffersFramebuffer/consumeFramebufferChanged）+ `EmbeddedEnvironment` 加 poseComposed/normalComposed getter。
 
-✅ S5b/S6：`IrisEmbeddingEngine`（extends EngineImpl，renderTranslucent + onIrisPipelineDestroy；EngineImpl.triggerFallback 为 private 故经 DrawManager 回退）+ 半透明时机——**发现 MC 26.1.2 有 `RenderLevelStageEvent.AfterTranslucentFeatures` 事件（translucent 地形之前）→ 无需 mixin**（比 Colorwheel 的 translucentTerrain CONSTANT 注入更稳），FlywheelNeoForge 监听 → `IrisEmbedCompat.renderTranslucent`（LevelRendererDuck 取 RenderContext → VisualizationManagerImpl.getEngineImpl → IrisEmbeddingEngine 分派）+ `IrisInstancedDrawManager` solid/translucent 分流（TRANSLUCENT/ORDER_INDEPENDENT → translucentDraws，renderTranslucent 经 GBUFFERS_TRANSLUCENT + translucent framebuffer 绘制）。
+✅ S5b/S6：`IrisEmbeddingEngine`（extends EngineImpl，renderTranslucent + onIrisPipelineDestroy；EngineImpl.triggerFallback 为 private 故经 DrawManager 回退）+ 半透明时机——**发现 MC 26.1.2 有 `RenderLevelStageEvent.AfterTranslucentFeatures` 事件（translucent 地形之前）→ 无需 mixin**（比 Colorwheel 的 translucentTerrain CONSTANT 注入更稳），FlywheelNeoForge 监听 → `IrisEmbedCompat.renderTranslucent`（LevelRendererDuck 取 RenderContext → VisualizationManagerImpl.getEngineImpl → IrisEmbeddingEngine 分派）+ `IrisInstancedDrawManager` solid/translucent 分流（TRANSLUCENT → translucentDraws，renderTranslucent 经 GBUFFERS_TRANSLUCENT + translucent framebuffer 绘制；ORDER_INDEPENDENT 原并入 translucentDraws，2026-08-11 起降级不透明 → solidDraws）。
 
 **已知取舍（性能优化列入后续迭代）**：① 材质块 UBO + glBindBufferRange 未做（uniform 直传）；② IrisDraw 删除标志用 instancer.vbo()==null；③ crumbling 不进嵌入点路径；④ shadow pass（P2）未做；⑤ IrisMeshPool.meshPool() 返回 null（无外部调用者）。
 
@@ -90,7 +91,7 @@
 
 - `common/src/backend/java/dev/engine_room/flywheel/backend/engine/iris/IrisInstancedDrawManager.java`（extends `DrawManager<InstancedInstancer<?>>`，对照 Colorwheel `instancing/ClrwlInstancedDrawManager.java`）：
   - 复用 AIC `InstancedInstancer`（实例 VBO 增量上传 + 裸 GL texel buffer bind L191-196）、`InstancedLight`、`TextureBuffer`/`GlVertexArray`
-  - 排序分流：solidDraws/translucentDraws/oitDraws（首发 ORDER_INDEPENDENT 并入 translucentDraws，注释留 OitBackend.EMBEDDED 分支位）；DRAW_COMPARATOR 按 bias→meshIndex→材质（最小化 program 切换）
+  - 排序分流：solidDraws/translucentDraws/oitDraws（首发 ORDER_INDEPENDENT 并入 translucentDraws；2026-08-11 起降级不透明 → solidDraws）；DRAW_COMPARATOR 按 bias→meshIndex→材质（最小化 program 切换）
   - 提交循环：prevProgram/prevFramebuffer 变更才 rebind；**材质参数走材质块 UBO**——复用 AIC `uploadMaterialBlocks`（BUFFER/RING_BUFFER 双模式），draw 时 `glBindBufferRange` 单调用替代 Colorwheel 每 draw ~10 次 glUniform（参考重写的实质性能优势）；embedded 矩阵启用材质块 @16 预留槽（writeMaterialBlock L633，EmbeddedEnvironment.flush 已产出数据）
   - 全局 UBO：主 pass 复用 `Uniforms.update/bindAll`（槽 0-4）；shadow pass 新建 `IrisShadowFrameUniforms`（阴影 modelView/projection/frustum，绑槽 0）
   - GL 状态纪律：所有裸 GL 段包 `GlStateTracker.getRestoreState()` + program unbind（ProgramUniforms.clearActiveUniforms/ProgramSamplers.clearActiveSamplers）+ framebuffer 绑定恢复 + blend equation 复位（InstancedDrawManager L389-478 的 OIT 段范式）
@@ -137,7 +138,7 @@
 
 ## P3 实施步骤（OIT-EMBEDDED，后续迭代）
 
-> 状态：已开工（分支 `26.1.2/iris-embed`，配置驱动架构，mellow 单秩 4 层首期 + Bliss 双秩扩展）。
+> 状态：已开工（分支 `26.1.2/iris-embed` → `26.1.2/iris-embed-sync`，配置驱动架构，mellow 单秩 4 层首期 + Bliss 双秩扩展；2026-08-11 合并 dev-aic OIT 修复并对齐不透明降级）。
 >
 > **总原则（2026-08-08）**：1.21.1 下 flywheel/colorwheel 对 Iris 的 OIT 支持**一团浆糊**——实测多个 shaderpack（mellow/Bliss/Solas 等）**没有一个能完美支持 OIT 内容**（红蓝方块）：缺 `clrwl_gbuffers_translucent` 直接跳过渲染、或有程序也表现不完美；而这些 pack 对**原版染色玻璃的 OIT 是正常的**——根因在 flywheel/colorwheel 对 pack OIT 路径的接入，而非 pack。**原则上不积极维护 OIT 功能**，26.1.2 嵌入点 OIT 以"能用、不回归"为限，深度完善交给 flywheel/colorwheel 上游去头疼。
 >
@@ -147,6 +148,7 @@
 - ✅ `IrisOitFramebuffers`（参照 AIC `OitFramebuffer` + Colorwheel 配置驱动）：单 FBO（depthBounds + 4×系数 2D + accumulate）+ 挂 Iris gbuffers 深度纹理 + composite 到 pack translucent framebuffer（mellow colortex0）；blend 沿用 AIC FlwOitPipelines 注释等价式；renderDepthFromTransmittance 跳过（Colorwheel 同款）
 - ✅ shader 资产复用 AIC McGuire 2018 实现（**裸 GL framebuffer 路径，非 RenderPass 委托**）：wavelet 函数组件注入；linearize_depth 因 mellow 自带单参数同名函数改为 common.frag 内联改名 `_flw_linearizeDepth`
 - ✅ 嵌入点 OIT 四阶段接线：depthRange → GENERATE_COEFFICIENTS → EVALUATE → composite（IrisInstancedDrawManager.renderOitIris）；OIT 变体程序经 IrisShaderKey.oit 维度；异常仅 oitDisabled 降级（AIC C10 同款）
+- ✅ 不透明降级对齐（2026-08-11，随 dev-aic 合并）：ORDER_INDEPENDENT 在嵌入 OIT 未启用时降级为**完全不透明**（splitDraws → solidDraws、fromTransparency → GBUFFERS/SHADOW、MaterialRenderState.setupTransparency 补 ORDER_INDEPENDENT case 并修掉 blend 沿用上一 draw 的状态泄漏），与原生委托路径 2026-08-10 契约一致；原"并入 translucent"行为废弃（TRANSLUCENT 混合态排序必错）
 - ⬜ 移植 AIC 优化：scissor/clear、GpuFence（后续性能迭代；按总原则不主动推进）
 - ✅ 扩展路径（**既定目标，2026-08-08 完成首版**）：ranks/drawBuffers/overrides 参数化已落地——`_FLW_OIT` 段改钩子调用（IrisOitCollect/EvaluateComponent 按配置生成）、系数 per-rank 2D_ARRAY、composite 按 (drawBuffers, ranks, overrides) key 化（IrisOitCompositeComponent）、frontmost 接入（Bliss colortex11/14）、GL_MAX_COLOR_ATTACHMENTS 超限降级（llvmpipe 8 上限，Bliss 需 13）
 - ⬜ 备用 OIT 链路（**按需**，2026-08-08 立项，扩展路径前置项）：pack 无 `clrwl_gbuffers_translucent`（如 mellow——只有 gbuffers/shadow，`oit=true` 声明完整但缺程序）时，嵌入点 OIT 需一条不依赖 pack 源的通用 translucent OIT 程序（Flywheel 自带：标准 gbuffer 输出 + 系数收集，参照 AIC 原生 api_impl 链构造；当前 base 链回退 `gbuffers_water` 能渲染但不完美，water 程序带水特有效果）。背景：1.21.1 的 Colorwheel 1.2.9 同类场景直接 return 跳过（无 fallback），OIT 验收不可依赖 1.21.1 对照（用户实测 1.21.1 OIT 整体一堆 bug），26.1.2 独立做好；按总原则仅在影响验收时实施
