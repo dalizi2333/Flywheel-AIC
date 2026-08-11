@@ -16,7 +16,9 @@ import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
  * PLAN_IRIS_EMBEDDING.md S4：嵌入点程序集合（per-pipeline 缓存 + brokenShaders 负缓存）。
  * <p>
  * 每个 {@link IrisRenderingPipeline} 实例一份 {@link PipelineProgramCache}（pack 切换
- * 即换 pipeline，缓存随之释放）；编译失败的程序进 brokenShaders 永久跳过（一次性日志）。
+ * 即换 pipeline，缓存随之释放）；编译失败的程序进 brokenShaders 跳过（一次性日志，
+ * 切 pack 时经 {@link #clearBrokenShaders()} 清空——否则 pack A 失败的 key 在 pack B
+ * 下也会被负缓存命中）。
  */
 public class EmbedPrograms {
 	private static final Logger LOGGER = LogUtils.getLogger();
@@ -40,7 +42,18 @@ public class EmbedPrograms {
 		return new PipelineProgramCache();
 	}
 
+	/**
+	 * 清空编译失败负缓存（切 pack/关 shader 时调用）。
+	 * <p>
+	 * 负缓存按 {@link IrisShaderKey} 持久：pack A 下某 key 编译失败后，切到 pack B
+	 * 该 key 本可编译也会被跳过。pipeline 销毁即换 pack，必须同步清空。
+	 */
+	public void clearBrokenShaders() {
+		brokenShaders.clear();
+	}
+
 	public void delete() {
+		brokenShaders.clear();
 	}
 
 	public class PipelineProgramCache {

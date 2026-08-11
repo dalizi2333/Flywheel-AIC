@@ -290,7 +290,7 @@ public class IrisOitFramebuffers {
 
 			depthBounds = GL32.glGenTextures();
 			GL32.glBindTexture(GL32.GL_TEXTURE_2D, depthBounds);
-			GL32.glTexImage2D(GL32.GL_TEXTURE_2D, 0, GL32.GL_RG32F, width, height, 0, GL46.GL_RGBA, GL46.GL_BYTE, 0);
+			GL32.glTexImage2D(GL32.GL_TEXTURE_2D, 0, GL32.GL_RG32F, width, height, 0, GL32.GL_RG, GL32.GL_FLOAT, 0);
 			setup2DParams();
 
 			for (int i = 0; i < accumulateCnt; i++) {
@@ -298,7 +298,7 @@ public class IrisOitFramebuffers {
 				accumulate[i] = GL32.glGenTextures();
 				GL32.glBindTexture(GL32.GL_TEXTURE_2D, accumulate[i]);
 				GL32.glTexImage2D(GL32.GL_TEXTURE_2D, 0, format.getGlFormat(), width, height, 0, format.getPixelFormat()
-						.getGlFormat(), GL32.GL_BACK, 0);
+						.getGlFormat(), GL32.GL_FLOAT, 0);
 				setup2DParams();
 			}
 

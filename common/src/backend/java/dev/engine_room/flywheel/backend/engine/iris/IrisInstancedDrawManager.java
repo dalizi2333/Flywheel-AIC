@@ -623,6 +623,8 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		deleteFramebuffers();
 		deleteOitResources();
 		oitDisabled = false;
+		// 切 pack 后旧 pack 下编译失败的 key 本可编译却命中负缓存 → 清空（C2）
+		programs.clearBrokenShaders();
 
 		if (programCache != null) {
 			programCache.delete();
