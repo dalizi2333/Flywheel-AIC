@@ -39,13 +39,16 @@ public final class Backends {
 
 	/**
 	 * PLAN_IRIS_EMBEDDING.md S1：Colorwheel 式 Iris 嵌入点后端（flywheel:iris_instancing）。
-	 * Iris + 兼容 shaderpack（mellow/Steadfast 的 clrwl_* program）激活时，经嵌入点
-	 * instancing 渲染 Flywheel 内容，效果与 shaderpack 匹配。
+	 * Iris + 兼容 shaderpack 激活时，经嵌入点 instancing 渲染 Flywheel 内容，效果与
+	 * shaderpack 匹配。
 	 * <p>priority 400 低于 INSTANCING（500）：defaultBackend() 取 priority 最高者且不看
 	 * supported，若高于 500 会把无 pack 环境的默认后端顶成 iris_instancing（每次选择都
 	 * 回退告警）。两者 supported 互斥（isShaderPackInUse），priority 顺序不影响选择结果。
 	 * <p>S5：engineFactory 接 IrisInstancedDrawManager（嵌入点绘制），supported 实装
-	 * （Iris + shaderpack + pack 含 clrwl_gbuffers）。
+	 * （Iris + shaderpack + 可走嵌入点路径）。pack 含 clrwl_gbuffers 时原生嵌入；
+	 * 无 clrwl 时经 Iris 标准 program fallback 链激活（有意设计，patcher 已适配
+	 * mellow/Bliss/BSL/Complementary/Solas）——故任意有 gbuffers 的 pack 手动选本后端
+	 * 都会被激活，非"无 clrwl → off"。
 	 */
 	public static final Backend IRIS_INSTANCING = SimpleBackend.builder()
 			.engineFactory(level -> new IrisEmbeddingEngine(level, new IrisInstancedDrawManager(EmbedPrograms.build()), 256))

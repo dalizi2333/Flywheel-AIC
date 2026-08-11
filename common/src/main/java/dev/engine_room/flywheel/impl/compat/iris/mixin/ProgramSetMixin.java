@@ -42,9 +42,6 @@ public abstract class ProgramSetMixin implements ProgramSetAccessor {
 	@Unique
 	private final Map<EmbedProgram, ProgramSource> flywheel$programSrcs = new HashMap<>();
 
-	@Unique
-	private boolean flywheel$isFallbackMode = false;
-
 	@Inject(method = "<init>(Lnet/irisshaders/iris/shaderpack/include/AbsolutePackPath;Ljava/util/function/Function;Lnet/irisshaders/iris/shaderpack/properties/ShaderProperties;Lnet/irisshaders/iris/shaderpack/ShaderPack;)V",
 			at = @At("RETURN"))
 	private void flywheel$injectInit(AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider, ShaderProperties shaderProperties, ShaderPack pack, CallbackInfo ci) {
@@ -64,8 +61,6 @@ public abstract class ProgramSetMixin implements ProgramSetAccessor {
 						.ifPresent(programSource -> flywheel$programSrcs.put(program, programSource));
 			}
 		} else {
-			flywheel$isFallbackMode = true;
-
 			for (var program : EmbedProgram.values()) {
 				flywheel$getFallbackProgramSrc(program.fallbackProgram())
 						.ifPresent(programSource -> flywheel$programSrcs.put(program, programSource));
@@ -143,10 +138,5 @@ public abstract class ProgramSetMixin implements ProgramSetAccessor {
 		}
 
 		return Optional.empty();
-	}
-
-	@Override
-	public boolean flywheel$isFallbackMode() {
-		return flywheel$isFallbackMode;
 	}
 }

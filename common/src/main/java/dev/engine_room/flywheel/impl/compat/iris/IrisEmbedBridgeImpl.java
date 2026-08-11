@@ -39,13 +39,6 @@ public class IrisEmbedBridgeImpl implements IrisEmbedBridge {
 	}
 
 	@Override
-	public boolean isFallbackMode() {
-		return getProgramSetAccessor()
-				.map(ProgramSetAccessor::flywheel$isFallbackMode)
-				.orElse(false);
-	}
-
-	@Override
 	public Object getProgramSet() {
 		if (!IrisCompat.ACTIVE) {
 			return null;

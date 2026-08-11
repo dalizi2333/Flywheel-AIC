@@ -26,19 +26,12 @@ public interface IrisEmbedBridge {
 	boolean isShaderPackInUse();
 
 	/**
-	 * 当前 shaderpack 是否提供嵌入点 program（存在 clrwl_gbuffers）。
+	 * 当前 shaderpack 是否可走嵌入点渲染（存在 clrwl_gbuffers，或经 Iris 标准 program
+	 * fallback 链激活——有意设计，patcher 已适配 mellow/Bliss/BSL/Complementary/Solas）。
 	 *
-	 * @return true 表示 pack 原生支持嵌入点标准。
+	 * @return true 表示嵌入点路径可用（任意有 gbuffers 的 pack 均满足）。
 	 */
 	boolean hasClrwlSupport();
-
-	/**
-	 * 当前 shaderpack 是否处于 fallback 模式（无 clrwl_gbuffers，经 Iris 标准 program
-	 * 链渲染嵌入内容）。
-	 *
-	 * @return fallback 模式标志。
-	 */
-	boolean isFallbackMode();
 
 	/**
 	 * 当前 Iris {@code ProgramSet}（无则 null）。
@@ -172,11 +165,6 @@ public interface IrisEmbedBridge {
 
 		@Override
 		public boolean hasClrwlSupport() {
-			return false;
-		}
-
-		@Override
-		public boolean isFallbackMode() {
 			return false;
 		}
 

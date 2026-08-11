@@ -15,6 +15,4 @@ public interface ProgramSetAccessor {
 	Optional<ProgramId> flywheel$getRealFallbackProgram(EmbedProgram programId);
 
 	Optional<ProgramSource> flywheel$getClrwlProgramSource(EmbedProgram programId);
-
-	boolean flywheel$isFallbackMode();
 }
