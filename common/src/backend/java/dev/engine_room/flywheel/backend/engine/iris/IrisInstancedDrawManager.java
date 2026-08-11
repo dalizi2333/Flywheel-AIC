@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL32;
 
@@ -186,7 +187,17 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 		// 阴影矩阵 frame buffer 上传（update 在引擎层完成，此处推送 GPU）
 		IrisShadowFrameUniforms.BUFFER.uploadGpu(encoder);
 
-		renderIris(solidDraws, true);
+		// OIT 材质（ORDER_INDEPENDENT，嵌入 OIT 启用时在 oitDraws）shadow 相位按实心提交——
+		// 否则 oitDraws 不入任何 shadow 相位 → 无阴影（OIT_EMBED_FIX_PLAN 2026-08-12 验收）。
+		// fromTransparency(ORDER_INDEPENDENT, true)=SHADOW 程序，OitMode.OFF，blend off。
+		var shadowDraws = solidDraws;
+		if (!oitDraws.isEmpty()) {
+			shadowDraws = new ArrayList<>(solidDraws.size() + oitDraws.size());
+			shadowDraws.addAll(solidDraws);
+			shadowDraws.addAll(oitDraws);
+		}
+
+		renderIris(shadowDraws, true);
 	}
 
 	/**
@@ -485,6 +496,10 @@ public class IrisInstancedDrawManager extends DrawManager<InstancedInstancer<?>>
 			oitFramebuffers.accumulate();
 			submitOitDraws(PipelineCompiler.OitMode.EVALUATE, pipeline);
 			oitFramebuffers.composite(target);
+			// 无 VSync 时 GPU 执行与 swap 竞争导致撕裂（26.1.2 无帧同步 fence）——OIT 段后同步，
+			// 保证本帧 OIT 内容在 swap 前完成（对齐 AIC 委托路径 InstancedDrawManager:447 同款）。
+			// 代价：glFinish 全局屏障把帧率钳到 GPU 总吞吐。
+			GL11.glFinish();
 		} catch (RuntimeException e) {
 			// 程序惰性编译失败/状态异常等——仅 OIT 降级，非 OIT 渲染不受影响
 			FlwBackend.LOGGER.error("Iris 嵌入点 OIT 渲染失败，禁用 OIT（非 OIT 渲染不受影响）", e);
