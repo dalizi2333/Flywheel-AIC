@@ -86,7 +86,7 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
   - **结论**：能用 `Materials.SOLID_BLOCK` 就别碰 OIT，除非你热爱凌晨两点调试着色器（README 吐槽同款）。
 - **2026-08-10 遮挡语义修复与已知限制**：
   - **composite 深度写入恢复（C1）**：26.1.2 移植误写 `depthMask(false)`（1.21.1 官方是 `depthMask(true)`），OIT 深度不进主缓冲 → 后方 MC 透明（玻璃/云）叠上来"变亮"。已恢复为官方语义：**真 OIT 开启且 `improvedTransparency:false` 时，OIT 方块正确遮挡/透过后方的原版透明物**（runClient 实测：铁齿轮挡玻璃/云 ✓，透过玻璃看铁齿轮 ✓）。
-  - **`improvedTransparency:true`（fabulous）下的取舍**：OIT 深度写在 itemEntity 合成目标（MC 主 pass 在 AfterOpaqueFeatures 后 `copyDepthFrom(main→itemEntity)` 会覆盖），合成链 `assets/minecraft/shaders/post/transparency.fsh` 按深度排序混合。当前修复 = composite 后把 itemEntity 深度整拷回主目标（钻 MC 随后把 main 深度散播回各目标的时序，让合成链拿到 OIT 深度）——**代价是半透明 OIT 方块（如 alpha=0.5）也会硬挡后画的玻璃/云**，无法复刻原版"半透明对半透明"的软混合轮廓。
+  - **`improvedTransparency:true`（fabulous）下的取舍**：OIT 深度写在 itemEntity 合成目标（MC 主 pass 在 AfterOpaqueFeatures 后 `copyDepthFrom(main→itemEntity)` 会覆盖），合成链 `assets/minecraft/shaders/post/transparency.fsh` 按深度排序混合。当前修复 = OIT 段绘制目标透传 itemEntity 合成目标（Q5 draw target 透传，composite 直接画入合成目标，合成链按深度排序混合时拿到 OIT 深度）——**代价是半透明 OIT 方块（如 alpha=0.5）也会硬挡后画的玻璃/云**，无法复刻原版“半透明对半透明”的软混合轮廓。
   - **为什么做不到"0.95 挡 95%"的软轮廓（架构边界，不修）**：原版染色玻璃 false 下"透过近玻璃看到远玻璃轮廓"靠 translucent 层内 `sortQuads` back-to-front 排序 + alpha 混合（软遮挡）；true 下靠深度隔离 + 合成链排序混合。OIT 方块是 `AfterOpaqueFeatures` 的**批量 instancing**（无法与 MC 方块逐块排序），与后画 MC translucent 之间只能硬挡（depth 淘汰，全有全无）或全透（不写深度），**无法表达中间 alpha 的软遮挡**。结论：真 OIT + fabulous 下，OIT 方块对原版透明物要么挡死（当前行为）、要么全透，二选一；需要正确混合请用普通 TRANSLUCENT 材质或关闭 fabulous。
 
 ### 使用 Qoder 打开项目
