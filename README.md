@@ -38,14 +38,16 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
 
 ### 渲染配置选项
 
-客户端配置文件 `neoforge/run/config/flywheel-client.toml` 的 `[flw_backends]` 段提供三个 26.1.2 迁移
-新增的渲染性能开关（默认均为性能优先，改后重启游戏生效）：
+客户端配置文件 `neoforge/run/config/flywheel-client.toml` 的 `[flw_backends]` 段提供五个 26.1.2 迁移
+新增的渲染配置开关（默认均为性能优先，改后重启游戏生效）：
 
 | 配置项 | 默认值 | 可选值 | 说明 |
 |---|---|---|---|
 | `materialUploadMode` | `BUFFER` | `BUFFER` / `RING_BUFFER` | 每 draw 材质块上传方式。`BUFFER`=单个持久 GpuBuffer + mapBuffer（无 GPU fence 同步，low 帧更稳）；`RING_BUFFER`=MC `DynamicUniformStorage` 环形 UBO（复用 MC 原生机制，但每帧有 fence 同步点，实测会拉低 low 帧） |
 | `uniformWriterMode` | `RAW` | `RAW` / `STD140` | 全局 UBO（frame/options/player/level）写入方式。`RAW`=raw 指针直写（无分配、无对齐算术，low 帧更稳）；`STD140`=MC `Std140Builder`（复用 MC 原生 std140 机制，实测有轻微 low 帧劣化） |
 | `uploadTiming` | `AFTER_OPAQUE` | `AFTER_OPAQUE` / `FRAME_START` | 上传/绘制调度（C12）。`AFTER_OPAQUE`=afterEntities 融合路径（上传+绘制单 encoder，严格等价 dev-aic 基线）；`FRAME_START`=FrameGraphSetupEvent 提前上传（拆分路径，实测约 4% 劣化，保留可选） |
+| `enableOit` | `false` | `true` / `false` | 真 OIT（`ORDER_INDEPENDENT` 材质的裸 GL 四阶段）开关。关闭时 `ORDER_INDEPENDENT` 降级为完全不透明走 RenderPipeline 委托（零额外开销、无撕裂，2026-08-10 定调契约）；开启恢复真 OIT（约 0.5ms 全屏 GPU 开销 + 帧同步代价，详见下节 C10） |
+| `oitBackend` | `AUTO` | `AUTO` / `NATIVE` / `EMBEDDED` | 仅 `enableOit=true` 时生效的 OIT 后端选择。`AUTO`=按环境自动（无 Iris→`NATIVE`，Iris+兼容 shaderpack→`EMBEDDED`）；`NATIVE`=Flywheel 原生 OitFramebuffer，Iris+shaderpack 下嵌入点侧不启用、`ORDER_INDEPENDENT` 降级为完全不透明（显式选择，非缺陷）；`EMBEDDED`=嵌入点 OIT（IrisOitFramebuffers 四阶段，mellow 单秩 4 层 + Bliss 双秩扩展；pack 未声明 `oit` 时嵌入点不启用、同样降级为完全不透明），无 Iris 时本项被原生路径忽略 |
 
 > 说明：`STD140` / `RING_BUFFER` 为"复用 MC 原生能力"的可选路径，默认关闭以换取更稳的 low 帧；
 > 需要对比或追求 MC 原生兼容性时可手动开启。
