@@ -18,7 +18,6 @@ import dev.engine_room.flywheel.backend.glsl.SourceComponent;
 import dev.engine_room.flywheel.backend.iris.EmbedProgram;
 import dev.engine_room.flywheel.backend.iris.IrisEmbedBridge;
 import dev.engine_room.flywheel.backend.iris.IrisVertex;
-import dev.engine_room.flywheel.lib.material.CutoutShaders;
 import dev.engine_room.flywheel.lib.util.ResourceUtil;
 import net.minecraft.resources.Identifier;
 
@@ -183,9 +182,13 @@ public class IrisProgramCompiler {
 
 		key.context().onCompile(compilation);
 
-		if (key.material().cutout() != CutoutShaders.OFF) {
-			compilation.define("_FLW_USE_DISCARD");
-		}
+		// AIC-CUTOUT-EMBED-FIX：嵌入路径对 CUTOUT 材质不启用 _FLW_USE_DISCARD。
+		// 原因：CUTOUT mesh 混入光影 gbuffers_terrain（不透明通道），光影 terrain fsh 输出的
+		// sampleColor 无 alpha 语义（普遍为 0/不确定），clrwl_computeDiscard 的 HALF 阈值
+		// （alpha<0.5 discard）会把整面丢弃（AIC 熔炉顶/底面在全部光影下消失，2026-08-14 实测）。
+		// 取舍：嵌入路径 CUTOUT 按不透明渲染（透明像素显示为纹理色，无真镂空）；
+		// 真镂空需嵌入点支持 gbuffers_cutout 通道（EmbedProgram 无此程序，留待官方决策）。
+		// 原生（非嵌入）路径的 CUTOUT discard 不受影响（PipelineCompiler 仍定义 _FLW_USE_DISCARD）。
 
 		if (key.isShadow()) {
 			compilation.define("CLRWL_IS_SHADOW");
