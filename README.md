@@ -90,6 +90,15 @@ Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecra
   - **composite 深度写入恢复（C1）**：26.1.2 移植误写 `depthMask(false)`（1.21.1 官方是 `depthMask(true)`），OIT 深度不进主缓冲 → 后方 MC 透明（玻璃/云）叠上来"变亮"。已恢复为官方语义：**真 OIT 开启且 `improvedTransparency:false` 时，OIT 方块正确遮挡/透过后方的原版透明物**（runClient 实测：铁齿轮挡玻璃/云 ✓，透过玻璃看铁齿轮 ✓）。
   - **`improvedTransparency:true`（fabulous）下的取舍**：OIT 深度写在 itemEntity 合成目标（MC 主 pass 在 AfterOpaqueFeatures 后 `copyDepthFrom(main→itemEntity)` 会覆盖），合成链 `assets/minecraft/shaders/post/transparency.fsh` 按深度排序混合。当前修复 = OIT 段绘制目标透传 itemEntity 合成目标（Q5 draw target 透传，composite 直接画入合成目标，合成链按深度排序混合时拿到 OIT 深度）——**代价是半透明 OIT 方块（如 alpha=0.5）也会硬挡后画的玻璃/云**，无法复刻原版“半透明对半透明”的软混合轮廓。
   - **为什么做不到"0.95 挡 95%"的软轮廓（架构边界，不修）**：原版染色玻璃 false 下"透过近玻璃看到远玻璃轮廓"靠 translucent 层内 `sortQuads` back-to-front 排序 + alpha 混合（软遮挡）；true 下靠深度隔离 + 合成链排序混合。OIT 方块是 `AfterOpaqueFeatures` 的**批量 instancing**（无法与 MC 方块逐块排序），与后画 MC translucent 之间只能硬挡（depth 淘汰，全有全无）或全透（不写深度），**无法表达中间 alpha 的软遮挡**。结论：真 OIT + fabulous 下，OIT 方块对原版透明物要么挡死（当前行为）、要么全透，二选一；需要正确混合请用普通 TRANSLUCENT 材质或关闭 fabulous。
+ 
+ ### Iris 嵌入路径 CUTOUT 说明（2026-08-14，AIC 实测反馈）
+ 
+ - **问题**：带透明像素纹理的面（模型烘焙判为 CUTOUT 材质，如格栅孔纹理）在全部测试光影包（mellow/Bliss/BSL/Complementary Re/Unbound/Solas）下**整面消失**；无光影正常。AIC 熔炉顶/底面实测，详见 `AIC_CUTOUT_EMBED_FIX.md`。
+ - **根因**：`FaceBakery.computeMaterialTransparency` 按纹理 UV 区域像素 alpha 判定 CUTOUT → 该面进入独立 CUTOUT mesh；嵌入路径 `IrisProgramCompiler` 对 CUTOUT 定义 `_FLW_USE_DISCARD` → `clrwl_computeDiscard` 按采样色 alpha<0.5 discard——**但 CUTOUT mesh 混入 gbuffers_terrain（不透明通道），光影 terrain fsh 输出的 sampleColor 无 alpha 语义（实测为 0/不确定）→ 整个面被 discard**。
+ - **修复（`26.1.2/aic-cutout-embed-fix`）**：嵌入路径对 CUTOUT **不再定义 `_FLW_USE_DISCARD`**，按不透明渲染；原生（非嵌入）路径不受影响，真镂空保留。
+ - **副作用（已知）**：嵌入路径下透明像素显示为纹理色（实测被光影 terrain 提亮为**白色**），无光影下仍真镂空。**嵌入路径的 CUTOUT 语义 = 不透明**，与原生路径不一致。
+ - **遗留（真镂空需官方决策）**：嵌入点 `EmbedProgram` 无 gbuffers_cutout 程序，且当前 6 个测试 pack 的 clrwl 程序覆盖均无 cutout——CUTOUT 内容只能混入 terrain 不透明通道。**光影下真镂空的规避方案：模型几何镂空**（孔位不生成面，任何渲染路径天然正确）。
+ - **建议**：`Transparency` 为 OPAQUE 的 CUTOUT 材质（`CutoutShaders`）在嵌入路径按不透明消费；需要镂空效果请用几何镂空模型，不要依赖纹理 alpha。
 
 ### 使用 Qoder 打开项目
 
