@@ -1,0 +1,7 @@
+{
+	"variants": {
+		"": {
+			"model": "flywheel_testmodelmod:block/test_blue_block"
+		}
+	}
+}

@@ -1,0 +1,19 @@
+{
+  "model": {
+    "type": "minecraft:select",
+    "property": "minecraft:display_context",
+    "cases": [
+      {
+        "when": ["firstperson_lefthand", "firstperson_righthand"],
+        "model": {
+          "type": "minecraft:composite",
+          "models": [
+            {"type": "minecraft:model", "model": "flywheel_testmodelmod:item/test_model"},
+            {"type": "minecraft:model", "model": "flywheel_testmodelmod:item/test_model_lens"}
+          ]
+        }
+      }
+    ],
+    "fallback": {"type": "minecraft:model", "model": "flywheel_testmodelmod:item/test_model"}
+  }
+}

@@ -1,0 +1,15 @@
+modLoader = "javafml"
+loaderVersion = "[0,)"
+license = "MIT"
+
+[[mods]]
+modId = "flywheel_testmod"
+version = "1.0.0"
+displayName = "Flywheel Test Mod"
+
+[[dependencies.flywheel_testmod]]
+modId = "flywheel"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "CLIENT"

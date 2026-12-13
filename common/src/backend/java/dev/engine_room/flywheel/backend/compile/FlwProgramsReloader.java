@@ -1,6 +1,7 @@
 package dev.engine_room.flywheel.backend.compile;
 
 import dev.engine_room.flywheel.backend.NoiseTextures;
+import dev.engine_room.flywheel.backend.item.GpuItemRenderer;
 import dev.engine_room.flywheel.lib.util.IdentifierUtil;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -16,6 +17,7 @@ public final class FlwProgramsReloader implements ResourceManagerReloadListener 
 
 	@Override
 	public void onResourceManagerReload(ResourceManager manager) {
+		GpuItemRenderer.clearForReload();
 		FlwPrograms.reload(manager);
 		NoiseTextures.reload(manager);
 	}

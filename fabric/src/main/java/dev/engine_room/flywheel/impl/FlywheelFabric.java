@@ -7,6 +7,7 @@ import dev.engine_room.flywheel.api.event.EndClientResourceReloadCallback;
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererCallback;
 import dev.engine_room.flywheel.backend.compile.FlwProgramsReloader;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
+import dev.engine_room.flywheel.backend.item.GpuItemRenderer;
 import dev.engine_room.flywheel.impl.mixin.fabric.ArgumentTypeInfosAccessor;
 import dev.engine_room.flywheel.impl.task.FlwTaskExecutor;
 import dev.engine_room.flywheel.impl.visualization.VisualizationEventHandler;
@@ -87,6 +88,7 @@ public final class FlywheelFabric implements ClientModInitializer {
 	}
 
 	private static void setupBackend() {
+		ClientLifecycleEvents.CLIENT_STOPPING.register(_ -> GpuItemRenderer.clear());
 		ReloadLevelRendererCallback.EVENT.register(level -> Uniforms.onReloadLevelRenderer());
 
 		ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloadListener(FlwProgramsReloader.ID, FlwProgramsReloader.INSTANCE);

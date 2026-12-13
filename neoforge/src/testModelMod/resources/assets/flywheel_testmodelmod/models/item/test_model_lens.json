@@ -1,0 +1,24 @@
+{
+	"parent": "flywheel_testmodelmod:block/cogwheel",
+	"textures": {
+		"lens": "flywheel_testmodelmod:block/gpu_item_probe/tinted_glass"
+	},
+	"elements": [
+		{
+			"from": [4, 12, 4],
+			"to": [5, 23, 12],
+			"faces": {
+				"east": {"uv": [0, 0, 16, 16], "texture": "#lens"},
+				"west": {"uv": [0, 0, 16, 16], "texture": "#lens"}
+			}
+		},
+		{
+			"from": [7, 12, 5],
+			"to": [8, 23, 13],
+			"faces": {
+				"east": {"uv": [0, 0, 16, 16], "texture": "#lens"},
+				"west": {"uv": [0, 0, 16, 16], "texture": "#lens"}
+			}
+		}
+	]
+}

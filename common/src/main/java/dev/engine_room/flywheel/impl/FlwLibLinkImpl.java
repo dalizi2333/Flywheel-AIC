@@ -15,6 +15,8 @@ import dev.engine_room.flywheel.impl.mixin.ModelPartAccessor;
 import dev.engine_room.flywheel.lib.internal.FlwLibLink;
 import dev.engine_room.flywheel.lib.transform.PoseTransformStack;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.rendertype.RenderSetup;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.world.entity.Entity;
@@ -87,5 +89,20 @@ public class FlwLibLinkImpl implements FlwLibLink {
 		} else {
 			return false;
 		}
+	}
+
+	@Override
+	public boolean drawOutsideIris(Runnable draw) {
+		return IrisCompat.drawOutsideIris(draw);
+	}
+
+	@Override
+	public boolean isIrisHandPass(boolean solidOnly) {
+		return IrisCompat.isHandPass(solidOnly);
+	}
+
+	@Override
+	public Map<String, RenderSetup.TextureAndSampler> irisPbrTextures(AbstractTexture atlas) {
+		return IrisCompat.pbrTextures(atlas);
 	}
 }

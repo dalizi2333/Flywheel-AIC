@@ -10,6 +10,8 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.engine_room.flywheel.api.internal.DependencyInjection;
 import dev.engine_room.flywheel.lib.transform.PoseTransformStack;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.renderer.rendertype.RenderSetup;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 
@@ -35,4 +37,7 @@ public interface FlwLibLink {
 	boolean isShaderPackInUse();
 
 	boolean isRenderingShadowPass();
+	boolean drawOutsideIris(Runnable draw);
+	boolean isIrisHandPass(boolean solidOnly);
+	Map<String, RenderSetup.TextureAndSampler> irisPbrTextures(AbstractTexture atlas);
 }

@@ -1,0 +1,24 @@
+{
+  "sources": [
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/copper_block",
+      "sprite": "flywheel_testmodelmod:block/gpu_item_probe/copper_block"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/tinted_glass",
+      "sprite": "flywheel_testmodelmod:block/gpu_item_probe/tinted_glass"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/stripped_spruce_log_top",
+      "sprite": "flywheel_testmodelmod:block/gpu_item_probe/stripped_spruce_log_top"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:block/stripped_spruce_log",
+      "sprite": "flywheel_testmodelmod:block/gpu_item_probe/stripped_spruce_log"
+    }
+  ]
+}

@@ -10,6 +10,14 @@ plugins {
 val modId = getExt("mod_id")
 val modName = getExt("mod_name")
 
+providers.gradleProperty("neoforge_repository_base").orNull?.trimEnd('/')?.let { repositoryBase ->
+    repositories.withType<MavenArtifactRepository>().configureEach {
+        if (url.host == "maven.neoforged.net") {
+            setUrl(repositoryBase + url.path)
+        }
+    }
+}
+
 neoForge {
     version = versionOf("neoforge")
     validateAccessTransformers = true

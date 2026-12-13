@@ -1,0 +1,9 @@
+{
+	"parent": "flywheel_testmodelmod:block/cogwheel",
+	"textures": {
+		"0": "minecraft:block/copper_block",
+		"3": "minecraft:block/copper_block",
+		"5": "minecraft:block/copper_block",
+		"particle": "minecraft:block/copper_block"
+	}
+}

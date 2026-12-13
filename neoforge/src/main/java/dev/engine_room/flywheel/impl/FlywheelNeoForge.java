@@ -8,6 +8,7 @@ import dev.engine_room.flywheel.api.event.EndClientResourceReloadEvent;
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererEvent;
 import dev.engine_room.flywheel.backend.compile.FlwProgramsReloader;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
+import dev.engine_room.flywheel.backend.item.GpuItemRenderer;
 import dev.engine_room.flywheel.impl.task.FlwTaskExecutor;
 import dev.engine_room.flywheel.impl.visualization.VisualizationEventHandler;
 import dev.engine_room.flywheel.lib.model.baked.NeoForgePartialModel;
@@ -95,6 +96,12 @@ public final class FlywheelNeoForge {
 
 	private static void registerBackendEventListeners(IEventBus gameEventBus, IEventBus modEventBus) {
 		gameEventBus.addListener((ReloadLevelRendererEvent e) -> Uniforms.onReloadLevelRenderer());
+		gameEventBus.addListener((ClientStoppingEvent e) -> GpuItemRenderer.clear());
+		modEventBus.addListener((EndClientResourceReloadEvent e) -> {
+			if (e.error().isEmpty()) {
+				GpuItemRenderer.logPipelineStatus();
+			}
+		});
 
 		modEventBus.addListener((AddClientReloadListenersEvent e) -> {
 			e.addListener(FlwProgramsReloader.ID, FlwProgramsReloader.INSTANCE);
