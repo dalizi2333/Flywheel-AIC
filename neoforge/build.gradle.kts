@@ -16,8 +16,10 @@ val backend = sourceSets.create("backend")
 val main = sourceSets.getByName("main")
 val testMod = sourceSets.create("testMod")
 val testModelMod = sourceSets.create("testModelMod")
+val s0 = sourceSets.create("s0")
 val compat = sourceSets.create("compat")
 val recipeViewers = listOf("jei", "rei", "emi").associateWith { sourceSets.create(it) }
+val benchmarkDirectory = layout.projectDirectory.dir("run/s0")
 
 configurations[compat.runtimeClasspathConfigurationName]
     .extendsFrom(configurations[main.runtimeClasspathConfigurationName])
@@ -85,6 +87,7 @@ neoForge {
 
     addModdingDependenciesTo(testMod)
     addModdingDependenciesTo(testModelMod)
+    addModdingDependenciesTo(s0)
 
     val flywheel = mods.getByName(getExt("mod_id")).apply {
         sourceSet(api)
@@ -96,6 +99,9 @@ neoForge {
     }
     val modelMod = mods.create("flywheel_testmodelmod") {
         sourceSet(testModelMod)
+    }
+    val benchmarkMod = mods.create("flywheel_s0") {
+        sourceSet(s0)
     }
 
     runs {
@@ -117,6 +123,13 @@ neoForge {
             gameDirectory.set(layout.projectDirectory.dir("run/vanilla"))
             loadedMods.set(setOf(flywheel, modelMod))
             systemProperty("flywheel.testmodelmod.render", "true")
+        }
+        create("s0") {
+            client()
+            gameDirectory.set(benchmarkDirectory)
+            loadedMods.set(setOf(flywheel, modelMod, benchmarkMod))
+            systemProperty("flywheel.test.s0", "true")
+            systemProperty("flywheel.test.entitySkins", providers.gradleProperty("entitySkinProbe").getOrElse("false"))
         }
         create("clientShaders") {
             client()
@@ -158,6 +171,43 @@ neoForge {
     }
 }
 
+// Seed the isolated benchmark client once. Never replace existing client settings.
+tasks.matching { it.name == "runS0" }.configureEach {
+    val directory = benchmarkDirectory.asFile
+    doFirst {
+        val options = directory.resolve("options.txt")
+        if (!options.exists()) {
+            options.parentFile.mkdirs()
+            options.writeText("""
+                onboardAccessibility:false
+                pauseOnLostFocus:false
+                renderDistance:5
+                simulationDistance:5
+                enableVsync:false
+                maxFps:260
+                guiScale:2
+                tutorialStep:none
+                showAutosaveIndicator:false
+                soundCategory_master:0.0
+                bobView:false
+                inactivityFpsLimit:"minimized"
+            """.trimIndent())
+        }
+        val loader = directory.resolve("config/fml.toml")
+        if (!loader.exists()) {
+            loader.parentFile.mkdirs()
+            loader.writeText("earlyWindowControl = false\n")
+        }
+    }
+}
+
+tasks.processResources {
+    from(rootProject.file("tools/asset-service/schema.sql")) {
+        into("flywheel")
+        rename { "skin-schema.sql" }
+    }
+}
+
 jarSets {
     mainSet.outgoing("flywheel")
 
@@ -172,11 +222,17 @@ defaultPackageInfos {
 }
 
 dependencies {
+    if (providers.gradleProperty("withPostgres").isPresent) {
+        "jarJar"(runtimeOnly("org.postgresql:postgresql:42.7.15") {
+            isTransitive = false
+        })
+    }
     compileOnly(libs.sodium.neoforge.api)
     compileOnly(libs.iris.neoforge)
 
     "testModImplementation"(files(api.output, main.output))
     "testModelModImplementation"(files(api.output, lib.output))
+    "s0Implementation"(files(api.output, lib.output, backend.output))
 
     // The NeoForge publication has a boot library and a separate mod JAR.
     "compatRuntimeOnly"(libs.sodium.neoforge.runtime)

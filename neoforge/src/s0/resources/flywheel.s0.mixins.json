@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.engine_room.flywheel.s0.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "SubmitNodeCollectionMixin",
+    "GuiItemAtlasMixin",
+    "GpuItemRendererMixin",
+    "RenderTypeMixin",
+    "RenderPassMixin",
+    "TransformMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

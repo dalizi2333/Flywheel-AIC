@@ -1,0 +1,11 @@
+modLoader = "javafml"
+loaderVersion = "[0,)"
+license = "MIT"
+
+[[mods]]
+modId = "flywheel_s0"
+version = "1.0.0"
+displayName = "Flywheel S0 benchmark"
+
+[[mixins]]
+config = "flywheel.s0.mixins.json"

@@ -46,6 +46,7 @@ public final class FlywheelNeoForge {
 
 		NeoForgeFlwConfig.INSTANCE.registerSpecs(modContainer);
 
+		dev.engine_room.flywheel.api.skin.ClientSkins.install(modEventBus);
 		registerImplEventListeners(gameEventBus, modEventBus);
 		registerLibEventListeners(gameEventBus, modEventBus);
 		registerBackendEventListeners(gameEventBus, modEventBus);

@@ -1,0 +1,113 @@
+// Standalone JDK 25 operator utility. No Minecraft session or HTTP server required.
+import dev.engine_room.flywheel.api.skin.SkinAsset;
+import dev.engine_room.flywheel.api.skin.SkinDatabase;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.HexFormat;
+import java.util.UUID;
+
+class Manage {
+    static String id(String name, int max) {
+        var id = System.getenv(name);
+        if (id == null || id.length() > max || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))
+            throw new IllegalArgumentException(name);
+        return id;
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("init")) {
+            try (var db = SkinDatabase.connect()) { SkinDatabase.initialize(db); }
+            System.out.println("Asset schema ready");
+            return;
+        }
+        if (!((args.length == 2 && args[0].equals("show")) ||
+              (args.length == 4 && args[0].equals("equip")) ||
+              (args.length == 3 && args[0].equals("revoke"))))
+            throw new IllegalArgumentException("init | show UUID | equip UUID expectedRevision file | revoke UUID expectedRevision");
+        var realm = SkinDatabase.realm();
+        var player = UUID.fromString(args[1]);
+        var adapter = id("FW_ADAPTER",128);
+        var target = id("FW_TARGET",192);
+        byte[] bytes = null;
+        String digest = null;
+        if (args[0].equals("equip")) {
+            try (var in = Files.newInputStream(Path.of(args[3]))) {
+                bytes = in.readNBytes(SkinAsset.MAX_BYTES + 1);
+            }
+            SkinAsset.decode(bytes);
+            digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        }
+        try (var db = SkinDatabase.connect()) {
+            db.setAutoCommit(false);
+            try {
+                long revision = 0;
+                String old = null;
+                try (var query = db.prepareStatement("""
+                        SELECT revision,digest FROM fw_binding
+                        WHERE realm=? AND subject=? AND adapter=? AND target=?
+                        """)) {
+                    query.setString(1,realm);
+                    query.setObject(2,player);
+                    query.setString(3,adapter);
+                    query.setString(4,target);
+                    try (var row = query.executeQuery()) {
+                        if (row.next()) {
+                            revision = row.getLong(1);
+                            old = row.getString(2);
+                        }
+                    }
+                }
+                if (args[0].equals("show")) {
+                    System.out.println("revision=" + revision + " digest=" + old);
+                    db.commit();
+                    return;
+                }
+                if (revision != Long.parseLong(args[2])) throw new SQLException("Stale revision, current=" + revision);
+                if (bytes != null) {
+                    update(db,"INSERT INTO fw_asset VALUES (?,?,?) ON CONFLICT DO NOTHING",realm,digest,bytes);
+                    update(db,"INSERT INTO fw_entitlement VALUES (?,?,?) ON CONFLICT DO NOTHING",realm,player,digest);
+                    try (var lock = db.prepareStatement("""
+                            SELECT 1 FROM fw_entitlement WHERE realm=? AND subject=? AND digest=? FOR KEY SHARE
+                            """)) {
+                        lock.setString(1,realm);
+                        lock.setObject(2,player);
+                        lock.setString(3,digest);
+                        try (var rows = lock.executeQuery()) {
+                            if (!rows.next()) throw new SQLException("Concurrent grant revocation");
+                        }
+                    }
+                } else {
+                    if (old == null) throw new SQLException("No active binding to revoke");
+                    update(db,"DELETE FROM fw_entitlement WHERE realm=? AND subject=? AND digest=?",realm,player,old);
+                }
+                int changed = revision == 0 ?
+                        update(db,"INSERT INTO fw_binding VALUES (?,?,?,?,1,?) ON CONFLICT DO NOTHING",
+                                realm,player,adapter,target,digest) :
+                        update(db,"""
+                            UPDATE fw_binding SET digest=?,revision=revision+1
+                            WHERE realm=? AND subject=? AND adapter=? AND target=? AND revision=?
+                            """,digest,realm,player,adapter,target,revision);
+                if (changed != 1) throw new SQLException("Concurrent edit, read current revision first");
+                if (bytes == null)
+                    update(db,"UPDATE fw_binding SET digest=NULL,revision=revision+1 WHERE realm=? AND subject=? AND digest=?",
+                            realm,player,old);
+                db.commit();
+                System.out.println("revision=" + (revision+1) + " digest=" + digest);
+            } catch (Exception error) {
+                db.rollback();
+                throw error;
+            }
+        }
+    }
+
+    static int update(Connection db, String sql, Object... parameters) throws SQLException {
+        try (var cmd = db.prepareStatement(sql)) {
+            for (int i = 0; i < parameters.length; i++) cmd.setObject(i+1, parameters[i]);
+            return cmd.executeUpdate();
+        }
+    }
+}

@@ -10,6 +10,11 @@ val lib = sourceSets.create("lib")
 val backend = sourceSets.create("backend")
 val main = sourceSets.getByName("main")
 
+// The mod packages the same portable sources as the standalone renderer.
+api.java.srcDir(rootProject.file("standalone/api/src/main/java"))
+backend.java.srcDir(rootProject.file("standalone/core/src/main/java"))
+backend.resources.srcDir(rootProject.file("standalone/core/src/main/resources"))
+
 loom.accessWidenerPath = project(projects.flywheelFabric.path).file("src/main/resources/flywheel.accesswidener")
 
 transitiveSourceSets {

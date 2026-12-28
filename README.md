@@ -11,6 +11,12 @@
 <br>
 </div>
 
+### Flywheel-AIC
+
+[Desktop libraries and companion forks](standalone/MODULES.md) · [Stage](standalone/README.md) · [Minecraft development plan](log/26.1.2-gpu-item-vertices-plan.md) · [Session skins](docs/session-skins.md)
+
+Build the Java 21 renderer independently with `./gradlew -p standalone desktopLibraries`. The Minecraft build uses Java 25 and includes the shared renderer sources. Desktop hosts manage their own GL context. The standalone libraries do not require a Minecraft installation.
+
 ### About
 
 The goal of this project is to provide tools for mod developers so they no longer have to worry about performance, or
