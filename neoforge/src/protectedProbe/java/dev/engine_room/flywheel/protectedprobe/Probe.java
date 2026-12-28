@@ -20,6 +20,7 @@ final class Probe {
 	static final boolean TRANSFER = has("instance");
 	static final boolean OBSERVERS = TRANSFER && has("observers");
 	static final boolean CLUSTER = OBSERVERS && has("cluster");
+	static final boolean REALMS = CLUSTER && has("realms");
 	static final boolean RETRY = has("retry");
 	static final boolean BURST = has("burst");
 	static final boolean REUSE = has("reuse");
@@ -34,7 +35,7 @@ final class Probe {
 	private static final String HASH_X = CLUSTER || MANY ? read("hash-x") : "";
 	private static final String HASH_Y = CLUSTER ? read("hash-y") : "";
 	// Cluster grants to A. X in A's hand, Y in B's hand. Switch servers after phases 2 and 5.
-	static final int[] MASK = {3, 2, 3, 1, 3, 2, 2, 3};
+	static final int[] MASK = REALMS ? new int[]{3, 2, 3, 0, 1, 0, 3, 2} : new int[]{3, 2, 3, 1, 3, 2, 2, 3};
 	static final Identifier TARGET = TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
 	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5;
 	static final int AWAY = 10, RETURN = 11, REJOIN = 12;

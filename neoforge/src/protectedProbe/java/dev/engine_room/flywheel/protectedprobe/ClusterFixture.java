@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.util.Objects;
 import java.util.UUID;
 
+import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 
@@ -28,6 +29,7 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 /** Operator actions only. No fixture calls the skin registry, sends a skin or copies assets to S2. */
 final class ClusterFixture {
 	static final UUID SUBJECT_A = id(A), SUBJECT_B = id(B);
+	private static final String PRIMARY = "probe_" + DIR.getFileName(), SECONDARY = PRIMARY + "_second";
 	private static final Identifier ADAPTER = Identifier.parse("tacz:display"), GEAR = Identifier.parse("fwprobe:gear");
 	private static final Path X = Path.of("mare-io.fwskin"), Y = Path.of("variant.fwskin");
 
@@ -44,7 +46,7 @@ final class ClusterFixture {
 	}
 
 	static int[] prepare(boolean second) throws Exception {
-		if (!"127.0.0.1".equals(System.getenv("FW_PG_HOST")) || !SkinDatabase.realm().equals("probe_" + DIR.getFileName()))
+		if (!"127.0.0.1".equals(System.getenv("FW_PG_HOST")) || !SkinDatabase.realm().equals(REALMS && second ? SECONDARY : PRIMARY))
 			throw new IllegalStateException("Isolated loopback realm required");
 		if (TARGET.equals(OTHER) || hash(TARGET).equals(hash(OTHER)))
 			throw new AssertionError("Expected two distinct instance keys and assets");
@@ -55,12 +57,50 @@ final class ClusterFixture {
 				db.setAutoCommit(false);
 				seed(db, TARGET, X);
 				seed(db, OTHER, Y);
+				if (REALMS) {
+					// Mirror content and bindings only. S2 starts with no entitlements.
+					mirror(db, "INSERT INTO fw_asset SELECT ?,digest,body FROM fw_asset WHERE realm=?", 2);
+					mirror(db, "INSERT INTO fw_binding SELECT ?,subject,adapter,target,revision,digest FROM fw_binding WHERE realm=?", 4);
+				}
 				db.commit();
 			} else if (Files.exists(X) || Files.exists(Y)) {
 				throw new AssertionError("S2 must start without fixture assets");
 			}
 			return new int[]{size(db, TARGET), size(db, OTHER)};
 		}
+	}
+
+	private static void mirror(Connection db, String sql, int expected) throws Exception {
+		try (var statement = db.prepareStatement(sql)) {
+			statement.setString(1, SECONDARY);
+			statement.setString(2, PRIMARY);
+			if (statement.executeUpdate() != expected) throw new AssertionError("Incomplete secondary realm");
+		}
+	}
+
+	// Read both partitions independently of the production lookup. A switch must not mutate the idle realm.
+	static void verifyRealms(int phase) throws Exception {
+		int primary = 0, secondary = 0;
+		try (var db = SkinDatabase.connect();
+				var query = db.prepareStatement("SELECT realm,subject,digest FROM fw_entitlement WHERE realm IN (?,?)")) {
+			isolated(db);
+			query.setString(1, PRIMARY);
+			query.setString(2, SECONDARY);
+			try (var result = query.executeQuery()) {
+				while (result.next()) {
+					if (!SUBJECT_A.equals(result.getObject(2, UUID.class))) throw new AssertionError("Unexpected entitled viewer");
+					String digest = result.getString(3);
+					int bit = hash(TARGET).equals(digest) ? 1 : hash(OTHER).equals(digest) ? 2 : 0;
+					if (bit == 0) throw new AssertionError("Unexpected entitlement digest");
+					if (PRIMARY.equals(result.getString(1))) primary |= bit;
+					else secondary |= bit;
+				}
+			}
+		}
+		boolean onSecond = phase >= 3 && phase <= 5;
+		if (primary != (onSecond ? MASK[2] : MASK[phase]) || secondary != (onSecond ? MASK[phase] : 0))
+			throw new AssertionError("Entitlements crossed realms at phase " + phase);
+		LogUtils.getLogger().info("CLUSTER_REALMS phase={} primary={} secondary={} Bdenied=true", phase, primary, secondary);
 	}
 
 	private static int size(Connection db, Identifier key) throws Exception {

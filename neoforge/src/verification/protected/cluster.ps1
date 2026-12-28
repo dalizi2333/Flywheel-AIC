@@ -18,6 +18,7 @@ $port | Set-Content -Encoding ascii "$base/primary.port"
 $secondaryPort | Set-Content -Encoding ascii "$base/secondary.port"
 [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/other"
 $null = New-Item -ItemType File -Path "$base/cluster"
+if ($Realms) { $null = New-Item -ItemType File -Path "$base/realms" }
 
 # Derive a second FWS1 fixture on S1. Cool the ARGB palette and icon. Adjust green so this is distinct even after RGBA/BGRA repacking.
 $variant = "$serverDir/variant.fwskin"
@@ -36,7 +37,7 @@ $digestY | Set-Content -Encoding ascii "$base/hash-y"
 
 function Get-ClusterReceipt([string] $Role,[int] $Stage) {
     if ($Role -eq 'ViewerB') { return '0 none 0 none' }
-    $x = @(1,1,2,3,3,3,3,4)[$Stage]
-    $y = @(1,1,1,1,2,2,3,3)[$Stage]
+    $x = if ($Realms) { @(1,1,2,2,3,3,4,4)[$Stage] } else { @(1,1,2,3,3,3,3,4)[$Stage] }
+    $y = if ($Realms) { @(1,1,1,1,1,1,2,2)[$Stage] } else { @(1,1,1,1,2,2,3,3)[$Stage] }
     return "$($x * $length) $digest $($y * $length) $digestY"
 }

@@ -156,7 +156,7 @@ final class ClusterServer {
 		if (phase == 2) {
 			oldA = new WeakReference<>(first.connection);
 			oldB = new WeakReference<>(other.connection);
-			ClusterFixture.change(3);
+			if (!REALMS) ClusterFixture.change(3);
 		}
 		first = other = null;
 		paired = leaving = false;
@@ -185,7 +185,8 @@ final class ClusterServer {
 		mark("phase" + phase);
 	}
 
-	private void audit(int step) {
+	private void audit(int step) throws Exception {
+		if (REALMS) ClusterFixture.verifyRealms(step);
 		synchronized (ClusterServer.class) {
 			if (invalid || pages <= baseline || lastMask != MASK[step])
 				throw new AssertionError("Expected all four bindings and A mask " + MASK[step] + " at " + step

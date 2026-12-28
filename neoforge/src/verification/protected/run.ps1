@@ -10,12 +10,14 @@ param(
     [switch] $Observers,
     [switch] $Tracking,
     [switch] $Cluster,
+    [switch] $Realms,
     [switch] $Burst,
     [switch] $Retry,
     [switch] $Reuse,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
+if ($Realms) { $Cluster = $true }
 if ($Reuse) {
     if ($Observers -or $Tracking -or $Cluster -or $Burst -or $Retry) { throw '-Reuse requires private inventory instances' }
     $Instances = $true
@@ -140,6 +142,7 @@ try {
     if ($Cluster) {
         $vars2 = $vars.Clone()
         $vars2.FW_PROBE_SECOND = 'true'
+        if ($Realms) { $vars2.FW_REALM = "probe_${test}_second" }
         $second = Start-ViewerProbeProcess Second -Variables $vars2 -Isolate
         $procs += $second
         Wait-ProbeFiles 'second.ready'

@@ -22,9 +22,9 @@ import net.neoforged.neoforge.common.NeoForge;
 
 /** One JVM per viewer for the entire S1 -> S2 -> S1 trip, including all receipt counters. */
 final class ClusterClient {
-	private static final int[] INSTALL_X = {1, 1, 2, 3, 3, 3, 3, 4};
-	private static final int[] INSTALL_Y = {1, 1, 1, 1, 2, 2, 3, 3};
-	private static final int[] CLEAR_X = {0, 1, 1, 1, 1, 2, 2, 2};
+	private static final int[] INSTALL_X = REALMS ? new int[]{1, 1, 2, 2, 3, 3, 4, 4} : new int[]{1, 1, 2, 3, 3, 3, 3, 4};
+	private static final int[] INSTALL_Y = REALMS ? new int[]{1, 1, 1, 1, 1, 1, 2, 2} : new int[]{1, 1, 1, 1, 2, 2, 3, 3};
+	private static final int[] CLEAR_X = REALMS ? new int[]{0, 1, 1, 1, 1, 2, 2, 3} : new int[]{0, 1, 1, 1, 1, 2, 2, 2};
 	private final int primary = Integer.parseInt(read("primary.port"));
 	private final int secondary = Integer.parseInt(read("secondary.port"));
 	private String role;
@@ -128,8 +128,8 @@ final class ClusterClient {
 		if (frames++ == 0) started = now;
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(2)) return;
 		String report = report(TARGET) + " " + report(OTHER);
-		LogUtils.getLogger().info("CLUSTER_PHASE {} phase={} port={} mask={} X/Y={} {}", role, phase, port(), mask,
-				report, GunCheck.status());
+		LogUtils.getLogger().info("CLUSTER_PHASE {} phase={} port={} mask={} X/Y={} {} {}", role, phase, port(), mask,
+				report, GunCheck.status(), Receipt.codecStats());
 		Files.writeString(DIR.resolve(role + ".receipt" + phase), report);
 		mark(role + ".ack" + phase);
 		acknowledged = true;
