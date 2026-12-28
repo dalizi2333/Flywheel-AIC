@@ -23,14 +23,15 @@ import net.neoforged.neoforge.common.NeoForge;
 /** Test-only observation of completed TaCZ hand and world draws. Never saves or owns the borrowed resources. */
 public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	private static final GunCheck INSTANCE = new GunCheck();
-	private static final Identifier GEAR = Identifier.fromNamespaceAndPath("fwprobe", "gear");
-	private static final int ORIGINAL = 264, MARE = 5784;
+	static final Identifier GEAR = Identifier.fromNamespaceAndPath("fwprobe", "gear");
+	static final int ORIGINAL = 264, MARE = 5784;
 	private static int draws, vertices, uploads, mareUploads, checkedUploads;
 	private static boolean batched;
 	private static GpuBuffer vbo;
 	private static Image base, icon;
 	private static final List<GpuBuffer> worldBuffers = new ArrayList<>();
 	private static int ground, remote, plain, worldUploads, totalWorldUploads;
+	private static Identifier remoteKey;
 
 	private static int lastSamples, groundSamples, remoteSamples;
 
@@ -48,6 +49,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 			if (PolyMeshGpuRenderer.observer == null) PolyMeshGpuRenderer.observer = INSTANCE;
 			draws = vertices = uploads = 0;
 			ground = remote = plain = worldUploads = 0;
+			remoteKey = null;
 			lastSamples = groundSamples = remoteSamples = 0;
 			batched = false;
 		});
@@ -64,14 +66,18 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	@Override
 	public void uploaded(boolean flywheel, int count) {
 		uploads++;
-		if (flywheel && count == MARE) mareUploads++;
+		if (flywheel && count == MARE) {
+			mareUploads++;
+			if (Probe.CLUSTER) ClusterDraw.handUploaded(uploadedBuffer(ItemSkins.model(Probe.TARGET)));
+		}
 	}
 
 	@Override
 	public void worldUploaded(Identifier key, GpuBuffer buffer, int count) {
-		if (!Probe.TARGET.equals(key) || count != MARE || buffer.isClosed())
+		if (!(Probe.CLUSTER ? Probe.OTHER : Probe.TARGET).equals(key) || count != MARE || buffer.isClosed())
 			throw new AssertionError("Unexpected world mesh upload");
-		worldBuffers.add(buffer);
+		if (Probe.CLUSTER) ClusterDraw.worldUploaded(buffer);
+		else worldBuffers.add(buffer);
 		worldUploads++;
 		totalWorldUploads++;
 	}
@@ -81,9 +87,15 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (!Probe.OBSERVERS) return;
 		int samples = lastSamples;
 		lastSamples = 0;
-		if (count != (replacement ? MARE : ORIGINAL) || replacement && !Probe.TARGET.equals(key))
+		if (count != (replacement ? MARE : ORIGINAL) || replacement && !(Probe.CLUSTER ? Probe.OTHER : Probe.TARGET).equals(key))
 			throw new AssertionError("Wrong world mesh for " + context + " " + key + " vertices=" + count);
-		if (Probe.TARGET.equals(key)) {
+		if (Probe.CLUSTER) {
+			if (context != ItemDisplayContext.THIRD_PERSON_RIGHT_HAND)
+				throw new AssertionError("Unexpected cluster draw " + context);
+			remoteKey = key;
+			remote += count;
+			remoteSamples += samples;
+		} else if (Probe.TARGET.equals(key)) {
 			if (context == ItemDisplayContext.GROUND) {
 				ground += count;
 				groundSamples += samples;
@@ -95,6 +107,19 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 			plain += count;
 			remoteSamples += samples;
 		}
+	}
+
+	static boolean clusterMatches(boolean first, int mask) {
+		if (mask < 0 || mask > 3 || !first && mask != 0) throw new AssertionError("Invalid cluster grants " + mask);
+		// An upload frame is never a stable sample. B sees X in the world and holds Y, both original.
+		return ClusterDraw.matches(first, mask) && batched && draws == 1 && uploads == 0 && worldUploads == 0
+				&& vertices == ((mask & 1) != 0 ? MARE : ORIGINAL) && remoteSamples > 0
+				&& (first ? Probe.OTHER : Probe.TARGET).equals(remoteKey)
+				&& remote == ((mask & 2) != 0 ? MARE : ORIGINAL);
+	}
+
+	static void clusterReleased() {
+		ClusterDraw.released();
 	}
 
 	static boolean worldMatches(boolean first, int phase, boolean installed) {
@@ -143,6 +168,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	// TaCZ exposes the material and its asset, but not the uploaded VBO. A test-only read
 	// avoids calling prepare(), which would create a new binding and change the draw under test.
 	private static GpuBuffer uploadedBuffer(ItemSkins.DisplayModel model) {
+		if (model == null) throw new AssertionError("Missing display model during hand upload");
 		try {
 			var field = ItemSkins.DisplayModel.class.getDeclaredField("mesh");
 			if (!field.trySetAccessible()) throw new AssertionError("TaCZ mesh is not visible to the probe");
@@ -154,7 +180,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		}
 	}
 
-	private record Image(NativeImage pixels, GpuTexture gpu) {
+	record Image(NativeImage pixels, GpuTexture gpu) {
 		boolean open() { return !pixels.isClosed() && !gpu.isClosed(); }
 
 		void assertClosed() {
@@ -162,7 +188,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		}
 	}
 
-	private static Image image(Identifier id, SkinPixels expected) {
+	static Image image(Identifier id, SkinPixels expected) {
 		var texture = Minecraft.getInstance().getTextureManager().getTexture(id);
 		if (!(texture instanceof DynamicTexture dynamic)) throw new AssertionError("Missing dynamic texture " + id);
 		var pixels = dynamic.getPixels();
@@ -183,7 +209,8 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 
 	static void neverMounted() {
 		if (mareUploads != 0 || totalWorldUploads != 0) throw new AssertionError("Unauthorized display mesh uploaded");
-		released();
+		if (Probe.CLUSTER) clusterReleased();
+		else released();
 	}
 
 	static void released() {
@@ -206,6 +233,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 				+ ",mareUploads=" + mareUploads + ",revision=" + ItemSkins.revision(Probe.TARGET)
 				+ ",ground=" + ground + ",remote=" + remote + ",plain=" + plain + ",worldUploads=" + totalWorldUploads
 				+ ",groundSamples=" + groundSamples + ",remoteSamples=" + remoteSamples
-				+ ",vbo=" + (vbo == null ? "none" : vbo.isClosed() ? "closed" : "open") + "]";
+				+ (Probe.CLUSTER ? ",remoteKey=" + remoteKey + ClusterDraw.status()
+						: ",vbo=" + (vbo == null ? "none" : vbo.isClosed() ? "closed" : "open")) + "]";
 	}
 }

@@ -17,12 +17,19 @@ final class Probe {
 	static final Path DIR = Path.of(System.getProperty("flywheel.s2c.dir"));
 	static final boolean TRANSFER = has("instance");
 	static final boolean OBSERVERS = TRANSFER && has("observers");
+	static final boolean CLUSTER = OBSERVERS && has("cluster");
 	static final boolean TRACKING = OBSERVERS && has("tracking");
-	static final UUID ITEM = TRANSFER ? instance() : null;
+	static final UUID ITEM = TRANSFER ? UUID.fromString(read("instance")) : null;
+	static final UUID SECOND = CLUSTER ? UUID.fromString(read("other")) : null;
+	static final Identifier OTHER = CLUSTER ? ItemSkinInstance.key(SECOND) : null;
+	private static final String HASH_X = CLUSTER ? read("hash-x") : "";
+	private static final String HASH_Y = CLUSTER ? read("hash-y") : "";
+	// Cluster grants to A. X in A's hand, Y in B's hand. Switch servers after phases 2 and 5.
+	static final int[] MASK = {3, 2, 3, 1, 3, 2, 2, 3};
 	static final Identifier TARGET = TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
 	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5;
 	static final int AWAY = 10, RETURN = 11, REJOIN = 12;
-	static final int LAST = TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
+	static final int LAST = CLUSTER ? MASK.length - 1 : TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
 	// Cumulative server traffic to A. Stow, revoke and untrack clear the session.
 	// Disconnect releases locally. A fresh grant, tracking start or login installs once.
 	static final int[] MODELS = OBSERVERS ? new int[]{0, 1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 5}
@@ -38,9 +45,15 @@ final class Probe {
 		return TRANSFER ? MODELS[phase] > CLEARS[phase] : phase == 1 || phase == 4 || phase == GRANTED_LOGIN;
 	}
 
-	private static UUID instance() {
+	static String hash(Identifier key) {
+		if (TARGET.equals(key)) return HASH_X;
+		if (CLUSTER && OTHER.equals(key)) return HASH_Y;
+		throw new IllegalArgumentException("Unexpected target " + key);
+	}
+
+	static String read(String name) {
 		try {
-			return UUID.fromString(Files.readString(DIR.resolve("instance")).trim());
+			return Files.readString(DIR.resolve(name)).trim();
 		} catch (IOException error) {
 			throw new UncheckedIOException(error);
 		}

@@ -145,9 +145,9 @@ final class SlotCheck {
 		}
 	}
 
-	private record Icon(List<?> identity, RenderType type) {}
+	record Icon(List<?> identity, RenderType type) {}
 
-	private static Icon resolve(Minecraft mc, ItemStack stack, int slot) {
+	static Icon resolve(Minecraft mc, ItemStack stack, int slot) {
 		var state = new TrackingItemStackRenderState();
 		mc.getItemModelResolver().updateForTopItem(state, stack, ItemDisplayContext.GUI, mc.level, mc.player, slot);
 		var collector = new IconCollector();

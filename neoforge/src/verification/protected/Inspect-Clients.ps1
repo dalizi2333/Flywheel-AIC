@@ -5,6 +5,7 @@
 param(
     [Parameter(Mandatory)][string] $Asset,
     [string[]] $Clients,
+    [string] $Variant,
     [switch] $SelfTest,
     [hashtable] $VerifiedFiles
 )
@@ -61,6 +62,17 @@ public sealed class ClientScan {
         signatures.Add(("mesh tail", asset.AsSpan(asset.Length-64).ToArray()));
         Texture(asset,4,16,"palette");
         Texture(asset,Icon,32,"icon");
+    }
+
+    // Two colourways of the same mesh share all geometry signatures.
+    public void IncludeVariant(byte[] original, byte[] variant) {
+        if (original.Length != variant.Length || !original.AsSpan(Parts).SequenceEqual(variant.AsSpan(Parts))
+            || !original.AsSpan(0,4).SequenceEqual(variant.AsSpan(0,4)))
+            throw new InvalidDataException("Variant must have the same FWS1 mesh");
+        signatures.Add(("variant header",variant.AsSpan(0,96).ToArray()));
+        signatures.Add(("variant base64",Encoding.ASCII.GetBytes(Convert.ToBase64String(variant,0,72))));
+        Texture(variant,4,16,"variant palette");
+        Texture(variant,Icon,32,"variant icon");
     }
 
     void Texture(byte[] asset,int start,int side,string label) {
@@ -173,6 +185,12 @@ $fixture = Get-Item -LiteralPath $Asset -Force
 if ($fixture.PSIsContainer -or $fixture.Length -gt 180224) { throw 'Expected a bounded FWS1 file' }
 $data = [IO.File]::ReadAllBytes($fixture.FullName)
 $scan = [Flywheel.Protected.ClientScan]::new($data,$decode)
+if ($Variant) {
+    $other = Get-Item -LiteralPath $Variant -Force
+    if ($other.Length -ne $fixture.Length) { throw 'Unexpected variant size' }
+    $variantData = [IO.File]::ReadAllBytes($other.FullName)
+    $scan.IncludeVariant($data,$variantData)
+}
 
 # Share a fresh table only across the phases of a single run. Never cache the bytes or
 # skip the content check, even for identical file names, lengths and write times.
@@ -186,6 +204,7 @@ if ($null -ne $VerifiedFiles) {
     $inputAsset = [IO.MemoryStream]::new($data,$false)
     try { $assetHash = (Get-FileHash -Algorithm SHA256 -InputStream $inputAsset).Hash }
     finally { $inputAsset.Dispose() }
+    if ($Variant) { $assetHash += [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($variantData)) }
 }
 
 if ($SelfTest) {
@@ -200,6 +219,10 @@ if ($SelfTest) {
         throw "Inspection missed the $expected fixture"
     }
     Assert-ResidueDetected ([IO.MemoryStream]::new($data)) 'FWS1 header'
+    if ($Variant) {
+        Assert-ResidueDetected ([IO.MemoryStream]::new($variantData,0,96,$false)) 'variant header'
+        Write-Output 'PROTECTED_VARIANT_SELF_TEST_PASS'
+    }
     $sample = [IO.MemoryStream]::new()
     $sample.SetLength(256KB-23)
     $sample.Position = $sample.Length
@@ -231,6 +254,7 @@ foreach ($dir in $Clients) {
     $root = Get-Item -LiteralPath $dir -Force
     if (!$root.PSIsContainer -or $root.LinkType) { throw "Expected a client directory at $dir" }
     $scan = [Flywheel.Protected.ClientScan]::new($data,$decode)
+    if ($Variant) { $scan.IncludeVariant($data,$variantData) }
     $reused = 0
     foreach ($item in Get-ChildItem -LiteralPath $root.FullName -Recurse -Force) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link $($item.FullName)" }

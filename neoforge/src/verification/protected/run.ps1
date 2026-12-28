@@ -9,10 +9,12 @@ param(
     [switch] $Instances,
     [switch] $Observers,
     [switch] $Tracking,
+    [switch] $Cluster,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
-if ($Tracking) { $Instances = $Observers = $true }
+if ($Tracking -and $Cluster) { throw 'Select either -Tracking or -Cluster' }
+if ($Tracking -or $Cluster) { $Instances = $Observers = $true }
 if ($Observers -and !$Instances) { throw '-Observers requires -Instances' }
 $TaCZJar = (Resolve-Path -LiteralPath $TaCZJar).Path
 $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
@@ -25,7 +27,18 @@ $GradleArgs += @('-PwithPostgres', "-PprotectedTaczJar=$TaCZJar")
 
 $serverDir = "$base/Server"
 $clients = @("$base/ViewerA","$base/ViewerB")
-foreach ($game in @($serverDir) + $clients) {
+$serverAsset = "$serverDir/mare-io.fwskin"
+Copy-Item -LiteralPath $Asset -Destination $serverAsset
+$verified = @{}
+$digest = (Get-FileHash -LiteralPath $serverAsset).Hash.ToLowerInvariant()
+$length = (Get-Item -LiteralPath $serverAsset).Length
+$servers = @($serverDir)
+$variant = $null
+if ($Cluster) {
+    . "$PSScriptRoot/cluster.ps1"
+    $servers += $secondDir
+}
+foreach ($game in $servers + $clients) {
     $null = New-Item "$game/mods","$game/tacz" -ItemType Directory -Force
     Copy-Item -LiteralPath $TaCZJar -Destination "$game/mods"
     Copy-Item -LiteralPath $HostPack -Destination "$game/tacz/fwprobe" -Recurse
@@ -35,12 +48,7 @@ foreach ($dir in $clients) {
     'showLoadWarnings = false' | Set-Content -Encoding ascii "$dir/config/neoforge-client.toml"
     Copy-Item -LiteralPath "$PSScriptRoot/writes.jfc" -Destination $dir
 }
-$serverAsset = "$serverDir/mare-io.fwskin"
-Copy-Item -LiteralPath $Asset -Destination $serverAsset
-$verified = @{}
-$digest = (Get-FileHash -LiteralPath $serverAsset).Hash.ToLowerInvariant()
-$length = (Get-Item -LiteralPath $serverAsset).Length
-& "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified -SelfTest
+& "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified -SelfTest
 
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
 try {
@@ -49,7 +57,7 @@ try {
 } finally {
     $listener.Stop()
 }
-if ($port -eq $dbPort) { throw 'Port collision, retry the run' }
+if ($port -eq $dbPort -or ($Cluster -and $secondaryPort -eq $dbPort)) { throw 'Port collision, retry the run' }
 $vars = @{
     FW_PG_HOST='127.0.0.1'; FW_PG_PORT="$dbPort"; FW_PG_DATABASE='postgres'
     FW_PG_USER='postgres'; FW_PG_PASSWORD=[guid]::NewGuid().ToString('N'); FW_PG_INIT='false'
@@ -59,7 +67,7 @@ $vars.FW_ITEM_INSTANCES = $Instances.IsPresent.ToString().ToLowerInvariant()
 $vars.FW_ITEM_OBSERVERS = $Observers.IsPresent.ToString().ToLowerInvariant()
 if ($Observers) { $null = New-Item "$base/observers" -ItemType File }
 if ($Tracking) { $null = New-Item "$base/tracking" -ItemType File }
-$lastPhase = if ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
+$lastPhase = if ($Cluster) { 7 } elseif ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
 if ($Instances) {
     [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
 }
@@ -78,7 +86,8 @@ function Wait-ProbeFiles([string[]] $Names, [switch] $Restart) {
     while ($true) {
         if ((Get-ChildItem "$base/FAIL-*") -or (Get-Date) -gt $until) { throw "Probe failure waiting for $Names" }
         if (!($Names | Where-Object { !(Test-Path -LiteralPath "$base/$_") })) { return }
-        if ($server.HasExited -or ($viewerB -and $viewerB.HasExited -and !(Test-Path "$base/ViewerB.pass")) -or
+        if (($server.HasExited -and !(Test-Path "$base/server.pass")) -or
+            ($second -and $second.HasExited -and !(Test-Path "$base/second.pass")) -or ($viewerB -and $viewerB.HasExited -and !(Test-Path "$base/ViewerB.pass")) -or
             ($viewerA -and $viewerA.HasExited -and !(Test-Path "$base/ViewerA.pass") -and !$Restart)) {
             throw "Unexpected JVM exit waiting for $Names"
         }
@@ -89,7 +98,7 @@ function Confirm-ProbeExit($Process) {
     if (!$Process.WaitForExit(30000) -or $Process.ExitCode -ne 0) { throw "Abnormal JVM exit $($Process.Id)" }
 }
 $procs = @()
-$viewerA = $viewerB = $null
+$second = $viewerA = $viewerB = $null
 try {
     # Don't let postgres inherit a PowerShell output pipe and hold it open after pg_ctl exits.
     $ctl = Start-Process -FilePath "$PgBin/pg_ctl.exe" -WindowStyle Hidden -PassThru `
@@ -98,6 +107,13 @@ try {
     if (!$ctl.WaitForExit(75000) -or $ctl.ExitCode) { throw 'Cannot start disposable database' }
     $server = Start-ViewerProbeProcess Server -Variables $vars -Isolate
     $procs += $server
+    if ($Cluster) {
+        $vars2 = $vars.Clone()
+        $vars2.FW_PROBE_SECOND = 'true'
+        $second = Start-ViewerProbeProcess Second -Variables $vars2 -Isolate
+        $procs += $second
+        Wait-ProbeFiles 'second.ready'
+    }
     Wait-ProbeFiles 'server.ready'
     $viewerA = Start-ViewerProbeProcess ViewerA -Isolate
     $procs += $viewerA
@@ -107,9 +123,15 @@ try {
         if ((!$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12)) {
             Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart
             Confirm-ProbeExit $viewerA
-            & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified
+            & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
             $viewerA = Start-ViewerProbeProcess ViewerA "Rejoin$phase" -Isolate
             $procs += $viewerA
+        }
+        if ($Cluster -and $phase -in 3,6) {
+            $previous = $phase - 1
+            Wait-ProbeFiles @("ViewerA.left$previous","ViewerB.left$previous","detached$phase")
+            & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
+            $null = New-Item "$base/connect$phase" -ItemType File
         }
         Wait-ProbeFiles @("ViewerA.ack$phase","ViewerB.ack$phase")
         foreach ($role in 'ViewerA','ViewerB') {
@@ -120,24 +142,28 @@ try {
                 elseif ($phase -in 7,8) { 2 }
                 else { 1 }
             $expected = if ($count) { "$($count * $length) $digest" } else { '0 none' }
+            if ($Cluster) { $expected = Get-ClusterReceipt $role $phase }
             $actual = Get-Content -Raw -LiteralPath "$base/$role.receipt$phase"
             if ($actual -cne $expected) { throw "Wrong asset receipt for $role at phase $phase" }
         }
         Write-Host "PROTECTED_RECEIPT_PASS phase=$phase"
-        & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified
+        & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
         $null = New-Item "$base/next$phase" -ItemType File
     }
     Wait-ProbeFiles 'server.pass'
+    if ($Cluster) { Wait-ProbeFiles 'second.pass' }
     foreach ($proc in $procs) { Confirm-ProbeExit $proc }
-    & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified
+    & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
     $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
     $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
     if (!$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
     if ($Tracking) { $recordings += "$base/ViewerA/Rejoin12.jfr" }
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
-    Select-String -Path "$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log" `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK' | ForEach-Object { $_.Line }
+    $logs = @("$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log")
+    if ($Cluster) { $logs += "$secondDir/Second.log" }
+    Select-String -Path $logs `
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }

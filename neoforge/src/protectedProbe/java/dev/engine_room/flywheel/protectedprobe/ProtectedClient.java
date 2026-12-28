@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -25,6 +26,10 @@ public final class ProtectedClient {
 
 	public ProtectedClient() {
 		GunCheck.install();
+		if (CLUSTER) {
+			new ClusterClient();
+			return;
+		}
 		if (TRACKING) NeoForge.EVENT_BUS.addListener(ClientTickEvent.Pre.class, event -> walk(Minecraft.getInstance()));
 		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, event -> {
 			if (finished) return;
@@ -89,6 +94,8 @@ public final class ProtectedClient {
 					throw new AssertionError("A received a late packet before exit");
 				if (TRACKING && first) GunCheck.requireLiveWorld();
 				finished = true;
+				// Close the game connection before tearing down the level and exiting the JVM.
+				mc.level.disconnect(ClientLevel.DEFAULT_QUIT_MESSAGE);
 				mc.disconnectWithProgressScreen();
 				GunCheck.released();
 				if (!first) Receipt.assertEmpty();

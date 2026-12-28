@@ -47,6 +47,10 @@ public final class ProtectedServer {
 	private long deniedOnly;
 
 	public ProtectedServer() {
+		if (CLUSTER) {
+			new ClusterServer();
+			return;
+		}
 		if (TRACKING) {
 			NeoForge.EVENT_BUS.addListener(PlayerEvent.StopTracking.class, event -> {
 				if (phase != AWAY || event.getEntity() != first || event.getTarget() != second) return;
@@ -101,6 +105,10 @@ public final class ProtectedServer {
 	}
 
 	public static synchronized void resolved(Map<SkinRegistry.Target, SkinRegistry.Resolved> rows) {
+		if (CLUSTER) {
+			ClusterServer.resolved(rows);
+			return;
+		}
 		boolean foundA = false, foundB = false;
 		for (var entry : rows.entrySet()) {
 			invalid |= !entry.getKey().target().equals(TARGET.toString());
