@@ -12,9 +12,14 @@ param(
     [switch] $Cluster,
     [switch] $Burst,
     [switch] $Retry,
+    [switch] $Reuse,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
+if ($Reuse) {
+    if ($Observers -or $Tracking -or $Cluster -or $Burst -or $Retry) { throw '-Reuse requires private inventory instances' }
+    $Instances = $true
+}
 if ($Retry) {
     if ($Tracking -or $Cluster -or $Burst) { throw '-Retry runs with the observer fixture' }
     $Instances = $Observers = $true
@@ -83,9 +88,13 @@ if ($Burst) {
     $vars.FW_ITEM_INSTANCES = $Instances.IsPresent.ToString().ToLowerInvariant()
     $vars.FW_ITEM_OBSERVERS = $Observers.IsPresent.ToString().ToLowerInvariant()
     if ($Retry) { $null = New-Item "$base/retry" -ItemType File }
+    if ($Reuse) {
+        $digest | Set-Content -Encoding ascii "$base/hash-x"
+        $null = New-Item "$base/reuse" -ItemType File
+    }
     if ($Observers) { $null = New-Item "$base/observers" -ItemType File }
     if ($Tracking) { $null = New-Item "$base/tracking" -ItemType File }
-    $lastPhase = if ($Cluster) { 7 } elseif ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
+    $lastPhase = if ($Reuse) { 8 } elseif ($Cluster) { 7 } elseif ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
     if ($Instances) {
         [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
     }
@@ -141,7 +150,7 @@ try {
     $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
     $procs += $viewerB
     foreach ($phase in 0..$lastPhase) {
-        if ((!$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12)) {
+        if ((!$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12) -or ($Reuse -and $phase -eq 8)) {
             Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart
             Confirm-ProbeExit $viewerA
             & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
@@ -156,8 +165,9 @@ try {
         }
         Wait-ProbeFiles @("ViewerA.ack$phase","ViewerB.ack$phase")
         foreach ($role in 'ViewerA','ViewerB') {
-            # Receipts are cumulative within each JVM. A restarts before phase 12.
+            # Receipts are cumulative within each JVM. The final reuse phase has a fresh A.
             $count = if ($role -eq 'ViewerB') { 0 }
+                elseif ($Reuse) { @(0,1,1,1,1,1,2,3,1)[$phase] }
                 elseif ($Burst) { @(0,24,24,24,48,72)[$phase] }
                 elseif ($phase -eq 0 -or (!$Instances -and $phase -eq 3)) { 0 }
                 elseif ($phase -eq 11) { 4 }
@@ -167,6 +177,10 @@ try {
             if ($Retry -and $count) { $count++ }
             $expected = if ($count) { "$($count * $length) $digest" } else { '0 none' }
             if ($Cluster) { $expected = Get-ClusterReceipt $role $phase }
+            if ($Reuse) {
+                $refs = if ($role -eq 'ViewerB') { 0 } else { @(0,23,23,24,24,24,24,25,1)[$phase] }
+                $expected += " $refs"
+            }
             $actual = Get-Content -Raw -LiteralPath "$base/$role.receipt$phase"
             if ($actual -cne $expected) { throw "Wrong asset receipt for $role at phase $phase" }
         }
@@ -182,12 +196,13 @@ try {
     $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
     if (!$Burst -and !$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
     if ($Tracking) { $recordings += "$base/ViewerA/Rejoin12.jfr" }
+    if ($Reuse) { $recordings += "$base/ViewerA/Rejoin8.jfr" }
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     $logs = @("$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log")
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }

@@ -22,27 +22,32 @@ final class Probe {
 	static final boolean CLUSTER = OBSERVERS && has("cluster");
 	static final boolean RETRY = has("retry");
 	static final boolean BURST = has("burst");
+	static final boolean REUSE = has("reuse");
+	static final boolean MANY = BURST || REUSE;
 	static final int BATCH = 24;
-	static final List<Identifier> KEYS = BURST ? IntStream.rangeClosed(1, BATCH * 2)
+	static final List<Identifier> KEYS = MANY ? IntStream.rangeClosed(1, BATCH * 2 + (REUSE ? 2 : 0))
 			.mapToObj(i -> ItemSkinInstance.key(new UUID(0, i))).toList() : List.of();
 	static final boolean TRACKING = OBSERVERS && has("tracking");
 	static final UUID ITEM = TRANSFER ? UUID.fromString(read("instance")) : null;
 	static final UUID SECOND = CLUSTER ? UUID.fromString(read("other")) : null;
 	static final Identifier OTHER = CLUSTER ? ItemSkinInstance.key(SECOND) : null;
-	private static final String HASH_X = CLUSTER || BURST ? read("hash-x") : "";
+	private static final String HASH_X = CLUSTER || MANY ? read("hash-x") : "";
 	private static final String HASH_Y = CLUSTER ? read("hash-y") : "";
 	// Cluster grants to A. X in A's hand, Y in B's hand. Switch servers after phases 2 and 5.
 	static final int[] MASK = {3, 2, 3, 1, 3, 2, 2, 3};
 	static final Identifier TARGET = TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
 	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5;
 	static final int AWAY = 10, RETURN = 11, REJOIN = 12;
-	static final int LAST = BURST ? 5 : CLUSTER ? MASK.length - 1 : TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
+	static final int LAST = REUSE ? 8 : BURST ? 5 : CLUSTER ? MASK.length - 1 : TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
 	// Cumulative server traffic to A. Stow, revoke and untrack clear the session.
 	// Disconnect releases locally. A fresh grant, tracking start or login installs once.
-	static final int[] MODELS = BURST ? new int[]{0, 24, 24, 24, 48, 72}
+	static final int[] REFERENCES = {0, 23, 23, 24, 24, 24, 24, 25, 26};
+	static final int[] MODELS = REUSE ? new int[]{0, 1, 1, 1, 1, 1, 2, 3, 4}
+			: BURST ? new int[]{0, 24, 24, 24, 48, 72}
 			: OBSERVERS ? new int[]{0, 1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 5}
 			: TRANSFER ? new int[]{0, 1, 1, 1, 1, 1} : new int[]{0, 1, 1, 1, 2, 3, 3};
-	static final int[] CLEARS = BURST ? new int[]{0, 0, 23, 24, 24, 24}
+	static final int[] CLEARS = REUSE ? new int[]{0, 0, 23, 23, 24, 25, 25, 25, 25}
+			: BURST ? new int[]{0, 0, 23, 24, 24, 24}
 			: OBSERVERS ? new int[]{0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 3}
 			: TRANSFER ? new int[]{0, 0, 0, 0, 1, 1} : new int[]{0, 0, 1, 1, 1, 1, 2};
 
@@ -51,17 +56,19 @@ final class Probe {
 	}
 
 	static boolean restartAt(int next) {
+		if (REUSE) return next == LAST;
 		if (BURST) return false;
 		return TRACKING && next == REJOIN || !TRANSFER && (next == REVOKED_LOGIN || next == GRANTED_LOGIN);
 	}
 
 	static boolean active(int phase) {
+		if (REUSE) return phase != 0 && phase != 5;
 		if (BURST) return phase == 1 || phase == 2 || phase == 5;
 		return TRANSFER ? MODELS[phase] > CLEARS[phase] : phase == 1 || phase == 4 || phase == GRANTED_LOGIN;
 	}
 
 	static String hash(Identifier key) {
-		if (TARGET.equals(key) || BURST && KEYS.contains(key)) return HASH_X;
+		if (TARGET.equals(key) || MANY && KEYS.contains(key)) return HASH_X;
 		if (CLUSTER && OTHER.equals(key)) return HASH_Y;
 		throw new IllegalArgumentException("Unexpected target " + key);
 	}

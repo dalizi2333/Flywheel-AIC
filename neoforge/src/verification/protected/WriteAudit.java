@@ -13,6 +13,7 @@ class WriteAudit {
 		boolean instances = Files.isRegularFile(run.resolve("instance")) || Files.isRegularFile(run.resolve("burst"));
 		var pending = new HashSet<>(Set.of("ViewerA.jfr", "ViewerB.jfr"));
 		if (tracking) pending.add("Rejoin12.jfr");
+		if (Files.isRegularFile(run.resolve("reuse"))) pending.add("Rejoin8.jfr");
 		if (!instances) pending.addAll(Set.of("Rejoin3.jfr", "Rejoin5.jfr"));
 		for (String arg : args) {
 			var file = Path.of(arg).toAbsolutePath();
@@ -27,10 +28,13 @@ class WriteAudit {
 		String role = file.getFileName().toString().replace(".jfr", "");
 		boolean tracking = Files.isRegularFile(file.getParent().getParent().resolve("tracking"));
 		if (tracking && role.equals("Rejoin12")) return Set.of("ViewerA.receipt12");
+		boolean reuse = Files.isRegularFile(file.getParent().getParent().resolve("reuse"));
+		if (reuse && role.equals("Rejoin8")) return Set.of("ViewerA.receipt8");
 		if (!role.equals("ViewerA") && !role.equals("ViewerB")) throw new AssertionError("Unknown client");
 		var expected = new HashSet<String>();
 		int last = Files.isRegularFile(file.getParent().getParent().resolve("observers")) ? 9 : 5;
 		if (tracking) last = role.equals("ViewerA") ? 11 : 12;
+		if (reuse) last = role.equals("ViewerA") ? 7 : 8;
 		if (Files.isRegularFile(file.getParent().getParent().resolve("cluster"))) last = 7;
 		for (int phase = 0; phase <= last; phase++) expected.add(role + ".receipt" + phase);
 		return expected;

@@ -27,7 +27,7 @@ public final class ProtectedClient {
 	private double homeZ;
 
 	public ProtectedClient() {
-		if (!BURST) GunCheck.install();
+		if (!MANY) GunCheck.install();
 		if (CLUSTER) {
 			new ClusterClient();
 			return;
@@ -60,15 +60,19 @@ public final class ProtectedClient {
 	}
 
 	private int expectedModels() {
-		if (phase == REJOIN) return 1;
+		if (phase == REJOIN || REUSE && phase == LAST) return 1;
 		if (TRANSFER || BURST) return deliveries(phase);
 		return phase == 0 || phase == REVOKED_LOGIN ? 0 : 1;
 	}
 
 	private int expectedClears() {
-		if (phase == REJOIN) return 0;
+		if (phase == REJOIN || REUSE && phase == LAST) return 0;
 		if (TRANSFER || BURST) return CLEARS[phase];
 		return expectedModels() > 0 && !active(phase) ? 1 : 0;
+	}
+
+	private int expectedReferences() {
+		return REUSE ? phase == LAST ? 1 : REFERENCES[phase] : 0;
 	}
 
 	private void step(Minecraft mc) throws IOException {
@@ -78,13 +82,14 @@ public final class ProtectedClient {
 			if (System.getenv("FW_PG_PASSWORD") != null || System.getenv("FW_PG_HOST") != null)
 				throw new AssertionError("Client inherited database configuration");
 			if (TRACKING && A.equals(role) && has("detached" + REJOIN)) phase = REJOIN;
+			if (REUSE && A.equals(role) && has("detached" + LAST)) phase = LAST;
 			if (!TRANSFER && A.equals(role)) phase = has("detached" + GRANTED_LOGIN) ? GRANTED_LOGIN :
 					has("detached" + REVOKED_LOGIN) ? REVOKED_LOGIN : 0;
 		}
 		boolean first = A.equals(role);
 		if (!first) {
 			Receipt.assertEmpty();
-			if (BURST) BurstCheck.released();
+			if (MANY) BurstCheck.released();
 			else GunCheck.neverMounted();
 		}
 		if (acknowledged) {
@@ -93,14 +98,15 @@ public final class ProtectedClient {
 			if (restart || phase == LAST) {
 				// A hand mesh can be rebuilt during the disk scan. Capture the last live buffer.
 				if (restart && phase + 1 == GRANTED_LOGIN && !GunCheck.matches(true, true)) return;
-				if (first && (Receipt.models() != expectedModels() || Receipt.clears() != expectedClears()))
+				if (first && (Receipt.models() != expectedModels() || Receipt.clears() != expectedClears()
+						|| Receipt.references() != expectedReferences()))
 					throw new AssertionError("A received a late packet before exit");
 				if (TRACKING && first) GunCheck.requireLiveWorld();
 				finished = true;
 				// Close the game connection before tearing down the level and exiting the JVM.
 				mc.level.disconnect(ClientLevel.DEFAULT_QUIT_MESSAGE);
 				mc.disconnectWithProgressScreen();
-				if (BURST) BurstCheck.released();
+				if (MANY) BurstCheck.released();
 				else GunCheck.released();
 				if (!first) Receipt.assertEmpty();
 				LogUtils.getLogger().info("PROTECTED_RELEASE_PASS {} phase={} {}", role, phase, status());
@@ -112,7 +118,7 @@ public final class ProtectedClient {
 			frames = 0;
 			acknowledged = false;
 		}
-		if (!BURST && first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
+		if (!MANY && first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
 		if (!has("phase" + phase)) return;
 		if (TRACKING && !first && (phase == AWAY || phase == RETURN)) {
 			if (walkPhase != phase) {
@@ -127,11 +133,12 @@ public final class ProtectedClient {
 		boolean holding = installed && (!TRANSFER || phase == 1 || phase == 3);
 		int models = first ? expectedModels() : 0;
 		int clears = first ? expectedClears() : 0;
-		if (Receipt.models() > models || Receipt.clears() > clears)
+		int refs = first ? expectedReferences() : 0;
+		if (Receipt.models() > models || Receipt.clears() > clears || Receipt.references() > refs)
 			throw new AssertionError("Unexpected payload at " + role + " phase " + phase);
 		long now = System.nanoTime();
-		if (Receipt.models() != models || Receipt.clears() != clears ||
-				!(BURST ? BurstCheck.matches(mc, first, phase) : GunCheck.matches(holding, installed)
+		if (Receipt.models() != models || Receipt.clears() != clears || Receipt.references() != refs ||
+				!(MANY ? BurstCheck.matches(mc, first, phase) : GunCheck.matches(holding, installed)
 						&& (!TRANSFER || SlotCheck.matches(role, phase, TARGET))
 						&& (!OBSERVERS || GunCheck.worldMatches(first, phase, installed)))) {
 			frames = 0;
@@ -153,15 +160,16 @@ public final class ProtectedClient {
 		}
 		// Hold stable frames long enough for the server to check a fresh registry page.
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(RETRY && phase == 5 ? 6 : 2)) return;
-		if (!BURST && !installed) GunCheck.released();
+		if (!MANY && !installed) GunCheck.released();
 		LogUtils.getLogger().info("PROTECTED_PHASE {} phase={} models={} bytes={} clears={} {}",
 				role, phase, models, Receipt.bytes(), clears, status());
-		Files.writeString(DIR.resolve(role + ".receipt" + phase), Receipt.bytes() + " " + Receipt.digest());
+		Files.writeString(DIR.resolve(role + ".receipt" + phase),
+				Receipt.bytes() + " " + Receipt.digest() + (REUSE ? " " + Receipt.references() : ""));
 		mark(role + ".ack" + phase);
 		acknowledged = true;
 	}
 
 	private String status() {
-		return BURST ? BurstCheck.status() : GunCheck.status();
+		return MANY ? BurstCheck.status() : GunCheck.status();
 	}
 }

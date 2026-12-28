@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 
+import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -14,7 +15,10 @@ import net.minecraft.resources.Identifier;
 
 /** Process lifetime audit. Count decoded payloads before client filtering, and successful sendTo calls separately. */
 public final class Receipt {
-	private static final Counts EMPTY = new Counts(0, 0, 0, "none", true);
+	private static final Counts EMPTY = new Counts(0, 0, 0, 0, "none", true);
+	private static final ThreadLocal<Integer> readStart = new ThreadLocal<>();
+	private static long fullBytes, referenceBytes;
+	private static boolean missed;
 	private static final Map<String, Ledger> sent = new HashMap<>();
 	private static final Ledger incoming = new Ledger();
 	private static final Ledger empty = new Ledger();
@@ -24,11 +28,16 @@ public final class Receipt {
 		private volatile Counts total = EMPTY;
 
 		void add(CustomPacketPayload payload) {
-			var key = payload instanceof SkinModelUpdate model ? model.target() : ((SkinUpdate) payload).target();
+			var key = switch (payload) {
+			case SkinModelUpdate model -> model.target();
+			case SkinModelReference ref -> ref.target();
+			default -> ((SkinUpdate) payload).target();
+			};
 			var before = targets.getOrDefault(key, EMPTY);
 			var after = before.add(payload);
 			targets.put(key, after);
-			total = new Counts(total.models + after.models - before.models, total.clears + after.clears - before.clears,
+			total = new Counts(total.models + after.models - before.models, total.references + after.references - before.references,
+					total.clears + after.clears - before.clears,
 					total.bytes + after.bytes - before.bytes, after.digest, total.valid && after.valid);
 		}
 
@@ -40,16 +49,20 @@ public final class Receipt {
 
 	private Receipt() {}
 
-	private record Counts(int models, int clears, long bytes, String digest, boolean valid) {
+	private record Counts(int models, int references, int clears, long bytes, String digest, boolean valid) {
 		Counts add(CustomPacketPayload payload) {
+			if (payload instanceof SkinModelReference ref) {
+				return new Counts(models, references + 1, clears, bytes, ref.digest(), valid && Probe.REUSE
+						&& expected(ref.adapter().toString(), ref.target()) && Probe.hash(ref.target()).equals(ref.digest()));
+			}
 			if (payload instanceof SkinModelUpdate model) {
 				byte[] encoded = model.asset().encoded();
 				try {
 					String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encoded));
-					return new Counts(models + 1, clears, bytes + encoded.length, hash,
+					return new Counts(models + 1, references, clears, bytes + encoded.length, hash,
 							valid && expected(model.adapter().toString(), model.target())
 									&& (!Probe.BURST || model.revision() == 1)
-									&& (!(Probe.CLUSTER || Probe.BURST) || Probe.hash(model.target()).equals(hash)));
+									&& (!(Probe.CLUSTER || Probe.MANY) || Probe.hash(model.target()).equals(hash)));
 				} catch (NoSuchAlgorithmException impossible) {
 					throw new AssertionError(impossible);
 				} finally {
@@ -57,12 +70,12 @@ public final class Receipt {
 				}
 			}
 			var clear = (SkinUpdate) payload;
-			return new Counts(models, clears + 1, bytes, digest, valid && clear.base() == null && clear.icon() == null
+			return new Counts(models, references, clears + 1, bytes, digest, valid && clear.base() == null && clear.icon() == null
 					&& (!Probe.BURST || clear.revision() == 2) && expected(clear.adapter().toString(), clear.target()));
 		}
 
 		private static boolean expected(String adapter, Identifier target) {
-			if (Probe.BURST) return adapter.equals("tacz:display") && Probe.KEYS.contains(target);
+			if (Probe.MANY) return adapter.equals("tacz:display") && Probe.KEYS.contains(target);
 			return adapter.equals("tacz:display") && (target.equals(Probe.TARGET) || Probe.CLUSTER && target.equals(Probe.OTHER));
 		}
 
@@ -73,7 +86,8 @@ public final class Receipt {
 		}
 
 		void assertEmpty(String role) {
-			if (models != 0 || clears != 0) throw new AssertionError(role + " received " + models + " models and " + clears + " updates");
+			if (models != 0 || references != 0 || clears != 0)
+				throw new AssertionError(role + " received " + models + " models, " + references + " refs, " + clears + " clears");
 		}
 	}
 
@@ -81,17 +95,43 @@ public final class Receipt {
 		return Probe.RETRY && models() == 1;
 	}
 
+	// The 25th reference is the only delivery in phase 7 before the NACK.
+	public static boolean missOnce() {
+		if (!Probe.REUSE || references() != 25 || missed) return false;
+		return missed = true;
+	}
+
+	public static void beginRead(int index) {
+		readStart.set(index);
+	}
+
+	public static synchronized void decoded(CustomPacketPayload payload, int end) {
+		int size = end - readStart.get();
+		readStart.remove();
+		if (size <= 0) throw new AssertionError("Empty skin payload");
+		if (payload instanceof SkinModelReference) referenceBytes += size;
+		else fullBytes += size;
+		incoming.add(payload);
+	}
+
+	static synchronized String codecStats() {
+		return "refs=" + references() + " fullCodecBytes=" + fullBytes + " refCodecBytes=" + referenceBytes + " miss=" + missed;
+	}
+
 	public static synchronized void decoded(CustomPacketPayload payload) {
 		incoming.add(payload);
 	}
 
 	public static int models() { return incoming.total.checked().models; }
+	static int references() { return incoming.total.checked().references; }
+	static boolean missed() { return missed; }
 	public static int clears() { return incoming.total.checked().clears; }
 	public static long bytes() { return incoming.total.checked().bytes; }
 	public static String digest() { return incoming.total.checked().digest; }
 	public static void assertEmpty() { incoming.total.assertEmpty("Client"); }
 
 	static synchronized int models(Identifier key) { return incoming.get(key).models; }
+	static synchronized int references(Identifier key) { return incoming.get(key).references; }
 	static synchronized int clears(Identifier key) { return incoming.get(key).clears; }
 	static synchronized long bytes(Identifier key) { return incoming.get(key).bytes; }
 	static synchronized String digest(Identifier key) { return incoming.get(key).digest; }
@@ -109,6 +149,8 @@ public final class Receipt {
 	}
 
 	static int sentModels(String name, Identifier key) { return outgoing(name, key).models; }
+	static int sentReferences(String name, Identifier key) { return outgoing(name, key).references; }
+	static int sentReferences(String name) { return outgoing(name).references; }
 	static int sentClears(String name, Identifier key) { return outgoing(name, key).clears; }
 	static long sentBytes(String name, Identifier key) { return outgoing(name, key).bytes; }
 	static String sentDigest(String name, Identifier key) { return outgoing(name, key).digest; }

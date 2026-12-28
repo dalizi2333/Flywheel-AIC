@@ -1,18 +1,33 @@
 package dev.engine_room.flywheel.api.skin;
 
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** Single-owner inbox. Only outstanding work spends capacity. Version history lasts until disconnect. */
 public final class RevisionQueue<K, V> {
 	public enum Result { ACCEPTED, STALE, FULL }
 
-	private record Entry<V>(V value, long bytes) {}
+	private static final class Charge {
+		final Object payload;
+		final long bytes;
+		int users;
+
+		Charge(Object payload, long bytes) {
+			this.payload = payload;
+			this.bytes = bytes;
+		}
+	}
+
+	private record Entry<V>(V value, Charge charge) {}
 
 	private final Map<K, Long> revisions = new HashMap<>();
 	private final LinkedHashMap<K, Entry<V>> pending = new LinkedHashMap<>();
+	private final Function<V, ?> payload;
+	private final Map<Object, Charge> owners = new IdentityHashMap<>();
 	private final int capacity;
 	private final long byteLimit;
 	private long pendingBytes;
@@ -22,7 +37,13 @@ public final class RevisionQueue<K, V> {
 	}
 
 	public RevisionQueue(int capacity, long byteLimit) {
+		this(capacity, byteLimit, value -> null);
+	}
+
+	/** Non-null payloads are immutable. Count their bytes once by object identity while queued. */
+	RevisionQueue(int capacity, long byteLimit, Function<V, ?> payload) {
 		if (capacity < 1 || byteLimit < 1) throw new IllegalArgumentException();
+		this.payload = payload;
 		this.capacity = capacity;
 		this.byteLimit = byteLimit;
 	}
@@ -36,12 +57,31 @@ public final class RevisionQueue<K, V> {
 		if (bytes < 0) throw new IllegalArgumentException();
 		if (revision <= revisions.getOrDefault(key, 0L)) return Result.STALE;
 		var old = pending.get(key);
-		long retained = pendingBytes - (old == null ? 0 : old.bytes());
-		if ((old == null && pending.size() >= capacity) || bytes > byteLimit - retained) return Result.FULL;
+		if (old == null && pending.size() >= capacity) return Result.FULL;
+		var shared = payload.apply(value);
+		var charge = owners.get(shared);
+		if (charge == null) charge = new Charge(shared, bytes);
+		else if (charge.bytes != bytes) throw new IllegalArgumentException("Shared payload size changed");
+
+		if (old == null || old.charge() != charge) {
+			long credit = old != null && old.charge().users == 1 ? old.charge().bytes : 0;
+			long cost = charge.users == 0 ? bytes : 0;
+			if (cost > byteLimit - pendingBytes + credit) return Result.FULL;
+			if (old != null) release(old.charge());
+			if (charge.users++ == 0) {
+				pendingBytes += bytes;
+				if (shared != null) owners.put(shared, charge);
+			}
+		}
 		revisions.put(key, revision);
-		pending.put(key, new Entry<>(value, bytes));
-		pendingBytes = retained + bytes;
+		pending.put(key, new Entry<>(value, charge));
 		return Result.ACCEPTED;
+	}
+
+	private void release(Charge charge) {
+		if (--charge.users != 0) return;
+		pendingBytes -= charge.bytes;
+		if (charge.payload != null) owners.remove(charge.payload);
 	}
 
 	/** Withdraw pending work even at capacity. The owner releases any live binding at the next safe boundary. */
@@ -49,20 +89,21 @@ public final class RevisionQueue<K, V> {
 		if (revision <= revisions.getOrDefault(key, 0L)) return false;
 		revisions.put(key, revision);
 		var old = pending.remove(key);
-		if (old != null) pendingBytes -= old.bytes();
+		if (old != null) release(old.charge());
 		return true;
 	}
 
 	public void drain(int budget, Consumer<V> apply) {
 		while (budget-- > 0 && !pending.isEmpty()) {
 			var entry = pending.pollFirstEntry().getValue();
-			pendingBytes -= entry.bytes();
+			release(entry.charge());
 			apply.accept(entry.value());
 		}
 	}
 
 	public void clear() {
 		pending.clear();
+		owners.clear();
 		pendingBytes = 0;
 		revisions.clear();
 	}

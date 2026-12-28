@@ -21,7 +21,10 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 public final class ClientSkins {
 	public interface Receiver {
 		void replace(SkinUpdate update);
-		default void replaceModel(SkinUpdate update, SkinAsset asset) {}
+		/** Material-only receivers must not keep a reusable binding for a model they never installed. */
+		default void replaceModel(SkinUpdate update, SkinAsset asset) {
+			throw new UnsupportedOperationException("Receiver does not support model replacements");
+		}
 		void disconnect();
 	}
 
@@ -29,7 +32,7 @@ public final class ClientSkins {
 	private static final Map<Identifier, Receiver> RECEIVERS = new HashMap<>();
 	private record Delivery(SkinUpdate material, SkinAsset asset) {}
 	// Four registry pages of metadata. Payload bytes cap large images independently.
-	private static final RevisionQueue<Key, Delivery> INBOX = new RevisionQueue<>(4 * SkinRegistry.PAGE, 16L << 20);
+	private static final RevisionQueue<Key, Delivery> INBOX = new RevisionQueue<>(4 * SkinRegistry.PAGE, 16L << 20, Delivery::asset);
 	private static final SkinResidency<Key> ACTIVE = new SkinResidency<>(64L << 20);
 	private static final Map<Key, SkinUpdate> RELEASES = new HashMap<>();
 	private static boolean warned;
@@ -60,6 +63,16 @@ public final class ClientSkins {
 			});
 			event.register(SkinUpdate.TYPE, (packet, ctx) -> accept(ctx.connection(), packet, null));
 			event.register(SkinModelUpdate.TYPE, (packet, ctx) -> accept(ctx.connection(), packet.material(), packet.asset()));
+			event.register(SkinModelReference.TYPE, (packet, ctx) -> {
+				if (!current(ctx.connection(), packet.adapter())) return;
+				var asset = lookup(packet.adapter(), packet.digest());
+				if (asset == null) {
+					withdraw(new SkinUpdate(packet.adapter(), packet.target(), packet.revision(), null, null), true);
+					return;
+				}
+				accept(ctx.connection(), new SkinUpdate(packet.adapter(), packet.target(), packet.revision(),
+						asset.palette(), asset.icon()), asset);
+			});
 		});
 		var bus = NeoForge.EVENT_BUS;
 		bus.addListener(EventPriority.HIGHEST, RenderFrameEvent.Pre.class, event -> {
@@ -84,22 +97,47 @@ public final class ClientSkins {
 		});
 	}
 
-	private static void accept(Connection source, SkinUpdate update, SkinAsset asset) {
+	private static boolean current(Connection source, Identifier adapter) {
 		var listener = Minecraft.getInstance().getConnection();
-		if (listener == null || listener.getConnection() != source || !RECEIVERS.containsKey(update.adapter())) return;
-		var key = new Key(update.adapter(), update.target());
+		return listener != null && listener.getConnection() == source && RECEIVERS.containsKey(adapter);
+	}
+
+	private static SkinAsset lookup(Identifier adapter, String digest) {
+		return ACTIVE.lookup(adapter.toString(), digest);
+	}
+
+	private static void accept(Connection source, SkinUpdate update, SkinAsset asset) {
+		if (!current(source, update.adapter())) return;
 		if (update.base() == null) {
-			if (INBOX.cancel(key, update.revision()) && ACTIVE.contains(key)) RELEASES.put(key, update);
+			withdraw(update, false);
 			return;
+		}
+		var key = new Key(update.adapter(), update.target());
+		if (asset != null) {
+			var canonical = ACTIVE.canonical(key.adapter().toString(), asset);
+			if (canonical != asset) {
+				asset = canonical;
+				update = new SkinUpdate(key.adapter(), key.target(), update.revision(), asset.palette(), asset.icon());
+			}
 		}
 		var result = INBOX.offer(key, update.revision(), new Delivery(update, asset),
 				SkinResidency.payload(update.base(), update.icon(), asset));
-		if (result == RevisionQueue.Result.FULL) {
-			// A rejected replacement must not leave an older installed or queued grant in effect.
-			INBOX.cancel(key, update.revision());
-			if (ACTIVE.contains(key)) RELEASES.put(key, removal(update));
-			reject(update);
+		switch (result) {
+		case STALE -> {}
+		case FULL -> withdraw(removal(update), true);
+		case ACCEPTED -> {
+			if (asset == null) ACTIVE.withdraw(key);
+			else ACTIVE.grant(key, key.adapter().toString(), asset);
 		}
+		}
+	}
+
+	private static void withdraw(SkinUpdate removal, boolean rejected) {
+		var key = new Key(removal.adapter(), removal.target());
+		if (!INBOX.cancel(key, removal.revision())) return;
+		ACTIVE.withdraw(key);
+		if (ACTIVE.contains(key)) RELEASES.put(key, removal);
+		if (rejected) reject(removal);
 	}
 
 	private static SkinUpdate removal(SkinUpdate update) {
@@ -138,12 +176,13 @@ public final class ClientSkins {
 				var receiver = RECEIVERS.get(update.adapter());
 				var asset = ACTIVE.model(key);
 				if (asset == null) receiver.replace(update);
-				else receiver.replaceModel(new SkinUpdate(key.adapter(), key.target(), update.revision(), asset.palette(), asset.icon()), asset);
+				else receiver.replaceModel(update, asset);
 				return;
 			} catch (RuntimeException error) {
 				LogUtils.getLogger().warn("Could not install skin for {}", update.adapter(), error);
 			}
 		}
+		ACTIVE.withdraw(key);
 		if (ACTIVE.contains(key)) {
 			var removal = removal(update);
 			if (!release(key, removal)) RELEASES.put(key, removal);

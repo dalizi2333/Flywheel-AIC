@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -14,6 +15,7 @@ import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 import dev.engine_room.flywheel.api.skin.SkinAsset;
 import dev.engine_room.flywheel.api.skin.SkinDatabase;
+import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
@@ -106,6 +108,10 @@ public final class ProtectedServer {
 	}
 
 	public static synchronized void resolved(Map<SkinRegistry.Target, SkinRegistry.Resolved> rows) {
+		if (REUSE) {
+			ReuseFixture.resolved(rows, SUBJECT_A, SUBJECT_B);
+			return;
+		}
 		if (CLUSTER) {
 			ClusterServer.resolved(rows);
 			return;
@@ -129,6 +135,7 @@ public final class ProtectedServer {
 	}
 
 	private void advance() {
+		if (REUSE) ReuseFixture.resetPage();
 		synchronized (ProtectedServer.class) {
 			baseline = pages;
 			baselineA = pagesA;
@@ -162,9 +169,11 @@ public final class ProtectedServer {
 				for (String role : new String[]{A, B}) {
 					bind.setString(1, SkinDatabase.realm());
 					bind.setObject(2, id(role));
-					bind.setString(3, TARGET.toString());
 					bind.setString(4, digest);
-					bind.executeUpdate();
+					for (var key : REUSE ? ReuseFixture.keys(role) : List.of(TARGET)) {
+						bind.setString(3, key.toString());
+						bind.executeUpdate();
+					}
 				}
 				db.commit();
 			}
@@ -184,6 +193,7 @@ public final class ProtectedServer {
 
 	private static void equip(ServerPlayer viewer, String name) {
 		if (!viewer.getUUID().equals(id(name)) ||
+				REUSE && !NetworkRegistry.hasChannel(viewer.connection, SkinModelReference.TYPE.id()) ||
 				!NetworkRegistry.hasChannel(viewer.connection, SkinModelUpdate.TYPE.id()) ||
 				!NetworkRegistry.hasChannel(viewer.connection, SkinUpdate.TYPE.id()))
 			throw new AssertionError("Wrong identity or missing install/clear channel for " + name);
@@ -205,13 +215,17 @@ public final class ProtectedServer {
 			if (a == null || b == null) return;
 			equip(first = a, A);
 			equip(second = b, B);
-			if (TRANSFER) GunTransfer.equip(a, b, ITEM);
+			if (REUSE) {
+				ReuseFixture.give(a, 0, BATCH);
+				ReuseFixture.give(b, 0, BATCH);
+			} else if (TRANSFER) GunTransfer.equip(a, b, ITEM);
 			advance();
 			return;
 		}
 		if (phase == LAST && has("next" + phase)) {
 			if (!has(A + ".pass") || !has(B + ".pass") || a != null || b != null) return;
 			verify();
+			if (REUSE) LogUtils.getLogger().info("REUSE_PASS A refs={} B refs={}", Receipt.sentReferences(A), Receipt.sentReferences(B));
 			LogUtils.getLogger().info("PROTECTED_SERVER_PASS A models={} bytes={} clears={} B models={} bytes={} clears={}",
 					Receipt.sentModels(A), Receipt.sentBytes(A), Receipt.sentClears(A),
 					Receipt.sentModels(B), Receipt.sentBytes(B), Receipt.sentClears(B));
@@ -238,6 +252,15 @@ public final class ProtectedServer {
 			if (!has(detached) || first.connection == a.connection) throw new AssertionError("No fresh connection");
 			equip(first = a, A);
 			if (TRACKING) GunTransfer.rejoin(a, b);
+		} else if (REUSE) {
+			if (a != first) throw new AssertionError("Lost A during reuse");
+			switch (next) {
+			case 1, 6 -> authorize(true);
+			case 2, 4 -> ReuseFixture.revoke(a, next == 2);
+			case 3, 7 -> ReuseFixture.give(a, ReuseFixture.inventorySize(next) - 1, 1);
+			case 5 -> authorize(false);
+			default -> throw new AssertionError("Unknown reuse step");
+			}
 		} else if (TRANSFER) {
 			if (a != first) throw new AssertionError("Lost A during transfer");
 			switch (next) {
@@ -281,7 +304,8 @@ public final class ProtectedServer {
 	}
 
 	private void verify() {
-		if (!BURST) verifyLookups();
+		if (REUSE) ReuseFixture.verify(phase);
+		else if (!BURST) verifyLookups();
 		if (Receipt.sentModels(A) != deliveries(phase) || Receipt.sentClears(A) != CLEARS[phase] ||
 				Receipt.sentBytes(A) != (long) size * deliveries(phase) ||
 				!Receipt.sentDigest(A).equals(phase == 0 ? "none" : digest))

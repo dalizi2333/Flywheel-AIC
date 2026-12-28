@@ -73,6 +73,50 @@ class SkinAssetTest {
 	}
 
 	@Test
+	void referencesSeeQueuedGrantsButNotRetiringResources() {
+		var pool = new SkinResidency<Integer>(1 << 20);
+		var first = SkinAsset.decode(fixture());
+		var copy = SkinAsset.verified(fixture(), first.digest());
+		var digest = first.digest();
+		assertEquals(64, digest.length());
+		assertThrows(IllegalArgumentException.class, () -> SkinAsset.verified(fixture(), "0".repeat(64)));
+		pool.grant(1, "guns", first);
+		assertSame(first, pool.lookup("guns", digest));
+		assertSame(first, pool.canonical("guns", copy));
+		assertNull(pool.lookup("avatar", digest));
+		assertNull(pool.lookup("guns", "0".repeat(64)));
+		pool.grant(2, "guns", first);
+		pool.grant(2, "guns", first);
+		pool.withdraw(1);
+		assertSame(first, pool.lookup("guns", digest));
+		assertTrue(pool.reserve(2, "guns", first.palette(), first.icon(), first));
+		pool.withdraw(2);
+		assertTrue(pool.contains(2));
+		assertNull(pool.lookup("guns", digest));
+		pool.remove(2);
+		assertSame(copy, pool.canonical("guns", copy));
+		pool.grant(1, "guns", copy);
+		pool.clear();
+		assertNull(pool.lookup("guns", digest));
+	}
+
+	@Test
+	void replacementAndCancellationRetireQueuedModels() {
+		var pool = new SkinResidency<Integer>(1);
+		var first = SkinAsset.decode(fixture());
+		var bytes = fixture();
+		bytes[4] = 1;
+		var second = SkinAsset.decode(bytes);
+		pool.grant(1, "guns", first);
+		pool.grant(1, "guns", second);
+		assertNull(pool.lookup("guns", first.digest()));
+		assertFalse(pool.reserve(1, "guns", second.palette(), second.icon(), second));
+		pool.withdraw(1);
+		assertNull(pool.lookup("guns", second.digest()));
+		assertSame(first, pool.canonical("guns", first));
+	}
+
+	@Test
 	void rejectsMalformedAssets() {
 		var bytes = fixture();
 		for (int n : new int[]{0, HEADER, bytes.length - 1, bytes.length + 1, SkinAsset.MAX_BYTES + 1})

@@ -84,6 +84,28 @@ class SkinApiTest {
 	}
 
 	@Test
+	void pendingBytesFollowSharedPayloadUntilItsLastUserLeaves() {
+		var inbox = new RevisionQueue<Integer, Object>(512, 8, value -> value);
+		var model = new Object();
+		var other = new Object();
+		for (int i = 0; i < 512; i++) assertEquals(Result.ACCEPTED, inbox.offer(i, 1, model, 8));
+		assertEquals(Result.FULL, inbox.offer(512, 1, model, 8));
+		assertEquals(Result.ACCEPTED, inbox.offer(0, 2, model, 8));
+		assertEquals(Result.FULL, inbox.offer(0, 3, other, 1));
+		assertTrue(inbox.cancel(0, 3));
+		inbox.drain(510, value -> assertSame(model, value));
+		assertEquals(Result.FULL, inbox.offer(512, 1, other, 1));
+		assertEquals(Result.ACCEPTED, inbox.offer(511, 2, other, 7));
+		assertEquals(Result.ACCEPTED, inbox.offer(512, 1, other, 7));
+		assertEquals(Result.ACCEPTED, inbox.offer(513, 1, model, 1));
+		inbox.clear();
+		assertEquals(Result.ACCEPTED, inbox.offer(0, 1, model, 8));
+		assertEquals(Result.FULL, inbox.offer(1, 1, other, 1));
+		inbox.drain(1, value -> assertSame(model, value));
+		assertEquals(Result.ACCEPTED, inbox.offer(1, 1, other, 8));
+	}
+
+	@Test
 	void independentCardsReuseIntermediateFrames() {
 		var first = new PreviewTimeline();
 		var second = new PreviewTimeline();

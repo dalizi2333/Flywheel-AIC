@@ -9,6 +9,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * FWS1. A bounded, immutable display asset. Coordinates are local to named host parts.
@@ -18,18 +19,17 @@ public final class SkinAsset {
 	public static final int MAX_BYTES = 180224;
 	private static final int MAX_QUADS = 4096;
 	private final byte[] bytes;
+	private final String digest;
 	private final SkinPixels palette;
 	private final SkinPixels icon;
 	private final Map<String, Part> parts = new LinkedHashMap<>();
 	private int vertices;
 
 	public static SkinAsset verified(byte[] bytes, String digest) {
-		if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("Skin asset too large");
-		if (!digest(bytes).equals(digest)) throw new IllegalArgumentException("Skin digest mismatch");
-		return SkinAsset.decode(bytes);
+		return decode(bytes, Objects.requireNonNull(digest));
 	}
 
-	private static String digest(byte[] bytes) {
+	private static String sha256(byte[] bytes) {
 		try {
 			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
 		} catch (NoSuchAlgorithmException impossible) {
@@ -38,16 +38,22 @@ public final class SkinAsset {
 	}
 
 	public static SkinAsset decode(byte[] source) {
+		return decode(source, null);
+	}
+
+	private static SkinAsset decode(byte[] source, String expectedDigest) {
 		if (source.length > MAX_BYTES) throw new IllegalArgumentException("Skin asset too large");
 		try {
-			return new SkinAsset(source.clone());
+			return new SkinAsset(source.clone(), expectedDigest);
 		} catch (IOException failure) {
 			throw new IllegalArgumentException("Truncated skin asset", failure);
 		}
 	}
 
-	private SkinAsset(byte[] source) throws IOException {
+	private SkinAsset(byte[] source, String expectedDigest) throws IOException {
 		bytes = source;
+		digest = sha256(bytes);
+		if (expectedDigest != null && !digest.equals(expectedDigest)) throw new IllegalArgumentException("Skin digest mismatch");
 		var in = new DataInputStream(new ByteArrayInputStream(source));
 		if (in.readInt() != 0x46575331) throw new IllegalArgumentException("Expected FWS1");
 		palette = pixels(in, 16);
@@ -83,7 +89,7 @@ public final class SkinAsset {
 
 	public byte[] encoded() { return bytes.clone(); }
 	public int encodedSize() { return bytes.length; }
-	public String digest() { return digest(bytes); }
+	public String digest() { return digest; }
 	public SkinPixels palette() { return palette; }
 	public SkinPixels icon() { return icon; }
 	public int partCount() { return parts.size(); }

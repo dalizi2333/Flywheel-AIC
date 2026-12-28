@@ -2,9 +2,12 @@ package dev.engine_room.flywheel.protectedprobe;
 
 import static dev.engine_room.flywheel.protectedprobe.Probe.*;
 
+import java.util.List;
+
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.tacz.guns.client.renderer.item.ItemSkins;
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
 
 /** Exercise the actual TaCZ caches without placing 48 guns in the scene. Never close borrowed resources here. */
 final class BurstCheck {
@@ -18,6 +21,7 @@ final class BurstCheck {
 
 	static boolean matches(Minecraft mc, boolean first, int phase) {
 		if (mc.level == null || mc.player == null || mc.screen != null || mc.getOverlay() != null) return false;
+		if (REUSE) return reuse(mc, first, phase);
 		if (!first) return true; // B's empty ledger and all 48 bindings are checked every frame.
 		int from = switch (phase) {
 		case 1 -> 0;
@@ -40,9 +44,39 @@ final class BurstCheck {
 			if (live != expected || revision != (expected ? 1 : 0)) ready = false;
 		}
 		if (!ready) return false; // The render thread drains multiple frames per batch.
-		if (from == end) released();
+		return shared(KEYS.subList(from, end), phase);
+	}
+
+	private static boolean reuse(Minecraft mc, boolean first, int phase) {
+		var keys = ReuseFixture.keys(first ? A : B);
+		var active = first ? ReuseFixture.activeKeys(phase, true) : List.<Identifier>of();
+		for (int i = 0; i < (first ? ReuseFixture.inventorySize(phase) : BATCH); i++) {
+			var stack = mc.player.getInventory().getItem(9 + i);
+			var key = keys.get(i);
+			if (!key.equals(ItemSkins.displayKey(stack)) ||
+					!java.util.Objects.equals(ItemSkins.modelKey(stack), active.contains(key) ? key : null)) return false;
+		}
+		if (!first) return true;
+		for (var key : KEYS) {
+			if ((ItemSkins.model(key) != null) != active.contains(key) ||
+					(ItemSkins.revision(key) > 0) != active.contains(key)) return false;
+		}
+		if (phase == 1) {
+			for (var key : active)
+				if (Receipt.models(key) + Receipt.references(key) != 1) throw new AssertionError("Duplicate first delivery");
+		}
+		if (phase == 3 && Receipt.references(KEYS.get(BATCH)) != 1)
+			throw new AssertionError("New alias did not reuse the retained model");
+		if (phase == 7 && (!Receipt.missed() || Receipt.models(KEYS.get(BATCH + 1)) != 1 ||
+				Receipt.references(KEYS.get(BATCH + 1)) != 1))
+			throw new AssertionError("Missing reference did not recover with a full model");
+		return shared(active, phase);
+	}
+
+	private static boolean shared(List<Identifier> active, int phase) {
+		if (active.isEmpty()) released();
 		else {
-			if (checked != phase) inspect(from, end);
+			if (checked != phase) inspect(active);
 			if (!base.open() || !icon.open() || hand.isClosed() || world.isClosed())
 				throw new AssertionError("Shared resources closed before the last clear");
 		}
@@ -50,9 +84,9 @@ final class BurstCheck {
 		return true;
 	}
 
-	private static void inspect(int from, int end) {
-		var anchor = ItemSkins.model(KEYS.get(from));
-		if (from == BATCH - 1) checkRevokedHandle();
+	private static void inspect(List<Identifier> active) {
+		var anchor = ItemSkins.model(active.getFirst());
+		if (borrowed != null && borrowed != anchor) checkRevokedHandle();
 		borrowed = anchor;
 		if (anchor.asset.vertexCount() != GunCheck.MARE) throw new AssertionError("Wrong burst geometry");
 		var palette = GunCheck.image(anchor.texture, anchor.asset.palette());
@@ -61,7 +95,7 @@ final class BurstCheck {
 			throw new AssertionError("Retained textures replaced");
 		base = palette;
 		icon = slot;
-		for (var key : KEYS.subList(from, end)) {
+		for (var key : active) {
 			var model = ItemSkins.model(key);
 			if (anchor.asset != model.asset || !anchor.texture.equals(model.texture))
 				throw new AssertionError("Identical payloads did not share the asset and texture");
@@ -96,7 +130,7 @@ final class BurstCheck {
 	}
 
 	static String status() {
-		return "Burst[active=" + KEYS.stream().filter(key -> ItemSkins.model(key) != null).count()
-				+ ",sharedBuffers=" + (hand == null ? 0 : 2) + "]";
+		return (REUSE ? "Reuse" : "Burst") + "[active=" + KEYS.stream().filter(key -> ItemSkins.model(key) != null).count()
+				+ ",sharedBuffers=" + (hand == null ? 0 : 2) + "] " + Receipt.codecStats();
 	}
 }
