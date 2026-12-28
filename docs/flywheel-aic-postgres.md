@@ -20,6 +20,8 @@ Flywheel-AIC 是当前 Flywheel Fork。NeoForge 游戏服务端随世界启动�
 | FW_TARGET | 角色用 `ysm:active`。物品用宿主内容 ID，例如 `fwprobe:gear`。逐实例模式的管理终端使用实例目标 |
 | FW_ITEM_INSTANCES | 游戏服可设为 `true` 启用逐物品授权。默认 `false`，按内容 ID 下发 |
 | FW_ITEM_OBSERVERS | 仅逐物品模式生效，默认 `true`。按观察者查询地上和其他玩家手中的已标记物品。设为 `false` 限于持有者 |
+| FW_PLAYER_AVATARS | 默认 `false`。主适配器为物品时，设为 `true` 额外启用 `ysm:avatar`。主适配器已是角色时无需设置 |
+| FW_AVATAR_OBSERVERS | 默认 `false`。启用角色适配器后可设为 `true`，按观察者查询跟踪范围内的其他玩家 |
 | FW_PG_INIT | 默认关闭。仅开发库可设为 true，使首次查询前自动建表，要求 DDL 权限。生产部署建议一次性执行 init |
 
 ## 管理工具
@@ -42,12 +44,12 @@ Linux 下 classpath 分隔符改为 `:`。源码中的管理工具在 `tools/ass
 
 - Java 服务使用 fw_asset、fw_entitlement、fw_binding 三张表。受信的服主凭据与渲染客户端分离。每台游戏服独立缓存。仅查询协商了安装和撤销通道的在线玩家。每轮结束后按 20 tick 的检查周期发起下一轮，空服不查数据库。
 - 每个游戏服务端在首个请求到达时延迟创建一个后台线程和一条连接。每页最多 128 个玩家与目标组合，最多取四种缺失资产，合为一条 SQL。按摘要复用最多 32 份模型。下载后复查绑定，游戏线程复核连接后每 tick 最多处理四项待发变化。客户端仍在帧边界切换资源。
-- 数据库失联时丢弃失效连接，下一轮重新连接。约 15 秒未续期则在下一次检查回退，低 TPS 或积压会影响时效。已下发数据无法强制回收。每次配置一组适配器和宿主内容 ID。默认同款物品共用外观，逐实例模式可单独授权。资产防提取、任意骨架和 PBR 通道尚未实现。
+- 数据库失联时丢弃失效连接，下一轮重新连接。约 15 秒未续期则在下一次检查回退，低 TPS 或积压会影响时效。已下发数据无法强制回收。主适配器和宿主内容 ID 仍各配置一个，可同时启用角色适配器。默认同款物品共用外观，逐实例模式可单独授权。资产防提取、任意骨架和 PBR 通道尚未实现。
 - 已在本地 PostgreSQL 17.12 上测试 NeoForge 内置服和双客户端专服。实际云数据库、证书链和多人负载压测仍待验证。单连接串行查询会累积云数据库网络延迟，规模部署前应测跨区往返和一轮刷新时间。
 
 ## YSM 会话角色
 
-适配器 `ysm:avatar` 只绑定当前连接的本机玩家，目标是 `ysm:active`。服务端安装含 PostgreSQL 驱动的 Flywheel-AIC。客户端安装配套 Flywheel-AIC 与 [YSM 26.1.2 分支](https://github.com/dalizi2333/YesSteveModel/tree/codex/26.1.2-gpu-vertices/neoforge)，可不装任何本地模型。一个服务端实例目前只启用一组适配器和目标。两端无需 TaCZ。
+适配器 `ysm:avatar` 默认绑定本机玩家 `ysm:active`，可选按观察者替换其他玩家。服务端安装含 PostgreSQL 驱动的 Flywheel-AIC。客户端安装配套 Flywheel-AIC 与 [YSM 26.1.2 分支](https://github.com/dalizi2333/YesSteveModel/tree/codex/26.1.2-gpu-vertices/neoforge)，可不装任何本地模型。单独启用角色时两端无需 TaCZ。
 
 ### 准备与授权
 
@@ -76,6 +78,43 @@ java -cp $admin tools/asset-service/Manage.java revoke $id 1
 - 安装了 `ClientSkins.AvatarReceiver` 的客户端在登录时发送一次无参数能力声明。服务端按连接检查声明和可选通道，再按服组、UUID、目标与摘要查授权。能力声明本身不授予权限。FWY1 使用独立通道，旧 FWS1 物品包仍走原通道。两者不互发。
 - 客户端只接收受限二进制。YSM 后台线程从校验过的内存数据生成几何并准备网格，在帧首上传。撤权或断线会清理任务和图形资源，回到本地模型或原版。迟到的失败回执只有在资产对象、目标和版本仍匹配时才会发出。服务端重试仍须重新查授权。
 
+### 观察其他玩家与同服物品
+
+使用 `ysm:player/<UUID>` 指向其他玩家。数据库的 `subject` 和管理命令里的第一个 UUID 始终是**收到数据的观察者**。玩家自己的角色仍用 `ysm:active`。玩家 UUID 必须是小写、带连字符的标准形式。玩家名、数字实体 ID 和物品 UUID 不能替代这个字段。
+
+例如 A 应看到 B 的马娘角色和手里的马娘枪。专服使用原有 TaCZ 配置，加上两个角色开关。TaCZ 装在两端，YSM 只装在客户端。若只做角色，专服保持 `FW_ADAPTER=ysm:avatar`、`FW_TARGET=ysm:active`、`FW_ITEM_INSTANCES=false`，只需增开 `FW_AVATAR_OBSERVERS`。
+
+```powershell
+# 专服启动环境
+$env:FW_ADAPTER = 'tacz:display'
+$env:FW_TARGET = 'fwprobe:gear'
+$env:FW_ITEM_INSTANCES = 'true'
+$env:FW_ITEM_OBSERVERS = 'true'
+$env:FW_PLAYER_AVATARS = 'true'
+$env:FW_AVATAR_OBSERVERS = 'true'
+```
+
+另开管理终端，设置同一服组、数据库和上面的 `$admin` 类路径。下面以两个新绑定为例，用实际值替换三个 UUID。枪必须已经有[逐实例标记](#同款枪的逐实例授权)。
+
+```powershell
+$a = '380df991-f603-344c-a090-369bad2a924a'
+$b = '0c473e4b-5760-4c11-b764-f42f1866c220'
+$gun = '3e2ba932-0c20-4790-a09d-79947d3adbe8'
+$env:FW_ADAPTER = 'tacz:display'
+$env:FW_TARGET = "flywheel:instance/$gun"
+java -cp $admin tools/asset-service/Manage.java equip $a 0 build/fixture/mare-io.fwskin
+$env:FW_ADAPTER = 'ysm:avatar'
+$env:FW_TARGET = "ysm:player/$b"
+java -cp $admin tools/asset-service/Manage.java equip $a 0 build/fixture/mare-io.fwavatar
+java -cp $admin tools/asset-service/Manage.java show $a
+# 仅解除 A 看到的 B 的角色绑定，保留 A 的资产授权及其他绑定
+java -cp $admin tools/asset-service/Manage.java unbind $a 1
+```
+
+- B 持有枪或成为观察目标都不会使 B 获权。每个方向都需独立授权。同一观察者对相同摘要的多个目标可复用数据。若要撤销此人对此摘要的访问权，对仍绑定的目标执行 `revoke`。使用 `unbind` 后当前目标已没有摘要，不能再从它推断要撤销的授权。
+- 服务端要求连接声明支持远端角色，同时检查安装及清除通道。按游戏的实体跟踪关系收集可见目标，异步查询后再次核对当前连接、世界和实体对象。停止跟踪时立即撤下角色绑定，旧查询结果不能重新激活它。重新进入范围时再次查授权。服务端不会在物品元数据或玩家公开状态中携带角色包。
+- 两个适配器共用一套数据库服务，独立维护授权目标和连接内引用。按页轮流查询，发送时轮流取任务。物品与角色**合计**每 tick 最多处理 4 条待发变化。离开跟踪和租约到期触发的清除无需排队。原有单适配器部署不必开启新开关。
+
 ### 角色双端复测
 
 使用已有的 Mare-io 128×64 测试源目录执行上面的打包命令，然后在 PowerShell 7.4 或更高版本运行。共用探针编译依赖 TaCZ，游戏运行目录不装 TaCZ。探针会在回环地址创建独立服、库和两个客户端。勿把本机数据库凭据带入测试进程。
@@ -88,7 +127,7 @@ java -cp $admin tools/asset-service/Manage.java revoke $id 1
     -PgBin 'C:/Program Files/PostgreSQL/17/bin'
 ```
 
-本机实测使用 68 个方块、348 个面、38,705 字节的 FWY1。两端都没有预装这个角色，数据库为 A、B 设置同一个角色绑定，只给 A 授权。以下为 A 的累计收包和各阶段结束帧的第三人称检查。B 四阶段始终提交原版身体，服务端发送和客户端解码的模型、引用及清除包均为零。
+本机角色复测使用 68 个方块、348 个面、38,705 字节的 FWY1。两端都没有预装这个角色，数据库为 A、B 设置同一个角色绑定，只给 A 授权。以下为 A 的累计收包和各阶段结束帧的第三人称检查。B 四阶段始终提交原版身体，服务端发送和客户端解码的模型、引用及清除包均为零。
 
 | 阶段 | 完整包 / 清除包 | A 的角色 | 身体绘制通过深度测试的样本数 | 角色顶点缓冲 |
 | --- | --- | --- | ---: | ---: |
@@ -101,7 +140,38 @@ java -cp $admin tools/asset-service/Manage.java revoke $id 1
 
 撤权和带模型退出均在 `ModelPack.close()` 返回时确认原纹理、身体和双臂的顶点缓冲已删除，随后复核会话状态。退出画面曾复用已删除的纹理和缓冲编号，因此不能只在退出画面出现后检查编号。
 
-两端共通过 12 次目录扫描及 2 份 JFR 文件写入审计。测试包括原始包、几何片段和基础纹理特征。结果只覆盖本机测试目录和能被 JFR 观测的写入，无法阻止修改过的客户端另存数据。此测试没有验证其他玩家的角色替换。
+两端共通过 12 次目录扫描及 2 份 JFR 文件写入审计。测试包括原始包、几何片段和基础纹理特征。结果只覆盖本机测试目录和能被 JFR 观测的写入，无法阻止修改过的客户端另存数据。其他玩家的替换另见[同服联合验收](#同服联合验收)。
+
+### 同服联合验收
+
+使用上面打出的 FWY1 和[枪包复测用的 FWS1 及宿主](#如何复测)。两个客户端只安装公开宿主和配套模组，服务端提供两份资产。测试使用本地离线 UUID、独立世界和回环 PostgreSQL。以下命令使用 PowerShell 7.4 或更高版本。
+
+```powershell
+./neoforge/src/verification/protected/run.ps1 -Combined `
+    -Asset build/fixture/mare-io.fwskin `
+    -AvatarAsset build/fixture/mare-io.fwavatar `
+    -HostPack build/fixture/tacz/fwprobe `
+    -TaCZJar '../TaCZ_Renovated/build/libs/tacz-1.1.8+neoforge.26.1.2.R3-hotfix4.jar' `
+    -YsmJar '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar' `
+    -PgBin 'C:/Program Files/PostgreSQL/17/bin'
+```
+
+A 和 B 各持一把同款枪，只有 B 手里的枪有实例标记。数据库同时设置 A 看 B、B 看 A 的角色绑定，并为两人绑定同一把标记枪。只授予 A 访问权。下表记录 A 的画面与累计完整模型数。B 全程没有收到模型、引用或清除包，自己的枪一直使用原版宿主，两端都没有本机角色替换。
+
+| 阶段 | A 看到的 B | B 手中枪的顶点数 | A 累计收到的模型 |
+| --- | --- | ---: | ---: |
+| 初始无权 | 原版 | 264 | 0 |
+| 两项授权 | Mare-io | 5,784 | 2 |
+| 仅撤枪 | Mare-io | 264 | 2 |
+| 恢复枪 | Mare-io | 5,784 | 3 |
+| 仅撤角色 | 原版 | 5,784 | 3 |
+| 恢复角色 | Mare-io | 5,784 | 4 |
+| B 移至 160 格外 | 离开跟踪 | 不绘制 | 4 |
+| B 返回 6 格内 | Mare-io | 5,784 | 6 |
+
+[双通道探针](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/Combined.java)分别核对两项的授权、完整包、清除、客户端解码和实际绘制。[角色检查](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/AvatarCheck.java)要求当前玩家身体产生可见样本，远端模型只上传身体。使用服务端传送改变跟踪范围，角色和枪在移出范围后释放，返回后复查授权并重新下发。最后 A 带两项授权退出，随后 B 退出。A 共收到三份 62,986 字节的枪包和三份 38,705 字节的角色包，合计 305,073 字节，不计协议开销和压缩。两端共完成 20 次双资产目录扫描及两份 JFR 写入检查。
+
+远端身体使用独立的姿态和顶点缓冲，省去本机第一人称手臂及选择器的上传。YSM 端远程烘焙任务共用一个串行队列，含在途最多 128 项，每帧至多上传一个远端身体。64 MiB 是远端身体的估算预算，涵盖静态顶点、基础图和骨骼相关缓冲，不含程序、公共绘制目标和驱动开销。两人测试未覆盖大量同屏角色、跨维度和角色物理。
 
 ## 同款枪的逐实例授权
 

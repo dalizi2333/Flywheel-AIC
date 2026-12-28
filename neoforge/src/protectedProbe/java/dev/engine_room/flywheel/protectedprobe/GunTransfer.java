@@ -41,6 +41,16 @@ final class GunTransfer {
 			player.setMainArm(HumanoidArm.RIGHT);
 			player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
 		}
+		if (Probe.COMBINED) {
+			a.getInventory().setItem(0, plain);
+			a.getInventory().setItem(1, ItemStack.EMPTY);
+			b.getInventory().setItem(0, plain.copy());
+			b.getInventory().setItem(1, marked);
+			sync(a, 0);
+			sync(b, 1);
+			checkHands(a, b);
+			return;
+		}
 		a.getInventory().setItem(0, marked);
 		a.getInventory().setItem(1, plain);
 		b.getInventory().setItem(0, plain.copy());
@@ -149,6 +159,17 @@ final class GunTransfer {
 		checkHands(a, b);
 		// The client worlds verify tracking after login completes.
 		if (a.distanceTo(b) > 10) throw new AssertionError("A did not rejoin near B");
+	}
+
+	static void moveHolder(ServerPlayer a, ServerPlayer b, boolean away) {
+		if (away) {
+			leave(a, b);
+			b.connection.teleport(a.getX(), a.getY(), a.getZ() + 160, 180, 7);
+		} else {
+			returnToView(a, b);
+			face(a, b, a.getX(), a.getY(), a.getZ(), 7);
+		}
+		LogUtils.getLogger().info("COMBINED_TRACK away={} distance={} holder={}", away, a.distanceTo(b), b.getUUID());
 	}
 
 	static void checkHolder(ServerPlayer b) {

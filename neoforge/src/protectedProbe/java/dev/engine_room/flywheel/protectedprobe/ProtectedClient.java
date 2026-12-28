@@ -27,8 +27,8 @@ public final class ProtectedClient {
 	private double homeZ;
 
 	public ProtectedClient() {
-		if (AVATAR) AvatarCheck.install();
-		else if (!MANY) GunCheck.install();
+		if (AVATAR || COMBINED) AvatarCheck.install();
+		if (!AVATAR && !MANY) GunCheck.install();
 		if (CLUSTER) {
 			new ClusterClient();
 			return;
@@ -61,12 +61,14 @@ public final class ProtectedClient {
 	}
 
 	private int expectedModels() {
+		if (COMBINED) return Combined.GUN.models()[phase] + Combined.BODY.models()[phase];
 		if (phase == REJOIN || REUSE && phase == LAST) return 1;
 		if (TRANSFER || BURST || AVATAR) return deliveries(phase);
 		return phase == 0 || phase == REVOKED_LOGIN ? 0 : 1;
 	}
 
 	private int expectedClears() {
+		if (COMBINED) return Combined.GUN.clears()[phase] + Combined.BODY.clears()[phase];
 		if (phase == REJOIN || REUSE && phase == LAST) return 0;
 		if (TRANSFER || BURST || AVATAR) return CLEARS[phase];
 		return expectedModels() > 0 && !active(phase) ? 1 : 0;
@@ -90,28 +92,31 @@ public final class ProtectedClient {
 		boolean first = A.equals(role);
 		if (!first) {
 			Receipt.assertEmpty();
-			if (AVATAR) AvatarCheck.denied();
-			else if (MANY) BurstCheck.released();
-			else GunCheck.neverMounted();
+			if (AVATAR || COMBINED) AvatarCheck.denied();
+			if (MANY) BurstCheck.released();
+			else if (!AVATAR) GunCheck.neverMounted();
 		}
 		if (acknowledged) {
 			if (!has("next" + phase)) return;
 			boolean restart = first && restartAt(phase + 1);
 			if (restart || phase == LAST) {
+				// Keep the remote holder tracked until A disconnects with both live grants.
+				if (COMBINED && !first && !has(A + ".pass")) return;
 				// A hand mesh can be rebuilt during the disk scan. Capture the last live buffer.
 				if (restart && phase + 1 == GRANTED_LOGIN && !GunCheck.matches(true, true)) return;
 				if (first && (Receipt.models() != expectedModels() || Receipt.clears() != expectedClears()
 						|| Receipt.references() != expectedReferences()))
 					throw new AssertionError("A received a late packet before exit");
-				if (TRACKING && first) GunCheck.requireLiveWorld();
+				if ((TRACKING || COMBINED) && first) GunCheck.requireLiveWorld();
+				if (COMBINED && first && !AvatarCheck.remoteMatches(true, phase)) return;
 				if (AVATAR && !AvatarCheck.matches(mc, first)) return;
 				finished = true;
 				// Close the game connection before tearing down the level and exiting the JVM.
 				mc.level.disconnect(ClientLevel.DEFAULT_QUIT_MESSAGE);
 				mc.disconnectWithProgressScreen();
-				if (AVATAR) AvatarCheck.released();
-				else if (MANY) BurstCheck.released();
-				else GunCheck.released();
+				if (AVATAR || COMBINED) AvatarCheck.released();
+				if (MANY) BurstCheck.released();
+				else if (!AVATAR) GunCheck.released();
 				if (!first) Receipt.assertEmpty();
 				LogUtils.getLogger().info("PROTECTED_RELEASE_PASS {} phase={} {}", role, phase, status());
 				mark(role + (restart ? ".restart" + (phase + 1) : ".pass"));
@@ -134,7 +139,7 @@ public final class ProtectedClient {
 			if (walking) return;
 		}
 		boolean installed = first && active(phase);
-		boolean holding = installed && (!TRANSFER || phase == 1 || phase == 3);
+		boolean holding = !COMBINED && installed && (!TRANSFER || phase == 1 || phase == 3);
 		int models = first ? expectedModels() : 0;
 		int clears = first ? expectedClears() : 0;
 		int refs = first ? expectedReferences() : 0;
@@ -145,7 +150,8 @@ public final class ProtectedClient {
 				!(AVATAR ? AvatarCheck.matches(mc, installed) :
 						MANY ? BurstCheck.matches(mc, first, phase) : GunCheck.matches(holding, installed)
 						&& (!TRANSFER || SlotCheck.matches(role, phase, TARGET))
-						&& (!OBSERVERS || GunCheck.worldMatches(first, phase, installed)))) {
+						&& (!OBSERVERS || GunCheck.worldMatches(first, phase, installed))
+						&& (!COMBINED || AvatarCheck.remoteMatches(first, phase)))) {
 			frames = 0;
 			if (now - lastLog > TimeUnit.SECONDS.toNanos(5)) {
 				lastLog = now;
@@ -166,15 +172,21 @@ public final class ProtectedClient {
 		// Hold stable frames long enough for the server to check a fresh registry page.
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(RETRY && phase == 5 ? 6 : 2)) return;
 		if (!AVATAR && !MANY && !installed) GunCheck.released();
+		if (COMBINED && first) {
+			Combined.GUN.received(phase);
+			Combined.BODY.received(phase);
+		}
 		LogUtils.getLogger().info("PROTECTED_PHASE {} phase={} models={} bytes={} clears={} {}",
 				role, phase, models, Receipt.bytes(), clears, status());
-		Files.writeString(DIR.resolve(role + ".receipt" + phase),
+		Files.writeString(DIR.resolve(role + ".receipt" + phase), COMBINED ?
+				Combined.GUN.receipt() + " " + Combined.BODY.receipt() :
 				Receipt.bytes() + " " + Receipt.digest() + (REUSE ? " " + Receipt.references() : ""));
 		mark(role + ".ack" + phase);
 		acknowledged = true;
 	}
 
 	private String status() {
+		if (COMBINED) return AvatarCheck.status() + " " + GunCheck.status();
 		return AVATAR ? AvatarCheck.status() : MANY ? BurstCheck.status() : GunCheck.status();
 	}
 }

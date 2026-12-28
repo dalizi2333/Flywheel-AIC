@@ -4,6 +4,7 @@ import static org.lwjgl.opengl.GL33C.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import com.mojang.logging.LogUtils;
@@ -11,6 +12,7 @@ import com.mojang.logging.LogUtils;
 import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.player.Player;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -31,19 +33,25 @@ public final class AvatarCheck {
 	}
 
 	public static void vanilla(int id) {
+		if (Probe.COMBINED) {
+			var mc = Minecraft.getInstance();
+			if (mc.level != null && mc.level.getEntity(id) instanceof Player player
+					&& player != mc.player && peer().equals(player.getUUID())) vanilla++;
+			return;
+		}
 		if (!Probe.AVATAR) return;
 		var player = Minecraft.getInstance().player;
 		if (player != null && player.getId() == id) vanilla++;
 	}
 
 	public static void beginDraw() {
-		if (!Probe.AVATAR) return;
+		if (!Probe.AVATAR && !Probe.COMBINED) return;
 		query = glGenQueries();
 		glBeginQuery(GL_SAMPLES_PASSED, query);
 	}
 
 	public static void endDraw(boolean success) {
-		if (!Probe.AVATAR) return;
+		if (!Probe.AVATAR && !Probe.COMBINED) return;
 		try {
 			glEndQuery(GL_SAMPLES_PASSED);
 			if (success) {
@@ -61,6 +69,20 @@ public final class AvatarCheck {
 			return Class.forName(MODELS).getMethod(method).invoke(null);
 		} catch (ReflectiveOperationException e) {
 			throw new AssertionError("Missing YSM diagnostic " + method, e);
+		}
+	}
+
+	private static UUID peer() {
+		return Probe.A.equals(Minecraft.getInstance().getUser().getName()) ? Combined.HOLDER : Combined.VIEWER;
+	}
+
+	private static Object remote(String name) {
+		try {
+			var method = Class.forName(MODELS).getDeclaredMethod(name, UUID.class);
+			if (!method.trySetAccessible()) throw new AssertionError("Inaccessible remote YSM method " + name);
+			return method.invoke(null, peer());
+		} catch (ReflectiveOperationException e) {
+			throw new AssertionError("Missing remote YSM diagnostic " + name, e);
 		}
 	}
 
@@ -82,6 +104,34 @@ public final class AvatarCheck {
 
 	private static int buffer(Object part) {
 		return ((GlBuffer) field(field(part, "mesh"), "vertices")).handle();
+	}
+
+	static boolean remoteMatches(boolean first, int phase) {
+		if (!ModList.get().isLoaded("ysm") || !ModList.get().isLoaded("tacz"))
+			throw new AssertionError("Expected both YSM and TaCZ");
+		if (avatar() != null || (boolean) state("sessionModelActive") || (long) state("sessionRevision") != 0
+				|| !"".equals(state("currentSkin")) || (boolean) state("sessionBodyDrawn"))
+			throw new AssertionError("Remote model leaked to the local player");
+		if (!first || !Combined.BODY.active(phase)) {
+			// Losing tracking can hide the old entry before its next render-thread prune.
+			if ((boolean) remote("remoteModelActive") || (boolean) remote("remoteBodyDrawn") || revision != closedRevision)
+				return false;
+			released();
+			return draws == 0 && (phase == Combined.AWAY ? vanilla == 0 : vanilla > 0);
+		}
+		if (!(boolean) remote("remoteModelActive") || !(boolean) remote("remoteBodyDrawn")
+				|| (long) remote("remoteRevision") != Receipt.avatarRevision() || vanilla != 0 || draws != 1 || samples <= 0)
+			return false;
+		var model = remote("remoteModel");
+		if (model == null || field(model, "leftArm") != null || field(model, "rightArm") != null)
+			throw new AssertionError("Expected a remote body without first-person arms");
+		if (texture == 0) {
+			if (Receipt.avatarRevision() <= revision) throw new AssertionError("Replayed remote revision");
+			revision = Receipt.avatarRevision();
+			texture = (int) field(model, "texture");
+			buffers.add(buffer(model));
+		}
+		return live(model);
 	}
 
 	static boolean matches(Minecraft mc, boolean expected) {
@@ -157,6 +207,10 @@ public final class AvatarCheck {
 			}
 			return false;
 		}
+		return live(model);
+	}
+
+	private static boolean live(Object model) {
 		if (revision != Receipt.avatarRevision() || texture != (int) field(model, "texture")
 				|| buffers.getFirst() != buffer(model) || !glIsTexture(texture)
 				|| buffers.stream().anyMatch(id -> !glIsBuffer(id)))
@@ -170,7 +224,7 @@ public final class AvatarCheck {
 	}
 
 	public static void closed(Object model) {
-		if (!Probe.AVATAR) return;
+		if (!Probe.AVATAR && !Probe.COMBINED) return;
 		int id = (int) field(model, "texture");
 		boolean alive = glIsTexture(id);
 		var liveBuffers = buffers.stream().filter(handle -> glIsBuffer(handle)).toList();
@@ -184,6 +238,9 @@ public final class AvatarCheck {
 	static void released() {
 		if (closeFailure != null) throw new AssertionError(closeFailure);
 		if (revision != closedRevision) throw new AssertionError("Missing ModelPack.close for revision " + revision);
+		if (Probe.COMBINED && (remote("remoteModel") != null || (long) remote("remoteRevision") != 0
+				|| (boolean) remote("remoteModelActive") || (boolean) remote("remoteBodyDrawn")))
+			throw new AssertionError("Remote YSM state survived release");
 		if (avatar() != null || (boolean) state("sessionModelActive") || (long) state("sessionRevision") != 0
 				|| !"".equals(state("currentSkin")))
 			throw new AssertionError("YSM state survived clear or disconnect " + status() + " active="
@@ -199,7 +256,8 @@ public final class AvatarCheck {
 	}
 
 	static String status() {
-		return "Avatar[revision=" + state("sessionRevision") + ",closed=" + closedRevision + ",vanilla=" + vanilla + ",draws=" + draws
+		var current = Probe.COMBINED ? remote("remoteRevision") : state("sessionRevision");
+		return "Avatar[revision=" + current + ",closed=" + closedRevision + ",vanilla=" + vanilla + ",draws=" + draws
 				+ ",samples=" + samples + ",buffers=" + buffers.size() + "]";
 	}
 }

@@ -1,0 +1,108 @@
+package dev.engine_room.flywheel.impl;
+
+import java.util.List;
+
+import com.mojang.logging.LogUtils;
+import org.jetbrains.annotations.Nullable;
+
+import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
+import dev.engine_room.flywheel.api.skin.SkinRegistry;
+import dev.engine_room.flywheel.api.skin.SkinRejection;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/** A single registry, worker and JDBC connection across all enabled adapters on this server. */
+final class ServerSkinService {
+	private final List<ServerSkinBindings> adapters;
+	private final ServerSkinBindings players;
+	private final SkinDispatch<MinecraftServer> dispatch;
+	private SkinRegistry registry;
+	private int ticks;
+
+	private ServerSkinService() {
+		var adapter = configuredId("FW_ADAPTER", 128);
+		var content = configuredId("FW_TARGET", 192);
+		boolean items = flag("FW_ITEM_INSTANCES", false);
+		boolean onlyAvatars = SkinAvatarUpdate.ADAPTER.equals(adapter);
+		boolean avatars = onlyAvatars || flag("FW_PLAYER_AVATARS", false);
+		boolean observers = flag("FW_AVATAR_OBSERVERS", false);
+		if (onlyAvatars && (items || !SkinAvatarUpdate.TARGET.equals(content)))
+			throw new IllegalArgumentException("ysm:avatar requires FW_TARGET=ysm:active and FW_ITEM_INSTANCES=false");
+		if (observers && !avatars) throw new IllegalArgumentException("Enable FW_PLAYER_AVATARS to observe players");
+
+		players = avatars ? new ServerSkinBindings(SkinAvatarUpdate.ADAPTER, SkinAvatarUpdate.TARGET, false, observers) : null;
+		if (onlyAvatars) adapters = List.of(players);
+		else {
+			var primary = new ServerSkinBindings(adapter, content, items, items && flag("FW_ITEM_OBSERVERS", true));
+			adapters = players == null ? List.of(primary) : List.of(primary, players);
+		}
+		dispatch = new SkinDispatch<>(adapters);
+		if (observers) {
+			NeoForge.EVENT_BUS.addListener(PlayerEvent.StopTracking.class, event -> {
+				if (event.getEntity() instanceof ServerPlayer viewer && event.getTarget() instanceof ServerPlayer subject)
+					players.untrack(viewer, subject);
+			});
+		}
+	}
+
+	private static boolean flag(String name, boolean fallback) {
+		return switch (System.getenv().getOrDefault(name, Boolean.toString(fallback))) {
+			case "true" -> true;
+			case "false" -> false;
+			default -> throw new IllegalArgumentException("Expected true or false for " + name);
+		};
+	}
+
+	private static Identifier configuredId(String name, int max) {
+		var value = System.getenv(name);
+		if (value == null || value.length() > max || value.indexOf(':') <= 0 || value.endsWith(":"))
+			throw new IllegalArgumentException("Invalid " + name);
+		return Identifier.parse(value);
+	}
+
+	static @Nullable ServerSkinService install() {
+		if (System.getenv("FW_PG_HOST") == null) {
+			SessionSkinDemo.install();
+			return null;
+		}
+		var service = new ServerSkinService();
+		var bus = NeoForge.EVENT_BUS;
+		bus.addListener(ServerStartedEvent.class, event -> service.start());
+		bus.addListener(ServerTickEvent.Post.class, event -> service.tick(event.getServer()));
+		bus.addListener(ServerStoppingEvent.class, event -> service.stop());
+		return service;
+	}
+
+	private void start() {
+		registry = SkinRegistry.postgres();
+		for (var adapter : adapters) adapter.start(registry);
+		LogUtils.getLogger().info("Flywheel-AIC asset service started (PostgreSQL, {} adapters)", adapters.size());
+	}
+
+	private void stop() {
+		for (var adapter : adapters) adapter.stop();
+		if (registry != null) registry.close();
+		registry = null;
+		ticks = 0;
+	}
+
+	void avatarReady(ServerPlayer viewer, boolean remote) {
+		if (players != null) players.avatarReady(viewer, remote);
+	}
+
+	void rejected(ServerPlayer viewer, SkinRejection receipt) {
+		for (var adapter : adapters) adapter.rejected(viewer, receipt);
+	}
+
+	private void tick(MinecraftServer server) {
+		if (registry == null) return;
+		if (ticks++ % 20 == 0) for (var adapter : adapters) adapter.scan(server);
+		dispatch.tick(server);
+	}
+}

@@ -10,6 +10,7 @@ import java.util.Map;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
+import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
@@ -32,6 +33,7 @@ public final class Receipt {
 		void add(CustomPacketPayload payload) {
 			var key = switch (payload) {
 			case SkinAvatarUpdate avatar -> avatar.target();
+			case SkinRemoteAvatarUpdate remote -> remote.target();
 			case SkinModelUpdate model -> model.target();
 			case SkinModelReference ref -> ref.target();
 			default -> ((SkinUpdate) payload).target();
@@ -54,6 +56,12 @@ public final class Receipt {
 
 	private record Counts(int models, int references, int clears, long bytes, String digest, boolean valid) {
 		Counts add(CustomPacketPayload payload) {
+			if (payload instanceof SkinRemoteAvatarUpdate remote) {
+				return new Counts(models + 1, references, clears, bytes + remote.asset().encodedSize(),
+						remote.asset().digest(), valid && Probe.COMBINED && remote.asset().isAvatar()
+								&& expected(remote.adapter().toString(), remote.target())
+								&& Probe.hash(remote.target()).equals(remote.asset().digest()));
+			}
 			if (payload instanceof SkinAvatarUpdate avatar) {
 				return new Counts(models + 1, references, clears, bytes + avatar.asset().encodedSize(),
 						avatar.asset().digest(), valid && Probe.AVATAR && avatar.asset().isAvatar()
@@ -70,7 +78,7 @@ public final class Receipt {
 					return new Counts(models + 1, references, clears, bytes + encoded.length, hash,
 							valid && !Probe.AVATAR && expected(model.adapter().toString(), model.target())
 									&& (!Probe.BURST || model.revision() == 1)
-									&& (!(Probe.CLUSTER || Probe.MANY) || Probe.hash(model.target()).equals(hash)));
+									&& (!(Probe.CLUSTER || Probe.MANY || Probe.COMBINED) || Probe.hash(model.target()).equals(hash)));
 				} catch (NoSuchAlgorithmException impossible) {
 					throw new AssertionError(impossible);
 				} finally {
@@ -84,6 +92,7 @@ public final class Receipt {
 
 		private static boolean expected(String adapter, Identifier target) {
 			if (Probe.AVATAR) return adapter.equals("ysm:avatar") && Probe.TARGET.equals(target);
+			if (Probe.COMBINED && adapter.equals("ysm:avatar")) return Combined.BODY.key().equals(target);
 			if (Probe.MANY) return adapter.equals("tacz:display") && Probe.KEYS.contains(target);
 			return adapter.equals("tacz:display") && (target.equals(Probe.TARGET) || Probe.CLUSTER && target.equals(Probe.OTHER));
 		}
@@ -119,6 +128,7 @@ public final class Receipt {
 		readStart.remove();
 		if (size <= 0) throw new AssertionError("Empty skin payload");
 		if (payload instanceof SkinAvatarUpdate avatar) avatarRevision = avatar.revision();
+		if (payload instanceof SkinRemoteAvatarUpdate remote) avatarRevision = remote.revision();
 		if (payload instanceof SkinModelReference) referenceBytes += size;
 		else fullBytes += size;
 		incoming.add(payload);

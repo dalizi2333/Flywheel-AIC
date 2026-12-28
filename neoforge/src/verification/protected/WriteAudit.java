@@ -37,7 +37,8 @@ class WriteAudit {
 		if (Files.isRegularFile(file.getParent().getParent().resolve("avatar"))) last = 3;
 		if (tracking) last = role.equals("ViewerA") ? 11 : 12;
 		if (reuse) last = role.equals("ViewerA") ? 7 : 8;
-		if (Files.isRegularFile(file.getParent().getParent().resolve("cluster"))) last = 7;
+		if (Files.isRegularFile(file.getParent().getParent().resolve("cluster"))
+				|| Files.isRegularFile(file.getParent().getParent().resolve("combined"))) last = 7;
 		for (int phase = 0; phase <= last; phase++) expected.add(role + ".receipt" + phase);
 		return expected;
 	}

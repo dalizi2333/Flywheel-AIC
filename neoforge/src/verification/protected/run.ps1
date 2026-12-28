@@ -6,7 +6,9 @@ param(
     [Parameter(Mandatory)][string] $TaCZJar,
     [string] $HostPack,
     [string] $YsmJar,
+    [string] $AvatarAsset,
     [string] $PgBin,
+    [switch] $Combined,
     [switch] $Instances,
     [switch] $Observers,
     [switch] $Tracking,
@@ -18,12 +20,18 @@ param(
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
-$avatar = [bool]$YsmJar
+$avatar = $YsmJar -and !$Combined
+if ($Combined) {
+    if (!$YsmJar -or !$AvatarAsset -or !$HostPack) { throw '-Combined requires -YsmJar, -AvatarAsset and -HostPack' }
+    if ($Tracking -or $Cluster -or $Realms -or $Burst -or $Retry -or $Reuse) { throw '-Combined runs independently' }
+    $AvatarAsset = (Resolve-Path -LiteralPath $AvatarAsset).Path
+    $Instances = $Observers = $true
+} elseif ($AvatarAsset) { throw 'Use -AvatarAsset only with -Combined' }
+if ($YsmJar) { $YsmJar = (Resolve-Path -LiteralPath $YsmJar).Path }
 if ($avatar) {
     if ($HostPack -or $Instances -or $Observers -or $Tracking -or $Cluster -or $Realms -or $Burst -or $Retry -or $Reuse) {
         throw 'The YSM avatar fixture runs independently'
     }
-    $YsmJar = (Resolve-Path -LiteralPath $YsmJar).Path
 } elseif (!$HostPack) { throw '-HostPack is required for TaCZ probes' }
 if ($Realms) { $Cluster = $true }
 if ($Reuse) {
@@ -66,13 +74,27 @@ if ($Cluster) {
     . "$PSScriptRoot/cluster.ps1"
     $servers += $secondDir
 }
-if ($avatar) {
-    $null = New-Item -ItemType File "$base/avatar"
+if ($Combined) {
+    $serverAvatar = "$serverDir/mare-io.fwavatar"
+    Copy-Item -LiteralPath $AvatarAsset -Destination $serverAvatar
+    if ([Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAsset -AsByteStream -TotalCount 4)) -cne 'FWS1' -or
+        [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAvatar -AsByteStream -TotalCount 4)) -cne 'FWY1') {
+        throw 'Expected FWS1 for -Asset and FWY1 for -AvatarAsset'
+    }
+    $avatarDigest = (Get-FileHash -LiteralPath $serverAvatar).Hash.ToLowerInvariant()
+    $avatarLength = (Get-Item -LiteralPath $serverAvatar).Length
+    $digest | Set-Content -Encoding ascii "$base/hash-x"
+    $avatarDigest | Set-Content -Encoding ascii "$base/hash-y"
+    $null = New-Item -ItemType File "$base/combined"
+}
+if ($avatar) { $null = New-Item -ItemType File "$base/avatar" }
+if ($YsmJar) {
     foreach ($dir in $clients) {
         $null = New-Item "$dir/mods" -ItemType Directory -Force
         Copy-Item -LiteralPath $YsmJar -Destination "$dir/mods"
     }
-} else {
+}
+if (!$avatar) {
     foreach ($game in $servers + $clients) {
         $null = New-Item "$game/mods","$game/tacz" -ItemType Directory -Force
         Copy-Item -LiteralPath $TaCZJar -Destination "$game/mods"
@@ -84,7 +106,16 @@ foreach ($dir in $clients) {
     'showLoadWarnings = false' | Set-Content -Encoding ascii "$dir/config/neoforge-client.toml"
     Copy-Item -LiteralPath "$PSScriptRoot/writes.jfc" -Destination $dir
 }
-& "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified -SelfTest
+function Test-ProtectedClientFiles([switch] $SelfTest) {
+    $extraChecks = @{}
+    if ($Combined) {
+        # Run the second fixture's controls independently, then scan both signatures in a single pass.
+        if ($SelfTest) { & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAvatar -SelfTest }
+        $extraChecks.AvatarAsset = $serverAvatar
+    }
+    & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified -SelfTest:$SelfTest @extraChecks
+}
+Test-ProtectedClientFiles -SelfTest
 
 if ($Burst) {
     $digest | Set-Content -Encoding ascii "$base/hash-x"
@@ -114,7 +145,11 @@ if ($Burst) {
     }
     if ($Observers) { $null = New-Item "$base/observers" -ItemType File }
     if ($Tracking) { $null = New-Item "$base/tracking" -ItemType File }
-    $lastPhase = if ($avatar) {
+    $lastPhase = if ($Combined) {
+        $vars.FW_PLAYER_AVATARS = 'true'
+        $vars.FW_AVATAR_OBSERVERS = 'true'
+        7
+    } elseif ($avatar) {
         $vars.FW_ADAPTER = 'ysm:avatar'
         $vars.FW_TARGET = 'ysm:active'
         3
@@ -178,20 +213,21 @@ try {
         if ((!$avatar -and !$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12) -or ($Reuse -and $phase -eq 8)) {
             Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart
             Confirm-ProbeExit $viewerA
-            & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
+            Test-ProtectedClientFiles
             $viewerA = Start-ViewerProbeProcess ViewerA "Rejoin$phase" -Isolate
             $procs += $viewerA
         }
         if ($Cluster -and $phase -in 3,6) {
             $previous = $phase - 1
             Wait-ProbeFiles @("ViewerA.left$previous","ViewerB.left$previous","detached$phase")
-            & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
+            Test-ProtectedClientFiles
             $null = New-Item "$base/connect$phase" -ItemType File
         }
         Wait-ProbeFiles @("ViewerA.ack$phase","ViewerB.ack$phase")
         foreach ($role in 'ViewerA','ViewerB') {
             # Receipts are cumulative within each JVM. The final reuse phase has a fresh A.
             $count = if ($role -eq 'ViewerB') { 0 }
+                elseif ($Combined) { @(0,1,1,2,2,2,2,3)[$phase] }
                 elseif ($avatar) { @(0,1,1,2)[$phase] }
                 elseif ($Reuse) { @(0,1,1,1,1,1,2,3,1)[$phase] }
                 elseif ($Burst) { @(0,24,24,24,48,72)[$phase] }
@@ -202,6 +238,10 @@ try {
                 else { 1 }
             if ($Retry -and $count) { $count++ }
             $expected = if ($count) { "$($count * $length) $digest" } else { '0 none' }
+            if ($Combined) {
+                $avatars = if ($role -eq 'ViewerB') { 0 } else { @(0,1,1,1,1,2,2,3)[$phase] }
+                $expected += if ($avatars) { " $($avatars * $avatarLength) $avatarDigest" } else { ' 0 none' }
+            }
             if ($Cluster) { $expected = Get-ClusterReceipt $role $phase }
             if ($Reuse) {
                 $refs = if ($role -eq 'ViewerB') { 0 } else { @(0,23,23,24,24,24,24,25,1)[$phase] }
@@ -211,13 +251,14 @@ try {
             if ($actual -cne $expected) { throw "Wrong asset receipt for $role at phase $phase" }
         }
         Write-Host "PROTECTED_RECEIPT_PASS phase=$phase"
-        & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
+        Test-ProtectedClientFiles
         $null = New-Item "$base/next$phase" -ItemType File
     }
     Wait-ProbeFiles 'server.pass'
+    if ($Combined) { Wait-ProbeFiles @('ViewerA.pass','ViewerB.pass') }
     if ($Cluster) { Wait-ProbeFiles 'second.pass' }
     foreach ($proc in $procs) { Confirm-ProbeExit $proc }
-    & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
+    Test-ProtectedClientFiles
     $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
     $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
     if (!$avatar -and !$Burst -and !$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
@@ -228,7 +269,7 @@ try {
     $logs = @("$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log")
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|COMBINED_' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }

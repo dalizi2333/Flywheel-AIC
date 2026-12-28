@@ -18,6 +18,7 @@ import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinDatabase;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
+import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
 import net.minecraft.resources.Identifier;
@@ -43,7 +44,7 @@ public final class ProtectedServer {
 	private static boolean invalid;
 	private ServerPlayer first, second;
 	private long baseline, baselineA, baselineB;
-	private int phase = -1, size;
+	private int phase = -1, size, avatarSize;
 	private String digest;
 	private SkinAsset burst;
 	private boolean finished;
@@ -109,6 +110,10 @@ public final class ProtectedServer {
 	}
 
 	public static synchronized void resolved(Map<SkinRegistry.Target, SkinRegistry.Resolved> rows) {
+		if (COMBINED) {
+			CombinedLookup.resolved(rows);
+			return;
+		}
 		if (REUSE) {
 			ReuseFixture.resolved(rows, SUBJECT_A, SUBJECT_B);
 			return;
@@ -137,6 +142,7 @@ public final class ProtectedServer {
 
 	private void advance() {
 		if (REUSE) ReuseFixture.resetPage();
+		if (COMBINED) CombinedLookup.reset();
 		synchronized (ProtectedServer.class) {
 			baseline = pages;
 			baselineA = pagesA;
@@ -148,15 +154,24 @@ public final class ProtectedServer {
 	private void seed() throws Exception {
 		if (!BURST && (!"127.0.0.1".equals(System.getenv("FW_PG_HOST")) || !SkinDatabase.realm().startsWith("probe_")))
 			throw new IllegalStateException("Disposable loopback cluster required");
-		var bytes = Files.readAllBytes(Path.of("mare-io.fwskin"));
+		if (COMBINED) {
+			avatarSize = seedBinding(Path.of("mare-io.fwavatar"), true);
+		}
+		size = seedBinding(Path.of("mare-io.fwskin"), false);
+	}
+
+	private int seedBinding(Path file, boolean remote) throws Exception {
+		var bytes = Files.readAllBytes(file);
 		var model = SkinAsset.decode(bytes);
-		if (AVATAR ? !model.isAvatar() : model.isAvatar() || model.vertexCount() != 5784)
+		if ((AVATAR || remote) ? !model.isAvatar() : model.isAvatar() || model.vertexCount() != 5784)
 			throw new IllegalArgumentException("Unexpected probe asset");
-		size = bytes.length;
-		digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+		String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+		if (!remote) digest = hash;
+		if (COMBINED && !hash.equals(Probe.hash(remote ? Combined.BODY.key() : TARGET)))
+			throw new AssertionError("Unexpected asset digest");
 		if (BURST) {
 			burst = model;
-			return;
+			return bytes.length;
 		}
 		try (var db = SkinDatabase.connect()) {
 			SkinDatabase.initialize(db);
@@ -164,16 +179,17 @@ public final class ProtectedServer {
 			try (var asset = db.prepareStatement("INSERT INTO fw_asset VALUES (?,?,?)");
 					var bind = db.prepareStatement("INSERT INTO fw_binding VALUES (?,?,?,?,1,?)")) {
 				asset.setString(1, SkinDatabase.realm());
-				asset.setString(2, digest);
+				asset.setString(2, hash);
 				asset.setBytes(3, bytes);
 				asset.executeUpdate();
 				// Same non-null digest, even for B. No change in binding revision during revocation.
 				for (String role : new String[]{A, B}) {
 					bind.setString(1, SkinDatabase.realm());
 					bind.setObject(2, id(role));
-					bind.setString(3, AVATAR ? "ysm:avatar" : "tacz:display");
-					bind.setString(5, digest);
-					for (var key : REUSE ? ReuseFixture.keys(role) : List.of(TARGET)) {
+					bind.setString(3, AVATAR || remote ? "ysm:avatar" : "tacz:display");
+					bind.setString(5, hash);
+					var target = remote ? SkinRemoteAvatarUpdate.target(A.equals(role) ? SUBJECT_B : SUBJECT_A) : TARGET;
+					for (var key : REUSE ? ReuseFixture.keys(role) : List.of(target)) {
 						bind.setString(4, key.toString());
 						bind.executeUpdate();
 					}
@@ -181,21 +197,27 @@ public final class ProtectedServer {
 				db.commit();
 			}
 		}
+		return bytes.length;
 	}
 
 	private void authorize(boolean grant) throws Exception {
+		authorize(grant, digest);
+	}
+
+	private void authorize(boolean grant, String hash) throws Exception {
 		try (var db = SkinDatabase.connect();
 				var change = db.prepareStatement(grant ? "INSERT INTO fw_entitlement VALUES (?,?,?)" :
 						"DELETE FROM fw_entitlement WHERE realm=? AND subject=? AND digest=?")) {
 			change.setString(1, SkinDatabase.realm());
 			change.setObject(2, id(A));
-			change.setString(3, digest);
+			change.setString(3, hash);
 			if (change.executeUpdate() != 1) throw new AssertionError("Invalid grant transition");
 		}
 	}
 
 	private static void equip(ServerPlayer viewer, String name) {
 		if (!viewer.getUUID().equals(id(name)) ||
+				COMBINED && !NetworkRegistry.hasChannel(viewer.connection, SkinRemoteAvatarUpdate.TYPE.id()) ||
 				REUSE && !NetworkRegistry.hasChannel(viewer.connection, SkinModelReference.TYPE.id()) ||
 				!NetworkRegistry.hasChannel(viewer.connection, AVATAR ? SkinAvatarUpdate.TYPE.id() : SkinModelUpdate.TYPE.id()) ||
 				!NetworkRegistry.hasChannel(viewer.connection, SkinUpdate.TYPE.id()))
@@ -238,7 +260,7 @@ public final class ProtectedServer {
 			return;
 		}
 		if (second != b) throw new AssertionError("Lost B during run");
-		if (TRACKING && phase >= AWAY) GunTransfer.checkHolder(b);
+		if (COMBINED || TRACKING && phase >= AWAY) GunTransfer.checkHolder(b);
 		if (!has("next" + phase)) return;
 		int next = phase + 1;
 		if (!has("detached" + next)) verify();
@@ -263,6 +285,14 @@ public final class ProtectedServer {
 			case 3, 7 -> ReuseFixture.give(a, ReuseFixture.inventorySize(next) - 1, 1);
 			case 5 -> authorize(false);
 			default -> throw new AssertionError("Unknown reuse step");
+			}
+		} else if (COMBINED) {
+			if (a != first) throw new AssertionError("Lost A during combined probe");
+			if (next >= Combined.AWAY) GunTransfer.moveHolder(a, b, next == Combined.AWAY);
+			else {
+				for (var channel : List.of(Combined.GUN, Combined.BODY))
+					if (channel.active(next) != channel.active(phase))
+						authorize(channel.active(next), Probe.hash(channel.key()));
 			}
 		} else if (TRANSFER) {
 			if (a != first) throw new AssertionError("Lost A during transfer");
@@ -307,6 +337,12 @@ public final class ProtectedServer {
 	}
 
 	private void verify() {
+		if (COMBINED) {
+			CombinedLookup.verify(phase);
+			Combined.GUN.sent(phase, size);
+			Combined.BODY.sent(phase, avatarSize);
+			return;
+		}
 		if (REUSE) ReuseFixture.verify(phase);
 		else if (!BURST) verifyLookups();
 		if (Receipt.sentModels(A) != deliveries(phase) || Receipt.sentClears(A) != CLEARS[phase] ||

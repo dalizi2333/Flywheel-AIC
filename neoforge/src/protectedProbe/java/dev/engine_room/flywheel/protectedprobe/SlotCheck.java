@@ -40,9 +40,9 @@ final class SlotCheck {
 		if (mc.player == null || mc.level == null || mc.getOverlay() != null || mc.screen != null) return false;
 		boolean a = Probe.A.equals(role);
 		boolean installed = a && Probe.active(phase);
-		boolean bHolding = phase >= 5 && phase != 6;
-		int selected = (a ? phase == 3 : bHolding) ? 1 : 0;
-		int plainSlot = a && phase <= 1 ? 1 : 0;
+		boolean bHolding = Probe.COMBINED || phase >= 5 && phase != 6;
+		int selected = (a ? !Probe.COMBINED && phase == 3 : bHolding) ? 1 : 0;
+		int plainSlot = a && !Probe.COMBINED && phase <= 1 ? 1 : 0;
 		var inventory = mc.player.getInventory();
 		if (inventory.getSelectedSlot() != selected || !ItemStack.isSameItemSameComponents(
 				mc.player.getMainHandItem(), inventory.getItem(selected))) return false;
@@ -50,7 +50,8 @@ final class SlotCheck {
 		if (!ordinaryGun(plain)) return false;
 
 		var marked = inventory.getItem(1 - plainSlot);
-		boolean carried = a ? phase <= 3 : phase >= 5;
+		boolean carried = Probe.COMBINED ? !a : a ? phase <= 3 : phase >= 5;
+		boolean onGround = !Probe.COMBINED && phase == 4;
 		if (!carried && !marked.isEmpty()) return false;
 		if (phase >= 4) {
 			int dropped = 0;
@@ -60,7 +61,7 @@ final class SlotCheck {
 					dropped++;
 				}
 			}
-			if (dropped != (phase == 4 ? 1 : 0)) return false;
+			if (dropped != (onGround ? 1 : 0)) return false;
 		}
 		var model = ItemSkins.model(instanceKey);
 		if (installed != (model != null) || installed != (ItemSkins.revision(instanceKey) > 0)) return false;
@@ -73,10 +74,10 @@ final class SlotCheck {
 		if (ordinary == null) ordinary = base;
 		if (!ordinary.equals(base)) throw new AssertionError("Ordinary GUI identity or icon changed on swap");
 
-		boolean away = Probe.TRACKING && phase == Probe.AWAY;
+		boolean away = Probe.TRACKING && phase == Probe.AWAY || Probe.COMBINED && phase == Combined.AWAY;
 		boolean remoteMarked = false;
 		String remote = "none";
-		if (Probe.OBSERVERS && a && phase >= 5 || Probe.TRACKING && phase >= 9) {
+		if (Probe.COMBINED || Probe.OBSERVERS && a && phase >= 5 || Probe.TRACKING && phase >= 9) {
 			// Check the client world, not the tab list. Both players stay connected during the walk.
 			String peer = a ? Probe.B : Probe.A;
 			var other = mc.level.players().stream().filter(player -> peer.equals(player.getGameProfile().name()))
@@ -94,7 +95,7 @@ final class SlotCheck {
 			}
 		}
 		int bytes = 0;
-		if (carried || phase == 4 || remoteMarked) {
+		if (carried || onGround || remoteMarked) {
 			if (!gear(marked) || !instanceKey.equals(ItemSkins.displayKey(marked))
 					|| !Objects.equals(ItemSkins.modelKey(marked), installed ? instanceKey : null)) return false;
 			bytes = verifyMarker(mc, marked, instanceKey);
@@ -110,7 +111,7 @@ final class SlotCheck {
 		if (logged != phase) {
 			logged = phase;
 			LogUtils.getLogger().info("SLOT_CHECK {} phase={} selected={} distinct={} ground={} markedStackBytes={} remote={}",
-					role, phase, selected, installed, phase == 4, bytes, remote);
+					role, phase, selected, installed, onGround, bytes, remote);
 		}
 		return true;
 	}

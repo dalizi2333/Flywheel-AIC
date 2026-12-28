@@ -11,8 +11,8 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 /** Bounded FWY1 replacement for the recipient's own avatar. Use SkinUpdate with a newer revision to revoke. */
 public record SkinAvatarUpdate(Identifier adapter, Identifier target, long revision, SkinAsset asset)
 		implements CustomPacketPayload {
-	public static final Identifier ADAPTER = Identifier.fromNamespaceAndPath("ysm", "avatar");
-	public static final Identifier TARGET = Identifier.fromNamespaceAndPath("ysm", "active");
+	public static final Identifier ADAPTER = Identifier.parse(AvatarTarget.ADAPTER);
+	public static final Identifier TARGET = Identifier.parse(AvatarTarget.ACTIVE);
 	public static final Type<SkinAvatarUpdate> TYPE = new Type<>(Identifier.fromNamespaceAndPath("flywheel", "skin_avatar_v1"));
 	public static final StreamCodec<RegistryFriendlyByteBuf, SkinAvatarUpdate> CODEC =
 			StreamCodec.ofMember(SkinAvatarUpdate::write, SkinAvatarUpdate::read);

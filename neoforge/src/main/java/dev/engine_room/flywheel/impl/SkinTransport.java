@@ -6,6 +6,8 @@ import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRejection;
+import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarReady;
+import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
@@ -17,14 +19,18 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 public final class SkinTransport {
 	public SkinTransport(IEventBus bus) {
 		EntitySkins.install(bus);
-		var bridge = ServerSkinBindings.install();
+		var bridge = ServerSkinService.install();
 		bus.addListener(RegisterPayloadHandlersEvent.class, event -> {
 			var channel = event.registrar("1").optional();
 			channel.playToClient(SkinUpdate.TYPE, SkinUpdate.CODEC);
 			channel.playToClient(SkinModelUpdate.TYPE, SkinModelUpdate.CODEC);
 			channel.playToClient(SkinAvatarUpdate.TYPE, SkinAvatarUpdate.CODEC);
 			channel.playToServer(SkinAvatarReady.TYPE, SkinAvatarReady.CODEC, (receipt, ctx) -> {
-				if (bridge != null && ctx.player() instanceof ServerPlayer player) bridge.avatarReady(player);
+				if (bridge != null && ctx.player() instanceof ServerPlayer player) bridge.avatarReady(player, false);
+			});
+			channel.playToClient(SkinRemoteAvatarUpdate.TYPE, SkinRemoteAvatarUpdate.CODEC);
+			channel.playToServer(SkinRemoteAvatarReady.TYPE, SkinRemoteAvatarReady.CODEC, (receipt, ctx) -> {
+				if (bridge != null && ctx.player() instanceof ServerPlayer player) bridge.avatarReady(player, true);
 			});
 			channel.playToClient(SkinModelReference.TYPE, SkinModelReference.CODEC);
 			channel.playToServer(SkinRejection.TYPE, SkinRejection.CODEC, (receipt, ctx) -> {

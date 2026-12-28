@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string] $Asset,
     [string[]] $Clients,
     [string] $Variant,
+    [string] $AvatarAsset,
     [switch] $SelfTest,
     [hashtable] $VerifiedFiles
 )
@@ -113,6 +114,12 @@ public sealed class ClientScan {
         }
     }
 
+    public void IncludeAvatar(byte[] avatar) {
+        var other = new ClientScan(avatar,image);
+        signatures.AddRange(other.signatures);
+        imageRows.AddRange(other.imageRows);
+    }
+
     public void Match(byte[] data, int count, string path, bool decoded=false) {
         var bytes = data.AsSpan(0,count);
         foreach (var sig in decoded ? imageRows : signatures)
@@ -213,6 +220,17 @@ if ($Variant) {
     $scan.IncludeVariant($data,$variantData)
 }
 
+# Use one file read, archive expansion and image decode for both sets of signatures.
+if ($AvatarAsset) {
+    $extra = Get-Item -LiteralPath $AvatarAsset -Force
+    if ($avatar -or $Variant -or $extra.PSIsContainer -or $extra.Length -gt 180224) {
+        throw 'Expected a single FWS1 and an additional FWY1'
+    }
+    $extraData = [IO.File]::ReadAllBytes($extra.FullName)
+    if ([Text.Encoding]::ASCII.GetString($extraData,0,4) -cne 'FWY1') { throw 'Expected FWY1 for -AvatarAsset' }
+    $scan.IncludeAvatar($extraData)
+}
+
 # Share a fresh table only across the phases of a single run. Never cache the bytes or
 # skip the content check, even for identical file names, lengths and write times.
 function Get-ClientFileDigest([string] $Path) {
@@ -225,6 +243,7 @@ if ($null -ne $VerifiedFiles) {
     $inputAsset = [IO.MemoryStream]::new($data,$false)
     try { $assetHash = (Get-FileHash -Algorithm SHA256 -InputStream $inputAsset).Hash }
     finally { $inputAsset.Dispose() }
+    if ($AvatarAsset) { $assetHash += [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($extraData)) }
     if ($Variant) { $assetHash += [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($variantData)) }
 }
 
@@ -270,6 +289,10 @@ if ($SelfTest) {
         $image.Save($sample,[Drawing.Imaging.ImageFormat]::Png)
     } finally { $image.Dispose() }
     Assert-ResidueDetected $sample "$tag BGRA"
+    if ($AvatarAsset) {
+        Assert-ResidueDetected ([IO.MemoryStream]::new($extraData)) 'FWY1 header'
+        Write-Output 'PROTECTED_COMBINED_SELF_TEST_PASS'
+    }
     $scan.Scan([IO.MemoryStream]::new([byte[]]::new(2048)),'empty-cache')
     Write-Output 'PROTECTED_INSPECTION_SELF_TEST_PASS positives=4 negatives=1'
 }
@@ -279,6 +302,7 @@ foreach ($dir in $Clients) {
     if (!$root.PSIsContainer -or $root.LinkType) { throw "Expected a client directory at $dir" }
     $scan = [Flywheel.Protected.ClientScan]::new($data,$decode)
     if ($Variant) { $scan.IncludeVariant($data,$variantData) }
+    if ($AvatarAsset) { $scan.IncludeAvatar($extraData) }
     $reused = 0
     foreach ($item in Get-ChildItem -LiteralPath $root.FullName -Recurse -Force) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link $($item.FullName)" }
@@ -309,5 +333,6 @@ foreach ($dir in $Clients) {
         }
     }
     $cacheStats = if ($null -ne $VerifiedFiles) { " sha256Reused=$reused" }
-    Write-Output "PROTECTED_CLIENT_DISK_PASS $($root.Name) files=$($scan.Files + $reused) entries=$($scan.Entries) images=$($scan.Images) scannedBytes=$($scan.Bytes)$cacheStats"
+    $fixtures = if ($AvatarAsset) { 'FWS1+FWY1' } else { $magic }
+    Write-Output "PROTECTED_CLIENT_DISK_PASS $($root.Name) files=$($scan.Files + $reused) entries=$($scan.Entries) images=$($scan.Images) scannedBytes=$($scan.Bytes)$cacheStats fixture=$fixtures"
 }

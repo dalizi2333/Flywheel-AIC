@@ -34,6 +34,9 @@ public final class ClientSkins {
 		void replaceModel(SkinUpdate update, SkinAsset asset);
 	}
 
+	/** Supports player UUID targets as well as the local avatar. */
+	public interface RemoteAvatarReceiver extends AvatarReceiver {}
+
 	private record Key(Identifier adapter, Identifier target) {}
 	private static final Map<Identifier, Receiver> RECEIVERS = new HashMap<>();
 	private record Delivery(SkinUpdate material, SkinAsset asset) {}
@@ -67,14 +70,24 @@ public final class ClientSkins {
 				if (listener != null && listener.getConnection() == ctx.connection() && mc.level != null)
 					packet.apply(mc.level.getEntity(packet.entityId()));
 			});
-			event.register(SkinUpdate.TYPE, (packet, ctx) -> accept(ctx.connection(), packet, null));
+			event.register(SkinUpdate.TYPE, (packet, ctx) -> {
+				if (SkinAvatarUpdate.ADAPTER.equals(packet.adapter()) && !SkinAvatarUpdate.TARGET.equals(packet.target())) {
+					// A remote player accepts only a full model or a withdrawal, never a recolor.
+					if (packet.base() != null || !remoteTarget(packet.target())) return;
+				}
+				accept(ctx.connection(), packet, null);
+			});
 			event.register(SkinModelUpdate.TYPE, (packet, ctx) -> accept(ctx.connection(), packet.material(), packet.asset()));
 			event.register(SkinAvatarUpdate.TYPE, (packet, ctx) -> {
 				if (RECEIVERS.get(packet.adapter()) instanceof AvatarReceiver)
 					accept(ctx.connection(), packet.material(), packet.asset());
 			});
+			event.register(SkinRemoteAvatarUpdate.TYPE, (packet, ctx) -> {
+				if (remoteTarget(packet.target())) accept(ctx.connection(), packet.material(), packet.asset());
+			});
 			event.register(SkinModelReference.TYPE, (packet, ctx) -> {
-				if (SkinAvatarUpdate.ADAPTER.equals(packet.adapter()) || !current(ctx.connection(), packet.adapter())) return;
+				if (!current(ctx.connection(), packet.adapter())) return;
+				if (SkinAvatarUpdate.ADAPTER.equals(packet.adapter()) && !remoteTarget(packet.target())) return;
 				var asset = lookup(packet.adapter(), packet.digest());
 				if (asset == null) {
 					withdraw(new SkinUpdate(packet.adapter(), packet.target(), packet.revision(), null, null), true);
@@ -96,6 +109,8 @@ public final class ClientSkins {
 			var listener = Minecraft.getInstance().getConnection();
 			if (listener != null && RECEIVERS.get(SkinAvatarUpdate.ADAPTER) instanceof AvatarReceiver &&
 					NetworkRegistry.hasChannel(listener, SkinAvatarReady.TYPE.id())) listener.send(SkinAvatarReady.INSTANCE);
+			if (listener != null && RECEIVERS.get(SkinAvatarUpdate.ADAPTER) instanceof RemoteAvatarReceiver &&
+					NetworkRegistry.hasChannel(listener, SkinRemoteAvatarReady.TYPE.id())) listener.send(SkinRemoteAvatarReady.INSTANCE);
 		});
 		bus.addListener(EventPriority.HIGHEST, ClientPlayerNetworkEvent.LoggingOut.class, event -> {
 			INBOX.clear();
@@ -110,6 +125,13 @@ public final class ClientSkins {
 				}
 			}
 		});
+	}
+
+	private static boolean remoteTarget(Identifier target) {
+		var player = SkinRemoteAvatarUpdate.player(target);
+		var self = Minecraft.getInstance().player;
+		return player != null && (self == null || !player.equals(self.getUUID()))
+				&& RECEIVERS.get(SkinAvatarUpdate.ADAPTER) instanceof RemoteAvatarReceiver;
 	}
 
 	private static boolean current(Connection source, Identifier adapter) {

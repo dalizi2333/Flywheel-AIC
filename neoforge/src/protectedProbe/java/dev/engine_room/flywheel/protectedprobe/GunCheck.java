@@ -123,13 +123,16 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	}
 
 	static boolean worldMatches(boolean first, int phase, boolean installed) {
-		if (phase == Probe.AWAY)
+		if (phase == Probe.AWAY || Probe.COMBINED && phase == Combined.AWAY)
 			return ground == 0 && remote == 0 && plain == 0 && worldUploads == 0;
-		boolean heldByOther = first ? phase >= 5 && phase != 6 : phase == 0 || phase == 1 || phase == 3;
+		boolean heldByOther = Probe.COMBINED ? first : first ? phase >= 5 && phase != 6 : phase == 0 || phase == 1 || phase == 3;
+		boolean onGround = !Probe.COMBINED && phase == 4;
 		int expected = installed ? MARE : ORIGINAL;
-		if (remoteSamples <= 0 || phase == 4 && groundSamples <= 0) return false;
-		if (worldUploads != 0 || ground != (phase == 4 ? expected : 0) || remote != (heldByOther ? expected : 0)
+		if (remoteSamples <= 0 || onGround && groundSamples <= 0) return false;
+		if (worldUploads != 0 || ground != (onGround ? expected : 0) || remote != (heldByOther ? expected : 0)
 				|| plain != (heldByOther ? 0 : ORIGINAL)) return false;
+		if (Probe.COMBINED && (mareUploads != 0 || totalWorldUploads != (first ? Combined.GUN.models()[phase] : 0)))
+			throw new AssertionError("Gun uploaded in hand or reuploaded without a grant");
 		return ground != MARE && remote != MARE || worldBuffers.stream().anyMatch(buffer -> !buffer.isClosed());
 	}
 
