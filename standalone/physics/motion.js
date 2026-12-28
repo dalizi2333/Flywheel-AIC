@@ -1,0 +1,21 @@
+// Read-only local test. Each beat keeps running until the next click.
+const left = actor("lumine"), right = actor("paimon");
+lighting([.38,.72,.75],[2.44,2.25,2.07],.54);
+yield say(t("pair"), t("pairLine"));
+left.play("ysm:extra:a_pose");
+right.play("ysm:extra:a_pose");
+yield say(t("bind"), t("bindLine"));
+left.play("ysm:extra:breeze");
+right.play("ysm:extra:breeze");
+yield say(t("wind"), t("windLine"));
+left.place(340,368,338,126).play("ysm:main:run");
+right.place(610,351,338,-151).play("ysm:main:fly");
+yield say(t("run"), t("runLine"));
+left.physics(false);
+yield say(t("compare"), t("compareLine"));
+left.physics(true);
+yield say(t("restore"), t("restoreLine"));
+lighting([-.52,.53,.78],[1.64,2.05,2.76],.49);
+left.place(356,368,338,-14).play("ysm:main:idle");
+right.place(608,351,338,19).play("ysm:extra:welcome");
+yield say(t("light"), t("lightLine"));

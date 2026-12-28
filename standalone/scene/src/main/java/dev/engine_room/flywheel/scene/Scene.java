@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,7 +36,13 @@ public final class Scene implements AutoCloseable {
 	public record Script(float duration, List<Cast> actors) {}
 	/** Immutable, host-independent scene data suitable for a console or a debugging tool. */
 	public record ActorState(String id, String model, Placement placement, String pose, String expression,
-			String equipment, List<String> poses, List<String> expressions, List<String> items) {}
+			String equipment, List<String> poses, List<String> expressions, List<String> items,
+			boolean constrained, boolean physics, boolean physicsActive) {
+		public ActorState(String id, String model, Placement placement, String pose, String expression,
+				String equipment, List<String> poses, List<String> expressions, List<String> items) {
+			this(id, model, placement, pose, expression, equipment, poses, expressions, items, false, true, false);
+		}
+	}
 
 	/** Convert a display asset into mesh data and a transform from prop space to hand space. */
 	@FunctionalInterface
@@ -52,8 +57,7 @@ public final class Scene implements AutoCloseable {
 	private record Accessory(Renderer.Model mesh, float[] grip) {}
 	private record FaceKey(Path model, Path definitions) {}
 	private record Resident(OpenModel source, Renderer.Model mesh) {}
-	private record Step(float at, Preset pose, float blend, Placement position) {}
-	private static final List<String> POSES = Arrays.stream(Preset.values()).map(p -> p.id).toList();
+	private record Step(float at, OpenModel.Action pose, float blend, Placement position) {}
 	private final Map<String, Actor> actors = new LinkedHashMap<>();
 	private final Map<Path, Renderer.Model> models = new HashMap<>();
 	private final Map<Path, Accessory> props = new HashMap<>();
@@ -66,14 +70,24 @@ public final class Scene implements AutoCloseable {
 	}
 
 	public static Scene open(Renderer renderer, Path path, PropLoader loader) throws IOException {
+		return open(renderer, path, loader, null);
+	}
+
+	/** A host-selected, read-only root for actor models only. Scripts cannot select the mount. */
+	public static Scene openWithModels(Renderer renderer, Path path, Path modelDirectory) throws IOException {
+		return open(renderer, path, MareIoProp::load, Objects.requireNonNull(modelDirectory));
+	}
+
+	private static Scene open(Renderer renderer, Path path, PropLoader loader, Path modelDirectory) throws IOException {
 		path = path.toRealPath();
 		if (Files.isDirectory(path)) {
+			if (modelDirectory != null) throw new IOException("Expected a cast or scene file with a model mount");
 			return create(renderer, path, new Script(60, List.of(new Cast("lead", ".", 480, 624, 605, -8,
 					null, List.of(new Cue(0, "wave", 0))))), loader);
 		}
 		ModelInput.check(path, true);
 		try (var reader = Files.newBufferedReader(path)) {
-			return create(renderer, path.getParent(), new Gson().fromJson(reader, Script.class), loader);
+			return create(renderer, path.getParent(), new Gson().fromJson(reader, Script.class), loader, modelDirectory);
 		}
 	}
 
@@ -96,16 +110,22 @@ public final class Scene implements AutoCloseable {
 	}
 
 	public static Scene create(Renderer renderer, Path directory, Script script, PropLoader loader) throws IOException {
+		return create(renderer, directory, script, loader, null);
+	}
+
+	private static Scene create(Renderer renderer, Path directory, Script script, PropLoader loader, Path modelDirectory) throws IOException {
 		if (script == null || script.actors == null || script.actors.isEmpty())
 			throw new IllegalArgumentException("Missing actors");
 		Path root = directory.toRealPath();
+		Path models = modelDirectory == null ? root : modelDirectory.toRealPath();
+		if (!Files.isDirectory(models)) throw new IOException("Expected a directory for actor models");
 		var scene = new Scene(script.duration);
 		var cache = new HashMap<Path, Resident>();
 		try {
 			for (var cast : script.actors) {
 				if (cast.id == null || cast.id.isBlank() || scene.actors.containsKey(cast.id))
 					throw new IllegalArgumentException("Missing or duplicate actor id: " + cast.id);
-				var path = resolve(root, cast.model);
+				var path = resolve(models, cast.model);
 				var resident = cache.get(path);
 				if (resident == null) {
 					var source = new OpenModel(path);
@@ -172,9 +192,22 @@ public final class Scene implements AutoCloseable {
 
 	/** Override until resume. Useful for a dialogue event or an interactive preview. */
 	public void play(String id, Preset pose) {
+		play(id, Objects.requireNonNull(pose).id);
+	}
+
+	/** Select a built-in preset or an action declared by this model. */
+	public void play(String id, String name) {
 		var actor = actor(id);
-		actor.override = Objects.requireNonNull(pose);
+		actor.override = actor.motion.action(name);
 		actor.start = Math.max(0, last);
+		actor.dirty = true;
+	}
+
+	/** Disable secondary motion for just this actor. Bind poses always suspend the solver. */
+	public void physics(String id, boolean enabled) {
+		var actor = actor(id);
+		if (actor.physics == enabled) return;
+		actor.physics = enabled;
 		actor.dirty = true;
 	}
 
@@ -199,6 +232,7 @@ public final class Scene implements AutoCloseable {
 		actor.fixed = null;
 		actor.expression = "neutral";
 		actor.equipment = "auto";
+		actor.physics = true;
 		actor.dirty = true;
 	}
 
@@ -235,14 +269,15 @@ public final class Scene implements AutoCloseable {
 		final int hand;
 		final Matrix4f projection = new Matrix4f();
 		Placement fixed, cached;
-		Preset override;
-		float start;
-		boolean dirty = true;
+		OpenModel.Action override;
+		float start, yaw, previousYaw;
+		boolean dirty = true, physics = true;
 
 		Actor(Resident resident, Map<String, Accessory> props, ExpressionSet faces, Cast cast, float duration) {
 			id = cast.id;
 			model = cast.model;
 			this.faces = faces;
+			motion = resident.source.motion();
 			if (cast.actions == null || cast.actions.isEmpty()) throw new IllegalArgumentException("Missing actions for " + cast.id);
 			Placement position = new Placement(cast.x, cast.y, cast.height, cast.yaw);
 			steps = new Step[cast.actions.size()];
@@ -253,9 +288,8 @@ public final class Scene implements AutoCloseable {
 						cue.at <= steps[i-1].at || cue.at < steps[i-1].at + steps[i-1].blend))
 					throw new IllegalArgumentException("Invalid action timing for " + cast.id + " at index " + i);
 				if (cue.move != null) position = cue.move;
-				steps[i] = new Step(cue.at, Preset.parse(cue.pose), cue.blend, position);
+				steps[i] = new Step(cue.at, motion.action(cue.pose), cue.blend, position);
 			}
-			motion = resident.source.motion();
 			if (!props.isEmpty()) {
 				hand = resident.source.bone("RightHandLocator");
 				int i = hand * ModelData.BONE_BYTES;
@@ -281,7 +315,7 @@ public final class Scene implements AutoCloseable {
 			float x = a.x + (b.x - a.x) * weight;
 			float y = a.y + (b.y - a.y) * weight;
 			float scale = (a.height + (b.height - a.height) * weight) / 35;
-			float yaw = a.yaw + (b.yaw - a.yaw) * weight;
+			yaw = a.yaw + (b.yaw - a.yaw) * weight;
 			projection.translation(x / 480 - 1, 1 - y / 270, 0)
 					.scale(scale / 480, scale / 270, .024f).rotateY((float)Math.toRadians(yaw))
 					.scale(-16 * motion.widthScale, 16 * motion.heightScale, 16 * motion.widthScale).get(matrix);
@@ -308,7 +342,8 @@ public final class Scene implements AutoCloseable {
 			var position = fixed != null ? fixed : w == 1 ? b : new Placement(a.x + (b.x - a.x) * w,
 					a.y + (b.y - a.y) * w, a.height + (b.height - a.height) * w, a.yaw + (b.yaw - a.yaw) * w);
 			var pose = override != null ? override : w < .5f ? prior.pose : current.pose;
-			return new ActorState(id, model, position, pose.id, expression, equipment, POSES, faces.names(), itemNames);
+			return new ActorState(id, model, position, pose.id(), expression, equipment, motion.names, faces.names(), itemNames,
+					motion.constrained, physics, motion.constrained && physics && !pose.bindPose());
 		}
 
 		void draw(float seconds, float t, float delta, boolean reset) {
@@ -323,9 +358,12 @@ public final class Scene implements AutoCloseable {
 			if (dirty || reset || delta != 0) {
 				var locals = override == null ? motion.blend(prior.pose, t - prior.at, current.pose, age, weight)
 						: motion.sample(override, Math.max(0, seconds - start));
-				instance.update(locals, delta, reset || dirty);
+				// Stage mirrors X, so the inverse frame rotation becomes a positive yaw delta.
+				float turn = reset || dirty ? 0 : (float) Math.toRadians(yaw - previousYaw);
+				instance.update(locals, delta, reset || dirty, physics && !pose.bindPose(), turn);
 				dirty = false;
 			}
+			previousYaw = yaw;
 			instance.draw(matrix);
 			faces.draw(instance, expression, matrix);
 			var item = equipment.equals("auto") ? (pose.armed() ? items.get("default") : null) : items.get(equipment);

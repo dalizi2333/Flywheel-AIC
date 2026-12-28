@@ -247,7 +247,7 @@ public final class ConstraintCheck {
 	}
 
 	// Sample the fixture's numeric run clip in place. This does not evaluate a YSM controller.
-	private void runClip(Path root, GpuPose a, GpuPose b) throws IOException {
+	private void runClip(Path root, GpuPose a, GpuPose b, OpenModel.Motion motion) throws IOException {
 		JsonObject clip;
 		try (var reader = Files.newBufferedReader(root.resolve("animations/main.animation.json"))) {
 			clip = JsonParser.parseReader(reader).getAsJsonObject().getAsJsonObject("animations").getAsJsonObject("run");
@@ -282,6 +282,16 @@ public final class ConstraintCheck {
 		for (int i = 0; i < frames * 3; i++) {
 			animate(0);
 			for (var track : tracks) track.apply(locals, (i % frames) / 100.0);
+			// Compare Stage's runtime sampler against the independent double-time fixture reader.
+			var sample = motion.sampleAction("ysm:main:run", i / 100f);
+			for (var node : bones) {
+				for (int offset = 0; offset < 28; offset += 4) {
+					float expected = locals.getFloat(stride * node.index() + offset);
+					float actual = sample.getFloat(GpuPose.LOCAL_STRIDE * node.index() + offset);
+					if (!(Math.abs(actual - expected) < 1e-5f))
+						throw new AssertionError("Run sample mismatch " + node.name() + " frame " + i);
+				}
+			}
 			int off = a.solveConstrained(locals, .01f, 0, 0, 0, 0, i == 0, true, false);
 			int on = b.solveConstrained(locals, .01f, 0, 0, 0, 0, i == 0, true, true);
 			if (i < frames * 2) continue;
@@ -337,7 +347,7 @@ public final class ConstraintCheck {
 		}
 	}
 
-	private void run(Path root, boolean scaled) throws IOException {
+	private void run(Path root, boolean scaled, OpenModel.Motion motion) throws IOException {
 		boolean train = bones.stream().anyMatch(b -> b.name().equals("LeftTrain"));
 		if (hinges.length != (train ? 6 : 9) || rig.links() == 0 || rig.colliders() != 7)
 			throw new AssertionError("Unexpected fixture");
@@ -390,7 +400,7 @@ public final class ConstraintCheck {
 			seam(a, scaled);
 			if (train) {
 				contact(a, b);
-				runClip(root, a, b);
+				runClip(root, a, b, motion);
 			}
 		}
 		if (glIsBuffer(output) || glGetError() != GL_NO_ERROR) throw new AssertionError("Palette cleanup failed");
@@ -401,10 +411,13 @@ public final class ConstraintCheck {
 	}
 
 	/** Exercise the production folder loader, upload, multiple draws, and per-instance bind-pose switch. */
-	private static void verifyRenderer(Path root) throws IOException {
+	private static OpenModel.Motion verifyRenderer(Path root) throws IOException {
 		var model = new OpenModel(root);
 		if (model.data().constraints() == null) throw new AssertionError("Lost visual constraints during import");
 		var motion = model.motion();
+		var clips = motion.actions().stream().filter(id -> id.startsWith("ysm:")).toList();
+		if (clips.size() != 12 || !clips.stream().filter(motion::bindPose).toList().equals(List.of("ysm:extra:a_pose")))
+			throw new AssertionError("Unexpected local actions or bind flag");
 		float[] transform = new Matrix4f().scaling(.85f).translate(0, -1, 0).get(new float[16]);
 		glViewport(0, 0, 16, 16);
 		for (var mode : ActorMesh.Palette.values()) {
@@ -412,8 +425,8 @@ public final class ConstraintCheck {
 			try (var mesh = new ActorMesh(model.data(), mode); var actor = mesh.instantiate()) {
 				int query = glGenQueries();
 				try {
-					for (int frame = 0; frame < 4; frame++) {
-						actor.update(motion.sample(frame * .1f), DT, frame == 0, frame != 1);
+					for (var id : clips) {
+						actor.update(motion.sampleAction(id, .35f), DT, false, !motion.bindPose(id), .08f);
 						for (int draw = 0; draw < 2; draw++) {
 							glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 							glBeginQuery(GL_ANY_SAMPLES_PASSED, query);
@@ -429,6 +442,7 @@ public final class ConstraintCheck {
 			}
 			System.out.println("CONSTRAINT_DRAW_PASS model=" + root.getFileName() + " mode=" + mode);
 		}
+		return motion;
 	}
 
 	public static void main(String[] args) throws IOException {
@@ -447,9 +461,9 @@ public final class ConstraintCheck {
 			if (!GpuPose.supported()) throw new IllegalStateException("OpenGL 4.3 or equivalent ARB extensions required");
 			System.out.println(glGetString(GL_RENDERER) + " / " + glGetString(GL_VERSION));
 			for (var model : List.of("lumine", "paimon")) {
-				verifyRenderer(root.resolve(model));
+				var motion = verifyRenderer(root.resolve(model));
 				for (boolean scaled : new boolean[]{false, true})
-					new ConstraintCheck(root.resolve(model), scaled).run(root.resolve(model), scaled);
+					new ConstraintCheck(root.resolve(model), scaled).run(root.resolve(model), scaled, motion);
 			}
 		} finally {
 			glfwTerminate();

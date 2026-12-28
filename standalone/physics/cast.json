@@ -1,0 +1,9 @@
+{
+  "duration": 120,
+  "actors": [
+    {"id":"lumine", "model":"lumine", "x":350, "y":368, "height":338, "yaw":-6,
+      "actions":[{"at":0, "pose":"ysm:extra:welcome"}]},
+    {"id":"paimon", "model":"paimon", "x":605, "y":351, "height":338, "yaw":7,
+      "actions":[{"at":0, "pose":"ysm:main:fly"}]}
+  ]
+}

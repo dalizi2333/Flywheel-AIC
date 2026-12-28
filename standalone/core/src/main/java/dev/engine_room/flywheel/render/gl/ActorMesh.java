@@ -38,7 +38,11 @@ public final class ActorMesh implements Renderer.Model {
 			out vec3 actorNormal;
 			out vec3 litPosition;
 			out vec3 litNormal;
+			out vec3 restPoint;
+			out vec3 restNormal;
 			void main() {
+			    restPoint = point;
+			    restNormal = normal;
 			    int index = socketBone < 0 ? int(meta & 65535u) : socketBone;
 			    #ifdef STORAGE
 			    index += poseBase;
@@ -278,9 +282,14 @@ public final class ActorMesh implements Renderer.Model {
 
 		@Override
 		public void update(ByteBuffer locals, float seconds, boolean reset, boolean physicsActive) {
+			update(locals, seconds, reset, physicsActive, 0);
+		}
+
+		@Override
+		public void update(ByteBuffer locals, float seconds, boolean reset, boolean physicsActive, float yawRadians) {
 			if (palette == -1) throw new IllegalStateException("Actor is closed");
-			palette = constraints == null ? pose.solve(locals, seconds, 0, 0, 0, reset || !physicsActive)
-					: pose.solveConstrained(locals, seconds, 0, 0, 0, 0, reset, physicsActive, true);
+			palette = constraints == null ? pose.solve(locals, seconds, 0, 0, 0, yawRadians, reset || !physicsActive)
+					: pose.solveConstrained(locals, seconds, 0, 0, 0, yawRadians, reset, physicsActive, true);
 		}
 
 		@Override

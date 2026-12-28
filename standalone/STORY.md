@@ -1,5 +1,7 @@
 # Stage V3 · 文本项目与调试
 
+V10 增加按角色枚举的本地数值动作和 `actor(id).physics(boolean)`，见[试镜与兼容范围](PHYSICS.md)。
+
 本文说明 V3 的直入剧情模式。当前启动器已切到 [V4 标题项目](GAME.md)，V4 还提供页面工具、GET SSE 目录通知和本机存档。仍可用 `bin\stage.bat story.js --console` 启动 V3 项目。
 
 直接编辑 UTF-8 文件。GraalJS 推进剧情，Java 保存当前进度并调用 Flywheel-AIC，CEF 页面用自己的 JavaScript 展示对话、接收点击。每次推进剧情时才执行下一段脚本。角色运动和骨骼更新由宿主每帧处理，CEF 不持有渲染对象。

@@ -4,6 +4,8 @@
 
 ## Local visual constraints
 
+The [desktop motion preview](../standalone/PHYSICS.md) connects the local loader to Stage. Numeric rotation and position tracks are sampled on the CPU. Each actor sends the resulting local transforms, bind-pose gate and change of yaw to the GPU. Timeline flags are read as data and no Molang program is executed.
+
 The YSM fork's `VisualConstraints.compile` converts a local spec 2 folder's supported `files.player.physics` data into two direct native-order buffers. Keep the 48-byte skeleton and its 160-byte constraint records in the same bone order. The [shader](../standalone/core/src/main/resources/assets/flywheel/pose/constraints.glsl) and [solver](../standalone/core/src/main/java/dev/engine_room/flywheel/backend/pose/GpuPose.java) consume one additional read-only SSBO at binding 4. Ordinary springs, wide skeletons and batches have no additional buffer or projection passes. The optional constrained path runs one actor with up to 128 bones in a single workgroup. The workgroup caches animated body volumes, then projects the dynamic links in four iterations per depth.
 
 | Byte offset | Four 32-bit words |

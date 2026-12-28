@@ -227,7 +227,9 @@ final class StageProject implements AutoCloseable {
 		List<Integer> replay = List.copyOf(history);
 		boolean active = next == null || id != null;
 		if (active && !cast.toRealPath().startsWith(input.getParent())) throw new IOException("Invalid cast path");
-		Scene replacement = active ? Scene.open(renderer, cast) : null;
+		String modelRoot = System.getProperty("aic.modelRoot");
+		Scene replacement = !active ? null : modelRoot == null ? Scene.open(renderer, cast)
+				: Scene.openWithModels(renderer, cast, Path.of(modelRoot));
 		StoryScript vm = null;
 		StoryScript.Turn cursor = null;
 		try {

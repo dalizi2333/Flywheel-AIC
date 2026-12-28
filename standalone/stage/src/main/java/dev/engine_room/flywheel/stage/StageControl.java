@@ -28,9 +28,10 @@ final class StageControl implements AutoCloseable {
 
 	static final List<DebugMcp.Tool> TOOLS = List.of(
 			tool("state", "Inspect source paths, current dialogue, canvas, actors and their poses, expressions and items.", "", ""),
-			tool("actor", "Inspect an actor by ID or preview pose, expression, equipment and/or foot placement. Does not write files.",
+			tool("actor", "Inspect an actor by ID or preview a listed pose, physics, expression, equipment or foot placement. Does not write files.",
 					"""
 					"id":{"type":"string"},"pose":{"type":"string"},"expression":{"type":"string"},"equipment":{"type":"string"},
+					"physics":{"type":"boolean"},
 					"placement":{"type":"object","additionalProperties":false,"required":["x","y","height","yaw"],"properties":{
 					"x":{"type":"number"},"y":{"type":"number"},"height":{"type":"number","exclusiveMinimum":0},"yaw":{"type":"number"}}}
 					""", "\"id\""),

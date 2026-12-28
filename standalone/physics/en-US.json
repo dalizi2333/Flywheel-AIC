@@ -1,0 +1,21 @@
+{
+  "title": "When the Wind Rises",
+  "start": "Start preview",
+  "motion": "Motion and cloth",
+  "motionHint": "Seven shots · two actors",
+  "uiSeries": "STAGE   /   MOTION",
+  "pair": "01  Welcome",
+  "pairLine": "Watch the hair tips and crown settle as the actors greet you and hover.",
+  "bind": "02  Bind pose",
+  "bindLine": "Both actors enter the A pose. Secondary motion stops and each joint returns to its rest pose.",
+  "wind": "03  Breeze",
+  "windLine": "Watch the two ribbons and three cape panels move together as physics resumes.",
+  "run": "04  Run",
+  "runLine": "From behind, check the gap between the train and the left calf. Watch the floating cape on the right.",
+  "compare": "05  Keyframes",
+  "compareLine": "Only the actor on the left has physics disabled. Both animations keep playing.",
+  "restore": "06  Restore",
+  "restoreLine": "Physics resumes on the left without restarting the stride. Check the train for sudden jumps.",
+  "light": "07  Cool light",
+  "lightLine": "Compare the fabric, hair and metal edges under cool light. Press F9 to toggle PBR."
+}

@@ -20,6 +20,10 @@ public interface Renderer {
 		default void update(ByteBuffer locals, float seconds, boolean reset, boolean physicsActive) {
 			update(locals, seconds, reset || !physicsActive);
 		}
+		/** Rotation of the previous simulation frame about +Y, in radians. */
+		default void update(ByteBuffer locals, float seconds, boolean reset, boolean physicsActive, float yawRadians) {
+			update(locals, seconds, reset, physicsActive);
+		}
 		void draw(float[] viewProjection);
 		/** Draw a static prop using a previously updated parent's palette, without a CPU readback. */
 		void drawAttached(Model prop, int bone, float[] socket, float[] viewProjection);

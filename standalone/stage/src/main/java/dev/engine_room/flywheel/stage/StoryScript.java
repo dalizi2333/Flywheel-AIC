@@ -32,6 +32,10 @@ final class StoryScript implements AutoCloseable {
 			        return send({placement:{x,y,height,yaw}});
 			      },
 			      play(pose) { return send({pose}); },
+			      physics(enabled) {
+			        if (typeof enabled !== "boolean") throw Error("Expected a boolean physics switch");
+			        return send({physics:enabled});
+			      },
 			      expression(expression) { return send({expression}); },
 			      equip(equipment) { return send({equipment}); }
 			    });
@@ -78,10 +82,10 @@ final class StoryScript implements AutoCloseable {
 			}
 			""";
 
-	record Change(String id, String pose, String expression, String equipment, Scene.Placement placement) {
+	record Change(String id, String pose, String expression, String equipment, Scene.Placement placement, Boolean physics) {
 		void validate(Scene scene) {
 			var state = scene.state(id);
-			if (pose == null && expression == null && equipment == null && placement == null)
+			if (pose == null && expression == null && equipment == null && placement == null && physics == null)
 				throw new IllegalArgumentException("Missing actor change for " + id);
 			check(pose, state.poses(), "pose");
 			check(expression, state.expressions(), "expression");
@@ -93,7 +97,8 @@ final class StoryScript implements AutoCloseable {
 		}
 		void apply(Scene scene) {
 			if (placement != null) scene.place(id, placement.x(), placement.y(), placement.height(), placement.yaw());
-			if (pose != null) scene.play(id, dev.engine_room.flywheel.scene.Preset.parse(pose));
+			if (pose != null) scene.play(id, pose);
+			if (physics != null) scene.physics(id, physics);
 			if (expression != null) scene.expression(id, expression);
 			if (equipment != null) scene.equip(id, equipment);
 		}

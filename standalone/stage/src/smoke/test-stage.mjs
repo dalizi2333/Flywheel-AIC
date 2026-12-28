@@ -1,4 +1,4 @@
-// node standalone/stage/src/smoke/test-stage.mjs <V3 to V9 project directory> [--window]
+// node standalone/stage/src/smoke/test-stage.mjs <project> [--window] [--models=<V10 snapshot root>]
 // Only the private copy is edited. The window check uses the bundled offline CEF archive.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -17,18 +17,20 @@ const display = game && fs.readFileSync(path.join(project,'pages.js'),'utf8').in
 const lights = fs.existsSync(path.join(project, 'shaders', 'light', 'labpbr.glsl'));
 const filters = fs.existsSync(path.join(project, 'shaders', 'ui.glsl'));
 const windowed = process.argv.includes('--window');
+const mount = process.argv.find(arg => arg.startsWith('--models='))?.slice(9);
 const target = process.env.STAGE_HOME ?? fileURLToPath(new URL('../../build/install/stage/', import.meta.url));
 const javaHome = process.env.GRAALVM_HOME ?? process.env.JAVA_HOME;
 const java = javaHome ? path.join(javaHome, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flywheel-stage-'));
 try {
-    for (const file of ['model', 'mare-io.fwskin', 'mare-faces.json', 'cast.json', 'ui.html',
+    for (const file of mount ? ['game.json','cast.json','ui.html','pages.js','locales','shaders','motion.js']
+        : ['model', 'mare-io.fwskin', 'mare-faces.json', 'cast.json', 'ui.html',
         ...(library ? ['dialogue','shaders',...(fs.existsSync(path.join(project,'voices')) ? ['voices'] : [])] : []),
         ...(game ? ['game.json','locales','pages.js','rehearsal.js','sunset.js'] : ['story.js'])]) {
         fs.cpSync(path.join(project, file), path.join(dir, file), { recursive: true, dereference: true });
     }
     await testStage(false);
-    if (game) await testStage(true);
+    if (game && !mount) await testStage(true);
 } finally {
     fs.rmSync(dir, {recursive: true, force: true, maxRetries: 3});
 }
@@ -40,6 +42,7 @@ async function testStage(second) {
     const html = fs.readFileSync(ui, 'utf8');
     const child = spawn(java, [
         '--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8',
+        ...(mount ? ['-Daic.modelRoot=' + path.resolve(mount)] : []),
         '-Daic.offline=true', '-Daic.saves=' + path.join(dir,'saves'), '-Daic.cache=' + path.join(dir, 'cef'),
         '-Daic.archive=' + path.join(project, 'windows_amd64.tar.gz'), '-cp', path.join(target, 'lib', '*'),
         'dev.engine_room.flywheel.stage.Stage', '--debug', '--console', file, ...(windowed ? [] : ['--headless'])
@@ -101,6 +104,12 @@ async function testStage(second) {
             clientInfo: {name: 'stage-smoke', version: '1'}});
         assert.equal(info.protocolVersion, '2025-11-25');
         await rpc('notifications/initialized');
+        if (mount) {
+            await waitForView();
+            await testMotion(call);
+            console.log('STAGE_MOTION_PASS', (await call('state')).view, 'actors=2 clips=24 steps=7');
+            return;
+        }
         if (game) {
             assert.equal(info.capabilities.tools.listChanged, true);
             await waitForView();
@@ -151,6 +160,44 @@ async function testStage(second) {
     }
 }
 
+
+async function testMotion(call) {
+    const states = async () => (await call('state')).actors;
+    const enabled = async () => (await states()).map(a => a.physicsActive);
+    await call('start');
+    const [a,b] = await states();
+    for (const actor of [a,b]) {
+        assert.equal(actor.poses.filter(id => id.startsWith('ysm:')).length,12);
+        assert.ok(actor.constrained && actor.physics && actor.physicsActive);
+    }
+    assert.equal(a.pose,'ysm:extra:welcome');
+    assert.equal(b.pose,'ysm:main:fly');
+    await call('actor',{id:a.id,pose:'ysm:main:missing',physics:false},true);
+    await call('actor',{id:a.id,physics:'false'},true);
+    assert.deepEqual(await enabled(),[true,true]);
+    await call('next');
+    assert.deepEqual(await enabled(),[false,false]);
+    assert.ok((await states()).every(a => a.pose === 'ysm:extra:a_pose' && a.physics));
+    await call('next');
+    assert.deepEqual(await enabled(),[true,true]);
+    await call('pause',{paused:true});
+    await call('actor',{id:b.id,physics:false});
+    assert.deepEqual(await enabled(),[true,false]);
+    await call('actor',{id:b.id,physics:true});
+    await call('pause',{paused:false});
+    await call('next');
+    assert.equal((await states())[0].pose,'ysm:main:run');
+    await call('next');
+    assert.deepEqual(await enabled(),[false,true]);
+    await call('reload');
+    assert.deepEqual(await enabled(),[false,true]);
+    await call('next');
+    assert.deepEqual(await enabled(),[true,true]);
+    await call('next');
+    assert.equal((await states())[0].pose,'ysm:main:idle');
+    await call('back');
+    assert.equal((await states())[0].pose,'ysm:main:run');
+}
 
 // A fresh process after saving must still restore the previous choice in the selected language.
 async function testGame(call, rpc, second) {

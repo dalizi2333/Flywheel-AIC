@@ -9,6 +9,8 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import javax.imageio.ImageIO;
@@ -26,7 +28,14 @@ public final class OpenModel {
 	private final Map<String, Integer> slots = new HashMap<>();
 	private final ModelData data;
 	private final ByteBuffer locals;
+	private final Map<String,Action> actions = new LinkedHashMap<>();
+	private final float waveScale;
 	public final float widthScale, heightScale;
+
+	record Action(String id, Preset preset, NumericClips.Clip clip) {
+		boolean armed() { return preset != null && preset.armed(); }
+		boolean bindPose() { return clip != null && clip.bindPose(); }
+	}
 
 	private static ByteBuffer buffer(int size) {
 		return ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder());
@@ -45,9 +54,7 @@ public final class OpenModel {
 
 	// PlayerAsset resolves the first skin but exposes only its base color. Use its bounded
 	// local resolver for explicit sidecars as well. Never infer them from neighboring files.
-	private static JsonObject material(Path root) throws IOException {
-		var bytes = PlayerAsset.readLocal(root, "ysm.json", 8 << 20);
-		var manifest = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+	private static JsonObject material(JsonObject manifest) throws IOException {
 		var skin = manifest.getAsJsonObject("files").getAsJsonObject("player").getAsJsonArray("texture").get(0);
 		if (!skin.isJsonObject()) return null;
 		var maps = skin.getAsJsonObject();
@@ -83,7 +90,12 @@ public final class OpenModel {
 		int width = image.getWidth(), height = image.getHeight();
 		var geometry = BedrockGeometry.read(new StringReader(asset.bodyJson()), width, height,
 				(x, y) -> image.getRGB(x, y) >>> 24, null);
-		var maps = material(directory);
+		var bytes = PlayerAsset.readLocal(directory, "ysm.json", 8 << 20);
+		var manifest = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+		var maps = material(manifest);
+		var props = manifest.getAsJsonObject("properties");
+		waveScale = props != null && props.has("stage_wave_scale") ? props.get("stage_wave_scale").getAsFloat() : 1;
+		if (!(waveScale >= 0 && waveScale <= 1)) throw new IOException("Expected stage_wave_scale in [0,1]");
 		var skeleton = buffer(geometry.nodes().size() * ModelData.BONE_BYTES);
 		locals = buffer(geometry.nodes().size() * ModelData.LOCAL_BYTES);
 		for (var node : geometry.nodes()) {
@@ -93,6 +105,9 @@ public final class OpenModel {
 			skeleton.putInt(offset + 12, node.parent()).putInt(offset + 44, node.depth());
 			node.rotation().get(node.index() * ModelData.LOCAL_BYTES, locals);
 		}
+		for (var preset : Preset.values()) actions.put(preset.id, new Action(preset.id, preset, null));
+		NumericClips.load(directory, manifest, slots).forEach((id, clip) ->
+				actions.put(id, new Action(id, null, clip)));
 		int count = geometry.solidCount() + geometry.translucentCount();
 		var vertices = buffer(count * BedrockGeometry.VERTEX_STRIDE);
 		geometry.write(vertices);
@@ -134,9 +149,17 @@ public final class OpenModel {
 		private final Map<String, Integer> slots;
 		private final ByteBuffer rest, locals, previous;
 		private final Map<Preset, ByteBuffer> poses = new java.util.EnumMap<>(Preset.class);
+		private final Map<String,Action> actions;
+		final List<String> names;
+		final boolean constrained;
+		private final float waveScale;
 		public final float widthScale, heightScale;
 
 		private Motion(OpenModel source) {
+			actions = Map.copyOf(source.actions);
+			names = List.copyOf(source.actions.keySet());
+			constrained = source.data.constraints() != null;
+			waveScale = source.waveScale;
 			slots = Map.copyOf(source.slots);
 			rest = source.locals.asReadOnlyBuffer().order(ByteOrder.nativeOrder());
 			locals = buffer(rest.remaining());
@@ -164,7 +187,29 @@ public final class OpenModel {
 			return sample(Preset.WAVE, time);
 		}
 
+		/** Local model actions and presets. The returned buffer is borrowed until the next sample. */
+		public List<String> actions() { return names; }
+		public boolean bindPose(String id) { return action(id).bindPose(); }
+		public ByteBuffer sampleAction(String id, float time) { return sample(action(id), time); }
+
 		public ByteBuffer blend(Preset from, float before, Preset to, float now, float weight) {
+			return blend(action(from.id), before, action(to.id), now, weight);
+		}
+
+		Action action(String id) {
+			var action = actions.get(id);
+			if (action == null) throw new IllegalArgumentException("Unknown pose " + id);
+			return action;
+		}
+
+		ByteBuffer sample(Action action, float time) {
+			if (action.preset != null) return sample(action.preset, time);
+			locals.put(0, rest, 0, rest.capacity());
+			action.clip.sample(locals, time);
+			return locals;
+		}
+
+		ByteBuffer blend(Action from, float before, Action to, float now, float weight) {
 			if (weight >= 1) return sample(to, now);
 			previous.put(0, sample(from, before), 0, locals.capacity());
 			sample(to, now);
@@ -185,8 +230,8 @@ public final class OpenModel {
 			if (!preset.armed()) {
 				rotate("Head", 0.06f * wave, 0.18f * turn, -0.09f * greet);
 				rotate("UpBody", 0, turn * 0.06f, 0.025f * wave);
-				rotate("RightArm", 0.15f, 0, -0.12f - 0.97f * greet);
-				rotate("RightForeArm", 0.12f, 0, -greet * (1.35f + 0.35f * wave));
+				rotate("RightArm", 0.15f, 0, -0.12f - 0.97f * greet * waveScale);
+				rotate("RightForeArm", 0.12f, 0, -greet * (1.35f + 0.35f * wave) * waveScale);
 				rotate("LeftArm", -0.04f, 0, 0.12f + 0.035f * wave);
 			}
 			rotate("Tail", 0, turn * 0.25f, wave * 0.12f);
