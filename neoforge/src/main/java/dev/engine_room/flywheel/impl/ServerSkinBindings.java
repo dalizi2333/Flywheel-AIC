@@ -12,6 +12,7 @@ import com.mojang.logging.LogUtils;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
 import dev.engine_room.flywheel.api.skin.SkinRegistry.Target;
+import dev.engine_room.flywheel.api.skin.SkinRejection;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -49,6 +50,10 @@ final class ServerSkinBindings {
 		long sourceRevision;
 		final Identifier target;
 		long renewed;
+		long sentRevision;
+		long retryAfter;
+		String failedDigest;
+		int failures;
 		String digest = "";
 
 		Session(ServerPlayer player, Identifier target) {
@@ -56,6 +61,16 @@ final class ServerSkinBindings {
 			viewer = player;
 			connection = player.connection;
 			level = player.level();
+		}
+
+		// Keep polling authorization while backing off downloads of just the rejected content.
+		boolean backingOff(long now) {
+			return failedDigest != null && now - retryAfter < 0;
+		}
+
+		void resetFailures() {
+			failedDigest = null;
+			failures = 0;
 		}
 
 		boolean current(ServerPlayer player) {
@@ -85,10 +100,10 @@ final class ServerSkinBindings {
 		return Identifier.parse(value);
 	}
 
-	static void install() {
+	static ServerSkinBindings install() {
 		if (System.getenv("FW_PG_HOST") == null) {
 			SessionSkinDemo.install();
-			return;
+			return null;
 		}
 		var bridge = new ServerSkinBindings();
 		var bus = NeoForge.EVENT_BUS;
@@ -98,6 +113,21 @@ final class ServerSkinBindings {
 		});
 		bus.addListener(ServerTickEvent.Post.class, event -> bridge.tick(event.getServer()));
 		bus.addListener(ServerStoppingEvent.class, event -> bridge.stop());
+		return bridge;
+	}
+
+	// This can only forget the sender's last delivery. Retries must pass the normal database and visibility checks.
+	void rejected(ServerPlayer player, SkinRejection receipt) {
+		if (!adapter.equals(receipt.adapter()) || receipt.revision() < 1) return;
+		var state = sessions.get(new Target(player.getUUID(), receipt.target().toString()));
+		if (state == null || !state.current(player) || state.sentRevision != receipt.revision() || state.digest.isEmpty()) return;
+		state.failedDigest = state.digest;
+		state.digest = "";
+		state.sentRevision = 0;
+		state.failures = Math.min(5, state.failures + 1);
+		long delay = 1L << state.failures;
+		state.retryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(delay);
+		LogUtils.getLogger().debug("Rejected skin delivery revision {}, retry in {} s", receipt.revision(), delay);
 	}
 
 	private void tick(MinecraftServer server) {
@@ -144,7 +174,7 @@ final class ServerSkinBindings {
 			var state = sessions.get(id);
 			if (state == null) continue;
 			snapshot.put(id, state);
-			installed.put(id, state.digest);
+			installed.put(id, state.backingOff(System.nanoTime()) ? state.failedDigest : state.digest);
 		}
 		if (snapshot.isEmpty()) return;
 
@@ -168,7 +198,9 @@ final class ServerSkinBindings {
 						!state.current(server.getPlayerList().getPlayer(id.subject()))) continue;
 				state.sourceRevision = row.revision();
 				state.renewed = now;
-				if (Objects.equals(state.digest, Objects.requireNonNullElse(row.digest(), ""))) continue;
+				if (state.failedDigest != null && (!state.failedDigest.equals(row.digest()) ||
+						(!state.digest.isEmpty() && now - state.retryAfter > LEASE))) state.resetFailures();
+				if (state.backingOff(now) || Objects.equals(state.digest, Objects.requireNonNullElse(row.digest(), ""))) continue;
 				if (state.digest.isEmpty() && row.asset() == null) continue;
 				deliveries.add(() -> deliver(server, id, state, row));
 			}
@@ -177,7 +209,8 @@ final class ServerSkinBindings {
 
 	private void deliver(MinecraftServer server, Target id, Session state, SkinRegistry.Resolved row) {
 		var player = server.getPlayerList().getPlayer(row.subject());
-		if (!state.current(player) || sessions.get(id) != state) return;
+		if (!state.current(player) || sessions.get(id) != state ||
+				(state.backingOff(System.nanoTime()) && state.failedDigest.equals(row.digest()))) return;
 		// The item may have changed hands while the database page was in flight.
 		if (row.asset() == null || System.nanoTime() - state.renewed > LEASE ||
 				(instances != null && !instances.visible(player, state.source, state.target))) {
@@ -186,6 +219,7 @@ final class ServerSkinBindings {
 		}
 		if (new SkinModelUpdate(adapter, state.target, ++wireRevision, row.asset()).sendTo(player)) {
 			state.digest = row.digest();
+			state.sentRevision = wireRevision;
 			LogUtils.getLogger().debug("Registry applied {} revision {}", state.target, row.revision());
 		}
 	}
@@ -194,6 +228,8 @@ final class ServerSkinBindings {
 		if (state.digest.isEmpty()) return;
 		new SkinUpdate(adapter, state.target, ++wireRevision, null, null).sendTo(player);
 		state.digest = "";
+		state.sentRevision = 0;
+		state.resetFailures();
 	}
 
 	private void stop() {

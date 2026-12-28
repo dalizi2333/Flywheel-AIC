@@ -31,7 +31,7 @@ import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
-/** The fixture writes only SQL. Production polling, entitlement checks and delivery run unmodified. */
+/** SQL fixtures exercise production polling. Burst isolates direct delivery on the same network channels. */
 @Mod(value = "flywheel_protected_probe", dist = Dist.DEDICATED_SERVER)
 public final class ProtectedServer {
 	private static final UUID SUBJECT_A = id(A), SUBJECT_B = id(B);
@@ -42,6 +42,7 @@ public final class ProtectedServer {
 	private long baseline, baselineA, baselineB;
 	private int phase = -1, size;
 	private String digest;
+	private SkinAsset burst;
 	private boolean finished;
 	private boolean left, returned, rejoined;
 	private long deniedOnly;
@@ -137,12 +138,17 @@ public final class ProtectedServer {
 	}
 
 	private void seed() throws Exception {
-		if (!"127.0.0.1".equals(System.getenv("FW_PG_HOST")) || !SkinDatabase.realm().startsWith("probe_"))
+		if (!BURST && (!"127.0.0.1".equals(System.getenv("FW_PG_HOST")) || !SkinDatabase.realm().startsWith("probe_")))
 			throw new IllegalStateException("Disposable loopback cluster required");
 		var bytes = Files.readAllBytes(Path.of("mare-io.fwskin"));
-		if (SkinAsset.decode(bytes).vertexCount() != 5784) throw new IllegalArgumentException("Expected Mare-io");
+		var model = SkinAsset.decode(bytes);
+		if (model.vertexCount() != 5784) throw new IllegalArgumentException("Expected Mare-io");
 		size = bytes.length;
 		digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+		if (BURST) {
+			burst = model;
+			return;
+		}
 		try (var db = SkinDatabase.connect()) {
 			SkinDatabase.initialize(db);
 			db.setAutoCommit(false);
@@ -182,7 +188,7 @@ public final class ProtectedServer {
 				!NetworkRegistry.hasChannel(viewer.connection, SkinUpdate.TYPE.id()))
 			throw new AssertionError("Wrong identity or missing install/clear channel for " + name);
 		LogUtils.getLogger().info("PROTECTED_HOST {} uuid={} bothChannels=true", name, viewer.getUUID());
-		if (TRANSFER) return;
+		if (TRANSFER || BURST) return;
 		var item = GunItemBuilder.create().setId(Identifier.parse("fwprobe:gear")).build();
 		if (item.isEmpty()) throw new AssertionError("Missing TaCZ host");
 		viewer.setMainArm(HumanoidArm.RIGHT);
@@ -219,7 +225,10 @@ public final class ProtectedServer {
 		if (!has("next" + phase)) return;
 		int next = phase + 1;
 		if (!has("detached" + next)) verify();
-		if (restartAt(next)) {
+		if (BURST) {
+			if (a != first) throw new AssertionError("Lost A during burst");
+			sendBurst(a, next);
+		} else if (restartAt(next)) {
 			var detached = "detached" + next;
 			if (a == null) {
 				if (!has(detached)) mark(detached);
@@ -252,7 +261,34 @@ public final class ProtectedServer {
 		advance();
 	}
 
+	// One server tick per batch. The replay follows an acknowledged, fully drained clear.
+	private void sendBurst(ServerPlayer viewer, int next) {
+		var adapter = Identifier.parse("tacz:display");
+		var targets = switch (next) {
+		case 1, 4 -> KEYS.subList(0, BATCH);
+		case 2 -> KEYS.subList(0, BATCH - 1);
+		case 3 -> KEYS.subList(BATCH - 1, BATCH);
+		case 5 -> KEYS.subList(BATCH, BATCH * 2);
+		default -> throw new AssertionError("Unknown burst phase");
+		};
+		boolean clear = next == 2 || next == 3;
+		for (var key : targets) {
+			boolean sent = clear ? new SkinUpdate(adapter, key, 2, null, null).sendTo(viewer)
+					: new SkinModelUpdate(adapter, key, 1, burst).sendTo(viewer);
+			if (!sent) throw new AssertionError("Missing channel for " + key);
+		}
+		LogUtils.getLogger().info("BURST_SEND phase={} packets={} revision={}", next, targets.size(), clear ? 2 : 1);
+	}
+
 	private void verify() {
+		if (!BURST) verifyLookups();
+		if (Receipt.sentModels(A) != deliveries(phase) || Receipt.sentClears(A) != CLEARS[phase] ||
+				Receipt.sentBytes(A) != (long) size * deliveries(phase) ||
+				!Receipt.sentDigest(A).equals(phase == 0 ? "none" : digest))
+			throw new AssertionError("Wrong A sends at phase " + phase);
+	}
+
+	private void verifyLookups() {
 		synchronized (ProtectedServer.class) {
 			if (invalid) throw new AssertionError("Wrong binding or grant to B");
 			if (TRANSFER) {
@@ -271,9 +307,5 @@ public final class ProtectedServer {
 					throw new AssertionError("Missing or incorrect registry page at phase " + phase);
 			}
 		}
-		if (Receipt.sentModels(A) != MODELS[phase] || Receipt.sentClears(A) != CLEARS[phase] ||
-				Receipt.sentBytes(A) != (long) size * MODELS[phase] ||
-				!Receipt.sentDigest(A).equals(phase == 0 ? "none" : digest))
-			throw new AssertionError("Wrong A sends at phase " + phase);
 	}
 }

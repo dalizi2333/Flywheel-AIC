@@ -48,7 +48,8 @@ public final class Receipt {
 					String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encoded));
 					return new Counts(models + 1, clears, bytes + encoded.length, hash,
 							valid && expected(model.adapter().toString(), model.target())
-									&& (!Probe.CLUSTER || Probe.hash(model.target()).equals(hash)));
+									&& (!Probe.BURST || model.revision() == 1)
+									&& (!(Probe.CLUSTER || Probe.BURST) || Probe.hash(model.target()).equals(hash)));
 				} catch (NoSuchAlgorithmException impossible) {
 					throw new AssertionError(impossible);
 				} finally {
@@ -57,10 +58,11 @@ public final class Receipt {
 			}
 			var clear = (SkinUpdate) payload;
 			return new Counts(models, clears + 1, bytes, digest, valid && clear.base() == null && clear.icon() == null
-					&& expected(clear.adapter().toString(), clear.target()));
+					&& (!Probe.BURST || clear.revision() == 2) && expected(clear.adapter().toString(), clear.target()));
 		}
 
 		private static boolean expected(String adapter, Identifier target) {
+			if (Probe.BURST) return adapter.equals("tacz:display") && Probe.KEYS.contains(target);
 			return adapter.equals("tacz:display") && (target.equals(Probe.TARGET) || Probe.CLUSTER && target.equals(Probe.OTHER));
 		}
 
@@ -73,6 +75,10 @@ public final class Receipt {
 		void assertEmpty(String role) {
 			if (models != 0 || clears != 0) throw new AssertionError(role + " received " + models + " models and " + clears + " updates");
 		}
+	}
+
+	public static boolean overfill() {
+		return Probe.RETRY && models() == 1;
 	}
 
 	public static synchronized void decoded(CustomPacketPayload payload) {

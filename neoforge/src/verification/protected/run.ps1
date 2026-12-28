@@ -5,24 +5,35 @@ param(
     [Parameter(Mandatory)][string] $Asset,
     [Parameter(Mandatory)][string] $TaCZJar,
     [Parameter(Mandatory)][string] $HostPack,
-    [Parameter(Mandatory)][string] $PgBin,
+    [string] $PgBin,
     [switch] $Instances,
     [switch] $Observers,
     [switch] $Tracking,
     [switch] $Cluster,
+    [switch] $Burst,
+    [switch] $Retry,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
+if ($Retry) {
+    if ($Tracking -or $Cluster -or $Burst) { throw '-Retry runs with the observer fixture' }
+    $Instances = $Observers = $true
+}
+if ($Burst -and ($Instances -or $Observers -or $Tracking -or $Cluster)) { throw '-Burst runs independently' }
 if ($Tracking -and $Cluster) { throw 'Select either -Tracking or -Cluster' }
 if ($Tracking -or $Cluster) { $Instances = $Observers = $true }
 if ($Observers -and !$Instances) { throw '-Observers requires -Instances' }
 $TaCZJar = (Resolve-Path -LiteralPath $TaCZJar).Path
-$PgBin = (Resolve-Path -LiteralPath $PgBin).Path
+if (!$Burst) {
+    if (!$PgBin) { throw '-PgBin is required for database probes' }
+    $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
+}
 $HostPack = (Resolve-Path -LiteralPath $HostPack).Path
 $Asset = (Resolve-Path -LiteralPath $Asset).Path
 if ($env:FW_PG_PASSWORD) { throw 'Run the isolated probe without database credentials' }
 if (!(Select-String -LiteralPath "$HostPack/FWPROBE.txt" -SimpleMatch '= 264')) { throw 'Expected the 264-vertex gear' }
-$GradleArgs += @('-PwithPostgres', "-PprotectedTaczJar=$TaCZJar")
+$GradleArgs += "-PprotectedTaczJar=$TaCZJar"
+if (!$Burst) { $GradleArgs += '-PwithPostgres' }
 . "$PSScriptRoot/../s2c/prepare.ps1"
 
 $serverDir = "$base/Server"
@@ -50,35 +61,43 @@ foreach ($dir in $clients) {
 }
 & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified -SelfTest
 
-$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
-try {
-    $listener.Start()
-    $dbPort = $listener.LocalEndpoint.Port
-} finally {
-    $listener.Stop()
-}
-if ($port -eq $dbPort -or ($Cluster -and $secondaryPort -eq $dbPort)) { throw 'Port collision, retry the run' }
-$vars = @{
-    FW_PG_HOST='127.0.0.1'; FW_PG_PORT="$dbPort"; FW_PG_DATABASE='postgres'
-    FW_PG_USER='postgres'; FW_PG_PASSWORD=[guid]::NewGuid().ToString('N'); FW_PG_INIT='false'
-    FW_REALM="probe_$test"; FW_ADAPTER='tacz:display'; FW_TARGET='fwprobe:gear'
-}
-$vars.FW_ITEM_INSTANCES = $Instances.IsPresent.ToString().ToLowerInvariant()
-$vars.FW_ITEM_OBSERVERS = $Observers.IsPresent.ToString().ToLowerInvariant()
-if ($Observers) { $null = New-Item "$base/observers" -ItemType File }
-if ($Tracking) { $null = New-Item "$base/tracking" -ItemType File }
-$lastPhase = if ($Cluster) { 7 } elseif ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
-if ($Instances) {
-    [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
-}
-$db = "$serverDir/pgdata"
-$pw = "$serverDir/pg-init.txt"
-try {
-    Set-Content -LiteralPath $pw -Value $vars.FW_PG_PASSWORD -Encoding ascii
-    & "$PgBin/initdb.exe" -D $db -U postgres --no-locale --no-sync -E UTF8 --auth=scram-sha-256 "--pwfile=$pw"
-    if ($LASTEXITCODE) { throw 'Cannot initialize disposable database' }
-} finally {
-    Remove-Item -LiteralPath $pw -ErrorAction SilentlyContinue
+if ($Burst) {
+    $digest | Set-Content -Encoding ascii "$base/hash-x"
+    $null = New-Item "$base/burst" -ItemType File
+    $lastPhase = 5
+    $vars = @{}
+} else {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    try {
+        $listener.Start()
+        $dbPort = $listener.LocalEndpoint.Port
+    } finally {
+        $listener.Stop()
+    }
+    if ($port -eq $dbPort -or ($Cluster -and $secondaryPort -eq $dbPort)) { throw 'Port collision, retry the run' }
+    $vars = @{
+        FW_PG_HOST='127.0.0.1'; FW_PG_PORT="$dbPort"; FW_PG_DATABASE='postgres'
+        FW_PG_USER='postgres'; FW_PG_PASSWORD=[guid]::NewGuid().ToString('N'); FW_PG_INIT='false'
+        FW_REALM="probe_$test"; FW_ADAPTER='tacz:display'; FW_TARGET='fwprobe:gear'
+    }
+    $vars.FW_ITEM_INSTANCES = $Instances.IsPresent.ToString().ToLowerInvariant()
+    $vars.FW_ITEM_OBSERVERS = $Observers.IsPresent.ToString().ToLowerInvariant()
+    if ($Retry) { $null = New-Item "$base/retry" -ItemType File }
+    if ($Observers) { $null = New-Item "$base/observers" -ItemType File }
+    if ($Tracking) { $null = New-Item "$base/tracking" -ItemType File }
+    $lastPhase = if ($Cluster) { 7 } elseif ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
+    if ($Instances) {
+        [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
+    }
+    $db = "$serverDir/pgdata"
+    $pw = "$serverDir/pg-init.txt"
+    try {
+        Set-Content -LiteralPath $pw -Value $vars.FW_PG_PASSWORD -Encoding ascii
+        & "$PgBin/initdb.exe" -D $db -U postgres --no-locale --no-sync -E UTF8 --auth=scram-sha-256 "--pwfile=$pw"
+        if ($LASTEXITCODE) { throw 'Cannot initialize disposable database' }
+    } finally {
+        Remove-Item -LiteralPath $pw -ErrorAction SilentlyContinue
+    }
 }
 
 function Wait-ProbeFiles([string[]] $Names, [switch] $Restart) {
@@ -100,11 +119,13 @@ function Confirm-ProbeExit($Process) {
 $procs = @()
 $second = $viewerA = $viewerB = $null
 try {
-    # Don't let postgres inherit a PowerShell output pipe and hold it open after pg_ctl exits.
-    $ctl = Start-Process -FilePath "$PgBin/pg_ctl.exe" -WindowStyle Hidden -PassThru `
-        -ArgumentList @('-D',"`"$db`"",'-l',"`"$serverDir/postgres.log`"",'-o',"`"-h 127.0.0.1 -p $dbPort`"",'-w','start') `
-        -RedirectStandardOutput "$serverDir/start.log" -RedirectStandardError "$serverDir/start.err"
-    if (!$ctl.WaitForExit(75000) -or $ctl.ExitCode) { throw 'Cannot start disposable database' }
+    if (!$Burst) {
+        # Don't let postgres inherit a PowerShell output pipe and hold it open after pg_ctl exits.
+        $ctl = Start-Process -FilePath "$PgBin/pg_ctl.exe" -WindowStyle Hidden -PassThru `
+            -ArgumentList @('-D',"`"$db`"",'-l',"`"$serverDir/postgres.log`"",'-o',"`"-h 127.0.0.1 -p $dbPort`"",'-w','start') `
+            -RedirectStandardOutput "$serverDir/start.log" -RedirectStandardError "$serverDir/start.err"
+        if (!$ctl.WaitForExit(75000) -or $ctl.ExitCode) { throw 'Cannot start disposable database' }
+    }
     $server = Start-ViewerProbeProcess Server -Variables $vars -Isolate
     $procs += $server
     if ($Cluster) {
@@ -120,7 +141,7 @@ try {
     $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
     $procs += $viewerB
     foreach ($phase in 0..$lastPhase) {
-        if ((!$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12)) {
+        if ((!$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12)) {
             Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart
             Confirm-ProbeExit $viewerA
             & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
@@ -136,11 +157,14 @@ try {
         Wait-ProbeFiles @("ViewerA.ack$phase","ViewerB.ack$phase")
         foreach ($role in 'ViewerA','ViewerB') {
             # Receipts are cumulative within each JVM. A restarts before phase 12.
-            $count = if ($role -eq 'ViewerB' -or $phase -eq 0 -or (!$Instances -and $phase -eq 3)) { 0 }
+            $count = if ($role -eq 'ViewerB') { 0 }
+                elseif ($Burst) { @(0,24,24,24,48,72)[$phase] }
+                elseif ($phase -eq 0 -or (!$Instances -and $phase -eq 3)) { 0 }
                 elseif ($phase -eq 11) { 4 }
                 elseif ($phase -in 9,10) { 3 }
                 elseif ($phase -in 7,8) { 2 }
                 else { 1 }
+            if ($Retry -and $count) { $count++ }
             $expected = if ($count) { "$($count * $length) $digest" } else { '0 none' }
             if ($Cluster) { $expected = Get-ClusterReceipt $role $phase }
             $actual = Get-Content -Raw -LiteralPath "$base/$role.receipt$phase"
@@ -156,19 +180,19 @@ try {
     & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
     $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
     $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
-    if (!$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
+    if (!$Burst -and !$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
     if ($Tracking) { $recordings += "$base/ViewerA/Rejoin12.jfr" }
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     $logs = @("$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log")
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }
     }
-    if (Test-Path "$db/postmaster.pid") {
+    if (!$Burst -and (Test-Path "$db/postmaster.pid")) {
         & "$PgBin/pg_ctl.exe" -D $db -m fast -w stop
         if ($LASTEXITCODE) { throw 'Failed to stop disposable database' }
     }

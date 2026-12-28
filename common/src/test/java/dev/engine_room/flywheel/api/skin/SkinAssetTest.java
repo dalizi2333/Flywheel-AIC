@@ -32,6 +32,47 @@ class SkinAssetTest {
 	}
 
 	@Test
+	void residencySharesOnlyLiveModelsOnTheSameAdapter() {
+		var first = SkinAsset.decode(fixture());
+		var duplicate = SkinAsset.decode(fixture());
+		var distinct = fixture();
+		distinct[4] = 1;
+		var other = SkinAsset.decode(distinct);
+		int budget = first.encodedSize() + 2 * (HEADER - 4) + 2 * SkinResidency.BINDING_BYTES;
+		var residency = new SkinResidency<Integer>(budget);
+		assertTrue(residency.reserve(1, "tacz", first.palette(), first.icon(), first));
+		assertFalse(residency.reserve(2, "other", duplicate.palette(), duplicate.icon(), duplicate));
+		assertTrue(residency.reserve(2, "tacz", duplicate.palette(), duplicate.icon(), duplicate));
+		assertSame(first, residency.model(2));
+		assertTrue(residency.reserve(1, "tacz", duplicate.palette(), duplicate.icon(), duplicate));
+		assertFalse(residency.reserve(1, "tacz", other.palette(), other.icon(), other));
+		assertSame(first, residency.model(1));
+		residency.remove(1);
+		assertSame(first, residency.model(2));
+		assertTrue(residency.reserve(2, "tacz", other.palette(), other.icon(), other));
+		assertSame(other, residency.model(2));
+		residency.remove(2);
+		assertTrue(residency.reserve(3, "tacz", duplicate.palette(), duplicate.icon(), duplicate));
+		assertSame(duplicate, residency.model(3));
+		residency.clear();
+		assertFalse(residency.contains(3));
+		assertTrue(residency.reserve(3, "tacz", first.palette(), first.icon(), first));
+		assertSame(first, residency.model(3));
+	}
+
+	@Test
+	void textureOnlyBindingsCountDecodedAndUploadedPixels() {
+		var image = new SkinPixels(1, 1, new int[1]);
+		var residency = new SkinResidency<Integer>(SkinResidency.BINDING_BYTES + 8);
+		assertFalse(residency.reserve(1, "avatar", image, image, null));
+		assertTrue(residency.reserve(1, "avatar", image, null, null));
+		assertNull(residency.model(1));
+		assertFalse(residency.reserve(2, "avatar", image, null, null));
+		residency.remove(1);
+		assertTrue(residency.reserve(2, "avatar", image, null, null));
+	}
+
+	@Test
 	void rejectsMalformedAssets() {
 		var bytes = fixture();
 		for (int n : new int[]{0, HEADER, bytes.length - 1, bytes.length + 1, SkinAsset.MAX_BYTES + 1})

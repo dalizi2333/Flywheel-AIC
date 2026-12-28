@@ -1,5 +1,6 @@
 package dev.engine_room.flywheel.api.skin;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -12,45 +13,82 @@ import net.minecraft.resources.Identifier;
  * The icon identity is unique per installation, even if a reconnect reuses the same revision.
  */
 public final class SkinTextures implements ClientSkins.Receiver {
-	public record Binding(Identifier base, Identifier icon, Object iconIdentity, long revision) {
-		private void release() {
+	public record Binding(Identifier base, Identifier icon, Object iconIdentity, long revision) {}
+
+	// Canonical model deliveries share the same immutable pixel objects. GUI identities remain per target.
+	private record Material(SkinPixels base, SkinPixels icon) {}
+	private record Installation(Shared textures, Binding binding) {}
+
+	private static final class Shared {
+		final Material material;
+		final int slot;
+		final Identifier base;
+		final Identifier icon;
+		int references;
+
+		Shared(Material material, int slot, String path) {
+			this.material = material;
+			this.slot = slot;
+			base = upload(path, material.base());
+			try {
+				icon = material.icon() == null ? base : upload(path + "_icon", material.icon());
+			} catch (RuntimeException failure) {
+				Minecraft.getInstance().getTextureManager().release(base);
+				throw failure;
+			}
+		}
+
+		void release() {
 			var textures = Minecraft.getInstance().getTextureManager();
-			textures.release(base);
-			if (!icon.equals(base)) textures.release(icon);
+			try {
+				textures.release(base);
+			} finally {
+				if (!icon.equals(base)) textures.release(icon);
+			}
 		}
 	}
 
 	private static int nextPool;
 	private final int pool = nextPool++;
-	private final Map<Identifier, Binding> active = new HashMap<>();
-	private final Map<Identifier, Integer> slots = new HashMap<>();
+	private final Map<Identifier, Installation> active = new HashMap<>();
+	private final Map<Material, Shared> shared = new HashMap<>();
+	private final ArrayDeque<Integer> free = new ArrayDeque<>();
+	private int nextSlot;
 
 	public Binding get(Identifier target) {
-		return active.get(target);
+		var installation = active.get(target);
+		return installation == null ? null : installation.binding();
 	}
 
 	@Override
 	public void replace(SkinUpdate update) {
-		var target = update.target();
-		var old = active.get(target);
+		Installation old;
 		if (update.base() == null) {
-			active.remove(target);
+			old = active.remove(update.target());
 		} else {
-			// Alternate two slots. RenderType caches must not grow with the number of swaps.
-			int slot = slots.computeIfAbsent(target, key -> slots.size());
-			String prefix = "session/" + pool + "/" + slot + "/";
-			String path = prefix + (old != null && old.base().getPath().equals(prefix + "a") ? "b" : "a");
-			var base = upload(path, update.base());
-			Identifier icon;
-			try {
-				icon = update.icon() == null ? base : upload(path + "_icon", update.icon());
-			} catch (RuntimeException failure) {
-				Minecraft.getInstance().getTextureManager().release(base);
-				throw failure;
-			}
-			active.put(target, new Binding(base, icon, new Object(), update.revision()));
+			// Acquire before releasing the old pair. Recycle names to bound RenderType caches across churn.
+			var material = new Material(update.base(), update.icon());
+			var textures = shared.computeIfAbsent(material, this::allocate);
+			textures.references++;
+			var binding = new Binding(textures.base, textures.icon, new Object(), update.revision());
+			old = active.put(update.target(), new Installation(textures, binding));
 		}
-		if (old != null) old.release();
+		if (old != null && --old.textures().references == 0) {
+			var textures = old.textures();
+			shared.remove(textures.material);
+			textures.release();
+			free.addLast(textures.slot);
+		}
+	}
+
+	private Shared allocate(Material material) {
+		int slot = free.isEmpty() ? nextSlot++ : free.removeFirst();
+		try {
+			return new Shared(material, slot, "session/" + pool + "/" + slot);
+		} catch (RuntimeException failure) {
+			free.addLast(slot);
+			throw failure;
+		}
 	}
 
 	private static Identifier upload(String path, SkinPixels pixels) {
@@ -70,8 +108,16 @@ public final class SkinTextures implements ClientSkins.Receiver {
 
 	@Override
 	public void disconnect() {
-		active.values().forEach(Binding::release);
+		for (var textures : shared.values()) {
+			try {
+				textures.release();
+			} catch (RuntimeException error) {
+				com.mojang.logging.LogUtils.getLogger().warn("Could not release session textures", error);
+			}
+		}
 		active.clear();
-		slots.clear();
+		shared.clear();
+		free.clear();
+		nextSlot = 0;
 	}
 }

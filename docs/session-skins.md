@@ -1,6 +1,6 @@
 # 会话皮肤与展示接口
 
-本分支的 NeoForge 26.1.2 实验。协商可选的 `flywheel:skin_v1` 与 `flywheel:skin_model_v1`，版本均为 `1`。客户端渲染入口仍限定在客户端，服务端只需注册传输。没有安装本实验的对端可继续使用已有路径。调用方在服务端完成外观授权和受众选择。每位接收者各自持有一套覆盖，不会自动广播给旁观者。
+本分支的 NeoForge 26.1.2 实验。协商可选的下行通道 `flywheel:skin_v1`、`flywheel:skin_model_v1` 和上行失败回执 `flywheel:skin_rejected_v1`，版本均为 `1`。原有两种下行消息的编码保持不变。客户端渲染入口仍限定在客户端，服务端只需注册传输。没有安装本实验的对端可继续使用已有路径。调用方在服务端完成外观授权和受众选择。每位接收者各自持有一套覆盖，不会自动广播给旁观者。
 
 ## 下发与撤销
 
@@ -45,9 +45,12 @@ TaCZ 只在完整匹配已烘焙的部件名和现有材质条件时，按本地
 
 ## 帧边界和成本
 
-- [ClientSkins](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/ClientSkins.java) 只接纳当前连接、已注册适配器的更新。相同目标只保留最新待处理版本。撤销保留高水位，退出清空。客户端每帧开始最多接纳两项，加载遮罩期间暂缓。每连接最多接纳 16 个不同的适配器与目标组合，包括已撤销项。限额约束保留的数据，网络仍需发送端节流。
+- [ClientSkins](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/ClientSkins.java) 只接纳当前连接、已注册适配器的更新。相同目标只保留最新待处理版本。撤销保留高水位，退出清空。[RevisionQueue](../common/src/api/java/dev/engine_room/flywheel/api/skin/RevisionQueue.java) 为每个已接收的 `(适配器, 目标)` 保存最高版本号。记录不占安装名额，内存随本次连接见过的不同目标数增长。服务端应复用稳定的目标 ID。
+- 安装队列最多暂存 512 项（四个数据库页），同时受 16 MiB 载荷预算约束。计费包括 FWS1 编码和已解码像素。合并同一目标的更新时仅替换其费用并保留原排队位置。每帧开始最多安装两项，加载遮罩期间暂停安装。撤权立即取消旧任务，在下一帧优先释放已安装的绑定，释放不消耗安装名额。
+- [SkinResidency](../common/src/api/java/dev/engine_room/flywheel/api/skin/SkinResidency.java) 按连接、适配器和完整 FWS1 的 SHA-256 复用活动模型。默认预算 64 MiB，每目标预留 1 KiB，另计模型编码、解码像素和上传贴图的估算字节。纯材质按目标计费。配套 TaCZ 对同一模型和同一宿主批次共享顶点缓冲，手部与世界分开。替换顶点缓冲合计上限 128 MiB，超出时本次绘制沿用宿主，下次可重试。预算不含姿态缓冲、上传临时副本、原版图集和驱动开销。
+- 安装排队或驻留超预算时，客户端放弃该版本、撤回该目标的旧覆盖并保留版本记录。安装回调抛异常也会回退。在双方协商失败回执时，客户端只回传适配器、目标和本次下发版本。内置 [PostgreSQL 桥接](flywheel-aic-postgres.md#批量安装与超预算重试) 处理重试。直接调用 `sendTo` 的其他发送方及旧服务器仍需自行节流和处理失败。
 - 每图最大 256 × 256，原始像素最多 256 KiB，一包最多两图。服务端应在外观发生变化时发送，避免每帧重复发送。游戏会话层没有增量、应用层压缩、内容寻址、签名或跨连接磁盘缓存。接收端不写资源包，不触发整包重载。
-- [SkinTextures](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/SkinTextures.java) 交替使用两个命名槽位，更新前准备好两张图。旧图在切换后释放，GUI 身份对象按安装更新，原版管理图集槽的物理回收。手部缓存按局部几何复用，不因纯颜色替换重烘。光照档、材质格式和资源重载仍可使网格失效。
+- [SkinTextures](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/SkinTextures.java) 复用同一模型的调色板和图标，更新时先准备新图，旧图在最后一个引用释放时关闭并归还命名槽位。GUI 身份按目标和安装独立更新，原版管理图集槽的物理回收。手部缓存按局部几何复用，不因纯颜色替换重烘。光照档、材质格式和资源重载仍可使网格失效。
 - [HandTarget](../common/src/api/java/dev/engine_room/flywheel/api/skin/HandTarget.java) 借用当前主目标、深度和尺寸，遇目标重定向时拒绝。YSM 使用宿主挥动矩阵，在成功画完指定侧手臂后才取消事件。TaCZ 在手部 flush 前核对纹理、顺序、可见性及目标，按完整组绘制或由 TML 分段。两边保留原有动画所有权。
 - [PreviewSurface](../common/src/api/java/dev/engine_room/flywheel/api/skin/PreviewSurface.java) 为单张活动卡片持有颜色与深度目标。GUI 合成时直接采样纹理。两张 256 × 320 卡片按 RGBA8 和 32 位深度估算约 1.25 MiB，不含透明临时缓冲、驱动及姿态存储。[PreviewTimeline](../common/src/api/java/dev/engine_room/flywheel/api/skin/PreviewTimeline.java) 提供入场、悬停、焦点插值与独立时钟，交互上限 30 Hz，空闲上限 12 Hz。未到采样时刻只复用颜色结果。页面关闭释放独立姿态与离屏目标。
 - 这条链路没有新增 YSM Native 往返、常驻 mmap 或逐顶点 JNI。TML 直接提供最终部件矩阵，YSM 每张更新的卡片独立调用姿态求解和绘制。同一卡片的物理历史只在采样时推进。不同卡片尚未批量调度。生产路径不读回 GPU 姿态或图像，测试端会回读校验。OpenGL 调用仍有驱动及语言边界成本。

@@ -15,6 +15,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 /** Bounded per-connection replacement queue. Adapter callbacks run on the client thread, outside a draw. */
 public final class ClientSkins {
@@ -27,7 +28,12 @@ public final class ClientSkins {
 	private record Key(Identifier adapter, Identifier target) {}
 	private static final Map<Identifier, Receiver> RECEIVERS = new HashMap<>();
 	private record Delivery(SkinUpdate material, SkinAsset asset) {}
-	private static final RevisionQueue<Key, Delivery> INBOX = new RevisionQueue<>(16);
+	// Four registry pages of metadata. Payload bytes cap large images independently.
+	private static final RevisionQueue<Key, Delivery> INBOX = new RevisionQueue<>(4 * SkinRegistry.PAGE, 16L << 20);
+	private static final SkinResidency<Key> ACTIVE = new SkinResidency<>(64L << 20);
+	private static final Map<Key, SkinUpdate> RELEASES = new HashMap<>();
+	private static boolean warned;
+	private static boolean warnedRelease;
 
 	private ClientSkins() {}
 
@@ -58,10 +64,16 @@ public final class ClientSkins {
 		var bus = NeoForge.EVENT_BUS;
 		bus.addListener(EventPriority.HIGHEST, RenderFrameEvent.Pre.class, event -> {
 			var mc = Minecraft.getInstance();
-			if (mc.level != null && mc.getOverlay() == null) INBOX.drain(2, ClientSkins::publish);
+			if (mc.level == null) return;
+			// Releases cannot be starved by an install backlog or a loading overlay.
+			if (!RELEASES.isEmpty()) RELEASES.entrySet().removeIf(entry -> release(entry.getKey(), entry.getValue()));
+			if (mc.getOverlay() == null) INBOX.drain(2, ClientSkins::publish);
 		});
 		bus.addListener(EventPriority.HIGHEST, ClientPlayerNetworkEvent.LoggingOut.class, event -> {
 			INBOX.clear();
+			RELEASES.clear();
+			ACTIVE.clear();
+			warned = warnedRelease = false;
 			for (var receiver : RECEIVERS.values()) {
 				try {
 					receiver.disconnect();
@@ -75,17 +87,68 @@ public final class ClientSkins {
 	private static void accept(Connection source, SkinUpdate update, SkinAsset asset) {
 		var listener = Minecraft.getInstance().getConnection();
 		if (listener == null || listener.getConnection() != source || !RECEIVERS.containsKey(update.adapter())) return;
-		INBOX.offer(new Key(update.adapter(), update.target()), update.revision(), new Delivery(update, asset));
+		var key = new Key(update.adapter(), update.target());
+		if (update.base() == null) {
+			if (INBOX.cancel(key, update.revision()) && ACTIVE.contains(key)) RELEASES.put(key, update);
+			return;
+		}
+		var result = INBOX.offer(key, update.revision(), new Delivery(update, asset),
+				SkinResidency.payload(update.base(), update.icon(), asset));
+		if (result == RevisionQueue.Result.FULL) {
+			// A rejected replacement must not leave an older installed or queued grant in effect.
+			INBOX.cancel(key, update.revision());
+			if (ACTIVE.contains(key)) RELEASES.put(key, removal(update));
+			reject(update);
+		}
+	}
+
+	private static SkinUpdate removal(SkinUpdate update) {
+		return new SkinUpdate(update.adapter(), update.target(), update.revision(), null, null);
+	}
+
+	private static void reject(SkinUpdate update) {
+		var listener = Minecraft.getInstance().getConnection();
+		if (listener != null && NetworkRegistry.hasChannel(listener, SkinRejection.TYPE.id())) {
+			listener.send(new SkinRejection(update.adapter(), update.target(), update.revision()));
+		} else if (!warned) {
+			warned = true;
+			LogUtils.getLogger().warn("Session skin installation rejected, remote does not support retry receipts");
+		}
+	}
+
+	private static boolean release(Key key, SkinUpdate removal) {
+		try {
+			RECEIVERS.get(key.adapter()).replace(removal);
+			ACTIVE.remove(key);
+			return true;
+		} catch (RuntimeException error) {
+			if (!warnedRelease) {
+				warnedRelease = true;
+				LogUtils.getLogger().error("Could not release skin for {}, retrying on the next frame", key.adapter(), error);
+			}
+			return false;
+		}
 	}
 
 	private static void publish(Delivery delivery) {
 		var update = delivery.material();
-		try {
-			var receiver = RECEIVERS.get(update.adapter());
-			if (delivery.asset() == null) receiver.replace(update);
-			else receiver.replaceModel(update, delivery.asset());
-		} catch (RuntimeException error) {
-			LogUtils.getLogger().warn("Could not install skin for {}", update.adapter(), error);
+		var key = new Key(update.adapter(), update.target());
+		if (!RELEASES.containsKey(key) && ACTIVE.reserve(key, update.adapter().toString(), update.base(), update.icon(), delivery.asset())) {
+			try {
+				var receiver = RECEIVERS.get(update.adapter());
+				var asset = ACTIVE.model(key);
+				if (asset == null) receiver.replace(update);
+				else receiver.replaceModel(new SkinUpdate(key.adapter(), key.target(), update.revision(), asset.palette(), asset.icon()), asset);
+				return;
+			} catch (RuntimeException error) {
+				LogUtils.getLogger().warn("Could not install skin for {}", update.adapter(), error);
+			}
 		}
+		if (ACTIVE.contains(key)) {
+			var removal = removal(update);
+			if (!release(key, removal)) RELEASES.put(key, removal);
+			else RELEASES.remove(key);
+		}
+		reject(update);
 	}
 }

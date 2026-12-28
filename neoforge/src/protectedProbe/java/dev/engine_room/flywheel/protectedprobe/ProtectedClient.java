@@ -7,8 +7,10 @@ import java.nio.file.Files;
 import java.util.concurrent.TimeUnit;
 
 import com.mojang.logging.LogUtils;
+import dev.engine_room.flywheel.api.skin.SkinRejection;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.resources.Identifier;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -25,7 +27,7 @@ public final class ProtectedClient {
 	private double homeZ;
 
 	public ProtectedClient() {
-		GunCheck.install();
+		if (!BURST) GunCheck.install();
 		if (CLUSTER) {
 			new ClusterClient();
 			return;
@@ -59,13 +61,13 @@ public final class ProtectedClient {
 
 	private int expectedModels() {
 		if (phase == REJOIN) return 1;
-		if (TRANSFER) return MODELS[phase];
+		if (TRANSFER || BURST) return deliveries(phase);
 		return phase == 0 || phase == REVOKED_LOGIN ? 0 : 1;
 	}
 
 	private int expectedClears() {
 		if (phase == REJOIN) return 0;
-		if (TRANSFER) return CLEARS[phase];
+		if (TRANSFER || BURST) return CLEARS[phase];
 		return expectedModels() > 0 && !active(phase) ? 1 : 0;
 	}
 
@@ -82,7 +84,8 @@ public final class ProtectedClient {
 		boolean first = A.equals(role);
 		if (!first) {
 			Receipt.assertEmpty();
-			GunCheck.neverMounted();
+			if (BURST) BurstCheck.released();
+			else GunCheck.neverMounted();
 		}
 		if (acknowledged) {
 			if (!has("next" + phase)) return;
@@ -97,9 +100,10 @@ public final class ProtectedClient {
 				// Close the game connection before tearing down the level and exiting the JVM.
 				mc.level.disconnect(ClientLevel.DEFAULT_QUIT_MESSAGE);
 				mc.disconnectWithProgressScreen();
-				GunCheck.released();
+				if (BURST) BurstCheck.released();
+				else GunCheck.released();
 				if (!first) Receipt.assertEmpty();
-				LogUtils.getLogger().info("PROTECTED_RELEASE_PASS {} phase={} {}", role, phase, GunCheck.status());
+				LogUtils.getLogger().info("PROTECTED_RELEASE_PASS {} phase={} {}", role, phase, status());
 				mark(role + (restart ? ".restart" + (phase + 1) : ".pass"));
 				mc.stop();
 				return;
@@ -108,7 +112,7 @@ public final class ProtectedClient {
 			frames = 0;
 			acknowledged = false;
 		}
-		if (first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
+		if (!BURST && first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
 		if (!has("phase" + phase)) return;
 		if (TRACKING && !first && (phase == AWAY || phase == RETURN)) {
 			if (walkPhase != phase) {
@@ -126,25 +130,38 @@ public final class ProtectedClient {
 		if (Receipt.models() > models || Receipt.clears() > clears)
 			throw new AssertionError("Unexpected payload at " + role + " phase " + phase);
 		long now = System.nanoTime();
-		if (Receipt.models() != models || Receipt.clears() != clears || !GunCheck.matches(holding, installed) ||
-				(TRANSFER && !SlotCheck.matches(role, phase, TARGET)) ||
-				(OBSERVERS && !GunCheck.worldMatches(first, phase, installed))) {
+		if (Receipt.models() != models || Receipt.clears() != clears ||
+				!(BURST ? BurstCheck.matches(mc, first, phase) : GunCheck.matches(holding, installed)
+						&& (!TRANSFER || SlotCheck.matches(role, phase, TARGET))
+						&& (!OBSERVERS || GunCheck.worldMatches(first, phase, installed)))) {
 			frames = 0;
 			if (now - lastLog > TimeUnit.SECONDS.toNanos(5)) {
 				lastLog = now;
 				LogUtils.getLogger().info("PROTECTED_WAIT {} phase={} models={} clears={} {} screen={}",
-						role, phase, Receipt.models(), Receipt.clears(), GunCheck.status(), mc.screen);
+						role, phase, Receipt.models(), Receipt.clears(), status(), mc.screen);
 			}
 			return;
 		}
-		if (frames++ == 0) started = now;
+		if (frames++ == 0) {
+			started = now;
+			// Only A receives revisions 2 (rejected) and 3 (installed). Neither of these receipts may trigger another grant.
+			if (RETRY && phase == 5) {
+				long revision = first ? 2 : 3;
+				mc.getConnection().send(new SkinRejection(Identifier.parse("tacz:display"), TARGET, revision));
+				LogUtils.getLogger().info("RETRY_PROBE {} sent negative receipt revision={}", role, revision);
+			}
+		}
 		// Hold stable frames long enough for the server to check a fresh registry page.
-		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(2)) return;
-		if (!installed) GunCheck.released();
+		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(RETRY && phase == 5 ? 6 : 2)) return;
+		if (!BURST && !installed) GunCheck.released();
 		LogUtils.getLogger().info("PROTECTED_PHASE {} phase={} models={} bytes={} clears={} {}",
-				role, phase, models, Receipt.bytes(), clears, GunCheck.status());
+				role, phase, models, Receipt.bytes(), clears, status());
 		Files.writeString(DIR.resolve(role + ".receipt" + phase), Receipt.bytes() + " " + Receipt.digest());
 		mark(role + ".ack" + phase);
 		acknowledged = true;
+	}
+
+	private String status() {
+		return BURST ? BurstCheck.status() : GunCheck.status();
 	}
 }

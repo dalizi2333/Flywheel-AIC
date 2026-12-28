@@ -25,13 +25,16 @@ public final class SkinAsset {
 
 	public static SkinAsset verified(byte[] bytes, String digest) {
 		if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("Skin asset too large");
+		if (!digest(bytes).equals(digest)) throw new IllegalArgumentException("Skin digest mismatch");
+		return SkinAsset.decode(bytes);
+	}
+
+	private static String digest(byte[] bytes) {
 		try {
-			if (!HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).equals(digest))
-				throw new IllegalArgumentException("Skin digest mismatch");
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
 		} catch (NoSuchAlgorithmException impossible) {
 			throw new AssertionError(impossible);
 		}
-		return SkinAsset.decode(bytes);
 	}
 
 	public static SkinAsset decode(byte[] source) {
@@ -79,6 +82,8 @@ public final class SkinAsset {
 	}
 
 	public byte[] encoded() { return bytes.clone(); }
+	public int encodedSize() { return bytes.length; }
+	public String digest() { return digest(bytes); }
 	public SkinPixels palette() { return palette; }
 	public SkinPixels icon() { return icon; }
 	public int partCount() { return parts.size(); }

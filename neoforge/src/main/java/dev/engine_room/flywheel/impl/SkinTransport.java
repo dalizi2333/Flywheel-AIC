@@ -1,8 +1,10 @@
 package dev.engine_room.flywheel.impl;
 
 import dev.engine_room.flywheel.api.skin.EntitySkins;
-import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
+import dev.engine_room.flywheel.api.skin.SkinRejection;
+import dev.engine_room.flywheel.api.skin.SkinUpdate;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -12,11 +14,14 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 public final class SkinTransport {
 	public SkinTransport(IEventBus bus) {
 		EntitySkins.install(bus);
-		ServerSkinBindings.install();
+		var bridge = ServerSkinBindings.install();
 		bus.addListener(RegisterPayloadHandlersEvent.class, event -> {
 			var channel = event.registrar("1").optional();
 			channel.playToClient(SkinUpdate.TYPE, SkinUpdate.CODEC);
 			channel.playToClient(SkinModelUpdate.TYPE, SkinModelUpdate.CODEC);
+			channel.playToServer(SkinRejection.TYPE, SkinRejection.CODEC, (receipt, ctx) -> {
+				if (bridge != null && ctx.player() instanceof ServerPlayer player) bridge.rejected(player, receipt);
+			});
 		});
 	}
 }

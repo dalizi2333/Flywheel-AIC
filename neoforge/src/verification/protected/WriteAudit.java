@@ -10,7 +10,7 @@ class WriteAudit {
 		if (args.length < 2 || args.length > 4) throw new IllegalArgumentException("Expected both clients plus any rejoins");
 		Path run = Path.of(args[0]).toAbsolutePath().getParent().getParent();
 		boolean tracking = Files.isRegularFile(run.resolve("tracking"));
-		boolean instances = Files.isRegularFile(run.resolve("instance"));
+		boolean instances = Files.isRegularFile(run.resolve("instance")) || Files.isRegularFile(run.resolve("burst"));
 		var pending = new HashSet<>(Set.of("ViewerA.jfr", "ViewerB.jfr"));
 		if (tracking) pending.add("Rejoin12.jfr");
 		if (!instances) pending.addAll(Set.of("Rejoin3.jfr", "Rejoin5.jfr"));
