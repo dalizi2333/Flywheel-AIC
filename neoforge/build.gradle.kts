@@ -18,6 +18,9 @@ val testMod = sourceSets.create("testMod")
 val testModelMod = sourceSets.create("testModelMod")
 val s0 = sourceSets.create("s0")
 val s2c = sourceSets.create("s2c")
+// Keep the external TaCZ dependency and its probe out of normal builds and publications.
+val protectedTaczJar = providers.gradleProperty("protectedTaczJar").orNull
+val protectedProbe = protectedTaczJar?.let { sourceSets.create("protectedProbe") }
 val compat = sourceSets.create("compat")
 val recipeViewers = listOf("jei", "rei", "emi").associateWith { sourceSets.create(it) }
 val benchmarkDirectory = layout.projectDirectory.dir("run/s0")
@@ -90,6 +93,7 @@ neoForge {
     addModdingDependenciesTo(testModelMod)
     addModdingDependenciesTo(s0)
     addModdingDependenciesTo(s2c)
+    protectedProbe?.let { addModdingDependenciesTo(it) }
 
     val flywheel = mods.getByName(getExt("mod_id")).apply {
         sourceSet(api)
@@ -108,6 +112,9 @@ neoForge {
     val viewerMod = mods.create("flywheel_s2c") {
         sourceSet(s2c)
     }
+    val sessionMod = protectedProbe?.let { probe ->
+        mods.create("flywheel_protected_probe") { sourceSet(probe) }
+    } ?: viewerMod
 
     runs {
         configureEach {
@@ -152,7 +159,7 @@ neoForge {
                         programArguments.addAll("--username", role, "--quickPlayMultiplayer", "127.0.0.1:$port")
                     }
                     gameDirectory.set(base.dir(role))
-                    loadedMods.set(setOf(flywheel, viewerMod))
+                    loadedMods.set(setOf(flywheel, sessionMod))
                     systemProperty("flywheel.s2c.dir", base.asFile.absolutePath)
                 }
             }
@@ -260,6 +267,10 @@ dependencies {
     "testModelModImplementation"(files(api.output, lib.output))
     "s0Implementation"(files(api.output, lib.output, backend.output))
     "s2cImplementation"(files(api.output, lib.output, backend.output))
+    if (protectedProbe != null) {
+        "protectedProbeImplementation"(files(api.output, lib.output, backend.output))
+        "protectedProbeCompileOnly"(files(protectedTaczJar!!))
+    }
 
     // The NeoForge publication has a boot library and a separate mod JAR.
     "compatRuntimeOnly"(libs.sodium.neoforge.runtime)

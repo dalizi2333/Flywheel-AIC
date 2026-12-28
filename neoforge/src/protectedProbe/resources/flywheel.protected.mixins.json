@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.engine_room.flywheel.protectedprobe.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "ModelPayloadMixin",
+    "MaterialPayloadMixin"
+  ],
+  "server": ["LookupMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,265 @@
+#Requires -Version 7.0
+# Requires Windows System.Drawing. The client's tree is only opened for reading.
+# Test for the specific FWS1 fixture, not filenames, generic magic bytes or unrelated cached mod archives.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $Asset,
+    [string[]] $Clients,
+    [switch] $SelfTest,
+    [hashtable] $VerifiedFiles
+)
+$ErrorActionPreference = 'Stop'
+if (!$SelfTest -and !$Clients.Count) { throw 'Supply -Clients or -SelfTest' }
+if (!$IsWindows) { throw 'This probe requires Windows System.Drawing for decoded image checks.' }
+Add-Type -AssemblyName System.Drawing.Common
+
+if (!('Flywheel.Protected.ClientScan' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Collections.Generic;
+using System.Text;
+
+namespace Flywheel.Protected {
+public sealed class ClientScan {
+    const int Chunk = 256 * 1024, Overlap = 128;
+    const int Icon = 4 + 16*16*4, Parts = Icon + 32*32*4;
+    readonly List<(string label, byte[] bytes)> signatures = new List<(string,byte[])>();
+    readonly List<(string label, byte[] bytes)> imageRows = new List<(string,byte[])>();
+    readonly Action<Stream, string> image;
+    readonly byte[] buffer = new byte[Chunk + Overlap];
+    long expanded;
+    int members;
+    public int Files, Entries, Images;
+    public long Bytes;
+
+    public ClientScan(byte[] asset, Action<Stream,string> decode) {
+        if (asset.Length < Parts + 129 || asset.Length > 180224 || Encoding.ASCII.GetString(asset,0,4) != "FWS1")
+            throw new InvalidDataException("Expected the server FWS1 fixture");
+        image = decode;
+        signatures.Add(("FWS1 header and palette", asset.AsSpan(0, 96).ToArray()));
+        signatures.Add(("base64 FWS1", Encoding.ASCII.GetBytes(Convert.ToBase64String(asset,0,72))));
+        int parts=asset[Parts], cursor=Parts+1;
+        if (parts<1 || parts>32) throw new InvalidDataException("Unexpected FWS1 part count");
+        for (int i=0;i<parts;i++) {
+            int nameLength=asset[cursor++];
+            if (nameLength<1 || nameLength>64 || cursor+nameLength+2>asset.Length)
+                throw new InvalidDataException("Invalid FWS1 part header");
+            cursor+=nameLength;
+            int length=((asset[cursor]<<8) | asset[cursor+1])*40;
+            cursor+=2;
+            if (length==0 || cursor+length>asset.Length)
+                throw new InvalidDataException("Invalid FWS1 geometry length");
+            signatures.Add(("mesh part "+i, asset.AsSpan(cursor,Math.Min(64,length)).ToArray()));
+            cursor+=length;
+        }
+        if (cursor!=asset.Length) throw new InvalidDataException("Trailing FWS1 bytes");
+        // Keep overlapping reads bounded. Test the start, spaced interior slices and tail separately.
+        for (int i = Parts; i + 64 <= asset.Length; i += 1024)
+            signatures.Add(("mesh at " + i, asset.AsSpan(i,64).ToArray()));
+        signatures.Add(("mesh tail", asset.AsSpan(asset.Length-64).ToArray()));
+        Texture(asset,4,16,"palette");
+        Texture(asset,Icon,32,"icon");
+    }
+
+    void Texture(byte[] asset,int start,int side,string label) {
+        // Pick a single colourful row section. It survives vertical flipping or embedding in an atlas.
+        int best = -1, score = 0;
+        for (int y=0; y<side; y++) for (int x=0; x<=side-16; x++) {
+            int at = start + 4*(y*side+x);
+            var colors = new HashSet<int>();
+            for(int i=at; i<at+64; i+=4)
+                if (asset[i]==255) colors.Add(BitConverter.ToInt32(asset,i));
+            if (colors.Count>score) { score=colors.Count; best=at; }
+        }
+        if (score<4) throw new InvalidDataException("Fixture has no distinctive " + label + " row");
+        foreach(string order in new[]{"ARGB","RGBA","BGRA","ABGR","RGB","BGR"}) {
+            var row = new byte[16*order.Length];
+            for (int i=0; i<row.Length; i++)
+                row[i] = asset[best+4*(i/order.Length)+"ARGB".IndexOf(order[i%order.Length])];
+            signatures.Add((label + " " + order,row));
+            if (order=="BGRA") imageRows.Add((label + " " + order,row));
+        }
+    }
+
+    public void Match(byte[] data, int count, string path, bool decoded=false) {
+        var bytes = data.AsSpan(0,count);
+        foreach (var sig in decoded ? imageRows : signatures)
+            if (bytes.IndexOf(sig.bytes)>=0)
+                throw new InvalidDataException("FWS1 residue (" + sig.label + "): " + path);
+    }
+
+    public void FileAt(string path) {
+        using (var f = File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
+            Scan(f,path);
+            Files++;
+        }
+    }
+
+    public void Scan(Stream source,string path,int depth=0) {
+        if (depth==0) { expanded=0; members=0; }
+        if (depth>5 || ++members>100000) throw new InvalidDataException("Archive nesting or entry budget: " + path);
+        int carry=0, kind=0;
+        long size=0;
+        MemoryStream copy=null;
+        do {
+            int n=source.Read(buffer,carry,Chunk);
+            if(n==0) break;
+            Bytes+=n;
+            size+=n;
+            if (depth>0 && (expanded+=n)>1024L*1024*1024) throw new InvalidDataException("Expansion budget: " + path);
+            int total=n+carry;
+            Match(buffer,total,path);
+            if (size==total && kind==0 && total>=4) {
+                uint tag = BitConverter.ToUInt32(buffer,0);
+                if (tag==0x04034b50 || tag==0x06054b50) kind=1; // ZIP / JAR
+                if ((tag&0xffffff)==0x088b1f) kind=2; // gzip
+                if (tag==0x474e5089 || tag==0x38464947 || (tag&0xffff)==0x4d42) kind=3; // PNG / GIF / BMP
+                if (kind!=0 && !source.CanSeek) {
+                    copy=new MemoryStream();
+                    copy.Write(buffer,0,carry);
+                }
+            }
+            if (copy!=null) {
+                if (size>64L*1024*1024) throw new InvalidDataException("Nested container too large: " + path);
+                copy.Write(buffer,carry,n);
+            }
+            carry=Math.Min(total,Overlap);
+            Buffer.BlockCopy(buffer,total-carry,buffer,0,carry);
+        } while(true);
+        if (kind==0) return;
+        var input=copy ?? source;
+        input.Position=0;
+        if (kind==1) {
+            using (var zip=new ZipArchive(input,ZipArchiveMode.Read,true))
+                foreach(var entry in zip.Entries) {
+                    Entries++;
+                    using(var member=entry.Open()) Scan(member,path+"!"+entry.FullName,depth+1);
+                }
+        } else if (kind==2) {
+            Entries++;
+            using (var gz=new GZipStream(input,CompressionMode.Decompress,true)) Scan(gz,path+"!gzip",depth+1);
+        } else {
+            Images++;
+            image(input,path);
+        }
+    }
+}
+}
+'@
+}
+
+# Decode lossless images in memory. Check BGRA rows, including images whose original PNG filter or
+# palette is different. The same callback runs for standalone images and compressed archive members.
+$decode = [Action[IO.Stream,string]] {
+    param($stream,$label)
+    $bmp = [Drawing.Bitmap]::new($stream)
+    try {
+        if ($bmp.Width -lt 16) { return }
+        if ([long]$bmp.Width * $bmp.Height -gt 16777216) { throw "Image pixel budget exceeded in $label" }
+        $bounds = [Drawing.Rectangle]::new(0,0,$bmp.Width,$bmp.Height)
+        $bits = $bmp.LockBits($bounds,[Drawing.Imaging.ImageLockMode]::ReadOnly,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        try {
+            $pixels = [byte[]]::new($bmp.Width * 4)
+            for ($row=0; $row -lt $bmp.Height; $row++) {
+                [Runtime.InteropServices.Marshal]::Copy([IntPtr]::Add($bits.Scan0,$row*$bits.Stride),$pixels,0,$pixels.Length)
+                $scan.Match($pixels,$pixels.Length,"$label (decoded)",$true)
+            }
+        } finally { $bmp.UnlockBits($bits) }
+    } finally { $bmp.Dispose() }
+}
+$fixture = Get-Item -LiteralPath $Asset -Force
+if ($fixture.PSIsContainer -or $fixture.Length -gt 180224) { throw 'Expected a bounded FWS1 file' }
+$data = [IO.File]::ReadAllBytes($fixture.FullName)
+$scan = [Flywheel.Protected.ClientScan]::new($data,$decode)
+
+# Share a fresh table only across the phases of a single run. Never cache the bytes or
+# skip the content check, even for identical file names, lengths and write times.
+function Get-ClientFileDigest([string] $Path) {
+    $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    $stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,$share)
+    try { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
+    finally { $stream.Dispose() }
+}
+if ($null -ne $VerifiedFiles) {
+    $inputAsset = [IO.MemoryStream]::new($data,$false)
+    try { $assetHash = (Get-FileHash -Algorithm SHA256 -InputStream $inputAsset).Hash }
+    finally { $inputAsset.Dispose() }
+}
+
+if ($SelfTest) {
+    # All synthetic positives live only in MemoryStreams. No temporary asset is created on disk.
+    function Assert-ResidueDetected([IO.MemoryStream] $sample, [string] $expected) {
+        $sample.Position = 0
+        try { $scan.Scan($sample,"test-$expected") }
+        catch {
+            if ($_.Exception.ToString().Contains("FWS1 residue ($expected")) { return }
+            throw
+        }
+        throw "Inspection missed the $expected fixture"
+    }
+    Assert-ResidueDetected ([IO.MemoryStream]::new($data)) 'FWS1 header'
+    $sample = [IO.MemoryStream]::new()
+    $sample.SetLength(256KB-23)
+    $sample.Position = $sample.Length
+    $sample.Write($data,5124,96)
+    Assert-ResidueDetected $sample 'mesh'
+    $sample = [IO.MemoryStream]::new()
+    $zip = [IO.Compression.ZipArchive]::new($sample,[IO.Compression.ZipArchiveMode]::Create,$true)
+    try {
+        $gzip = [IO.Compression.GZipStream]::new($zip.CreateEntry('data').Open(),[IO.Compression.CompressionMode]::Compress)
+        try { $gzip.Write($data,4,1024) } finally { $gzip.Dispose() }
+    } finally { $zip.Dispose() }
+    Assert-ResidueDetected $sample 'palette'
+    $sample = [IO.MemoryStream]::new()
+    $image = [Drawing.Bitmap]::new(32,32)
+    try {
+        for ($i=0; $i -lt 1024; $i++) {
+            $at = 1028+4*$i
+            $color = [Drawing.Color]::FromArgb($data[$at],$data[$at+1],$data[$at+2],$data[$at+3])
+            $image.SetPixel($i%32,($i -shr 5),$color)
+        }
+        $image.Save($sample,[Drawing.Imaging.ImageFormat]::Png)
+    } finally { $image.Dispose() }
+    Assert-ResidueDetected $sample 'icon BGRA'
+    $scan.Scan([IO.MemoryStream]::new([byte[]]::new(2048)),'empty-cache')
+    Write-Output 'PROTECTED_INSPECTION_SELF_TEST_PASS positives=4 negatives=1'
+}
+
+foreach ($dir in $Clients) {
+    $root = Get-Item -LiteralPath $dir -Force
+    if (!$root.PSIsContainer -or $root.LinkType) { throw "Expected a client directory at $dir" }
+    $scan = [Flywheel.Protected.ClientScan]::new($data,$decode)
+    $reused = 0
+    foreach ($item in Get-ChildItem -LiteralPath $root.FullName -Recurse -Force) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link $($item.FullName)" }
+        if (!$item.PSIsContainer) {
+            try {
+                if ($null -eq $VerifiedFiles -or $item.Length -lt 48) {
+                    $scan.FileAt($item.FullName)
+                    continue
+                }
+                $key = "$assetHash|$($fixture.FullName)|$($root.FullName)|$($item.FullName)"
+                $length = $item.Length
+                $write = $item.LastWriteTimeUtc
+                $before = Get-ClientFileDigest $item.FullName
+                $item.Refresh()
+                if ($VerifiedFiles[$key] -ceq $before -and $item.Length -eq $length -and $item.LastWriteTimeUtc -eq $write) {
+                    $reused++
+                    continue
+                }
+                $VerifiedFiles.Remove($key)
+                $scan.FileAt($item.FullName)
+                $after = Get-ClientFileDigest $item.FullName
+                $item.Refresh()
+                if ($before -ceq $after -and $item.Length -eq $length -and $item.LastWriteTimeUtc -eq $write) {
+                    $VerifiedFiles[$key] = $after
+                }
+            }
+            catch { throw "Inspection failed for $($item.FullName): $($_.Exception.Message)" }
+        }
+    }
+    $cacheStats = if ($null -ne $VerifiedFiles) { " sha256Reused=$reused" }
+    Write-Output "PROTECTED_CLIENT_DISK_PASS $($root.Name) files=$($scan.Files + $reused) entries=$($scan.Entries) images=$($scan.Images) scannedBytes=$($scan.Bytes)$cacheStats"
+}

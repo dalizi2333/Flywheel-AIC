@@ -1,0 +1,128 @@
+#Requires -Version 7.4
+# Windows, disposable PostgreSQL cluster, real dedicated server and two clients.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $Asset,
+    [Parameter(Mandatory)][string] $TaCZJar,
+    [Parameter(Mandatory)][string] $HostPack,
+    [Parameter(Mandatory)][string] $PgBin,
+    [string] $Gradle, [string[]] $GradleArgs = @()
+)
+$ErrorActionPreference = 'Stop'
+$TaCZJar = (Resolve-Path -LiteralPath $TaCZJar).Path
+$PgBin = (Resolve-Path -LiteralPath $PgBin).Path
+$HostPack = (Resolve-Path -LiteralPath $HostPack).Path
+$Asset = (Resolve-Path -LiteralPath $Asset).Path
+if ($env:FW_PG_PASSWORD) { throw 'Run the isolated probe without database credentials' }
+if (!(Select-String -LiteralPath "$HostPack/FWPROBE.txt" -SimpleMatch '= 264')) { throw 'Expected the 264-vertex gear' }
+$GradleArgs += @('-PwithPostgres', "-PprotectedTaczJar=$TaCZJar")
+. "$PSScriptRoot/../s2c/prepare.ps1"
+
+$serverDir = "$base/Server"
+$clients = @("$base/ViewerA","$base/ViewerB")
+foreach ($game in @($serverDir) + $clients) {
+    $null = New-Item "$game/mods","$game/tacz" -ItemType Directory -Force
+    Copy-Item -LiteralPath $TaCZJar -Destination "$game/mods"
+    Copy-Item -LiteralPath $HostPack -Destination "$game/tacz/fwprobe" -Recurse
+}
+foreach ($dir in $clients) {
+    # TaCZ's @OnlyIn migration notice blocks Quick Play. Keep loader diagnostics in the logs.
+    'showLoadWarnings = false' | Set-Content -Encoding ascii "$dir/config/neoforge-client.toml"
+    Copy-Item -LiteralPath "$PSScriptRoot/writes.jfc" -Destination $dir
+}
+$serverAsset = "$serverDir/mare-io.fwskin"
+Copy-Item -LiteralPath $Asset -Destination $serverAsset
+$verified = @{}
+$digest = (Get-FileHash -LiteralPath $serverAsset).Hash.ToLowerInvariant()
+$length = (Get-Item -LiteralPath $serverAsset).Length
+& "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified -SelfTest
+
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+try {
+    $listener.Start()
+    $dbPort = $listener.LocalEndpoint.Port
+} finally {
+    $listener.Stop()
+}
+if ($port -eq $dbPort) { throw 'Port collision, retry the run' }
+$vars = @{
+    FW_PG_HOST='127.0.0.1'; FW_PG_PORT="$dbPort"; FW_PG_DATABASE='postgres'
+    FW_PG_USER='postgres'; FW_PG_PASSWORD=[guid]::NewGuid().ToString('N'); FW_PG_INIT='false'
+    FW_REALM="probe_$test"; FW_ADAPTER='tacz:display'; FW_TARGET='fwprobe:gear'
+}
+$db = "$serverDir/pgdata"
+$pw = "$serverDir/pg-init.txt"
+try {
+    Set-Content -LiteralPath $pw -Value $vars.FW_PG_PASSWORD -Encoding ascii
+    & "$PgBin/initdb.exe" -D $db -U postgres --no-locale --no-sync -E UTF8 --auth=scram-sha-256 "--pwfile=$pw"
+    if ($LASTEXITCODE) { throw 'Cannot initialize disposable database' }
+} finally {
+    Remove-Item -LiteralPath $pw -ErrorAction SilentlyContinue
+}
+
+function Wait-ProbeFiles([string[]] $Names, [switch] $Restart) {
+    $until = (Get-Date).AddMinutes(3)
+    while ($true) {
+        if ((Get-ChildItem "$base/FAIL-*") -or (Get-Date) -gt $until) { throw "Probe failure waiting for $Names" }
+        if (!($Names | Where-Object { !(Test-Path -LiteralPath "$base/$_") })) { return }
+        if ($server.HasExited -or ($viewerB -and $viewerB.HasExited -and !(Test-Path "$base/ViewerB.pass")) -or
+            ($viewerA -and $viewerA.HasExited -and !(Test-Path "$base/ViewerA.pass") -and !$Restart)) {
+            throw "Unexpected JVM exit waiting for $Names"
+        }
+        Start-Sleep -Milliseconds 250
+    }
+}
+function Confirm-ProbeExit($Process) {
+    if (!$Process.WaitForExit(30000) -or $Process.ExitCode -ne 0) { throw "Abnormal JVM exit $($Process.Id)" }
+}
+$procs = @()
+$viewerA = $viewerB = $null
+try {
+    # Don't let postgres inherit a PowerShell output pipe and hold it open after pg_ctl exits.
+    $ctl = Start-Process -FilePath "$PgBin/pg_ctl.exe" -WindowStyle Hidden -PassThru `
+        -ArgumentList @('-D',"`"$db`"",'-l',"`"$serverDir/postgres.log`"",'-o',"`"-h 127.0.0.1 -p $dbPort`"",'-w','start') `
+        -RedirectStandardOutput "$serverDir/start.log" -RedirectStandardError "$serverDir/start.err"
+    if (!$ctl.WaitForExit(75000) -or $ctl.ExitCode) { throw 'Cannot start disposable database' }
+    $server = Start-ViewerProbeProcess Server -Variables $vars -Isolate
+    $procs += $server
+    Wait-ProbeFiles 'server.ready'
+    $viewerA = Start-ViewerProbeProcess ViewerA -Isolate
+    $procs += $viewerA
+    $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
+    $procs += $viewerB
+    foreach ($phase in 0..6) {
+        if ($phase -in 3,5) {
+            Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart
+            Confirm-ProbeExit $viewerA
+            & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified
+            $viewerA = Start-ViewerProbeProcess ViewerA "Rejoin$phase" -Isolate
+            $procs += $viewerA
+        }
+        Wait-ProbeFiles @("ViewerA.ack$phase","ViewerB.ack$phase")
+        foreach ($role in 'ViewerA','ViewerB') {
+            $expected = if ($role -eq 'ViewerA' -and $phase -notin 0,3) { "$length $digest" } else { '0 none' }
+            $actual = Get-Content -Raw -LiteralPath "$base/$role.receipt$phase"
+            if ($actual -cne $expected) { throw "Wrong asset receipt for $role at phase $phase" }
+        }
+        Write-Host "PROTECTED_RECEIPT_PASS phase=$phase"
+        & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified
+        $null = New-Item "$base/next$phase" -ItemType File
+    }
+    Wait-ProbeFiles 'server.pass'
+    foreach ($proc in $procs) { Confirm-ProbeExit $proc }
+    & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified
+    $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
+    & $java "$PSScriptRoot/WriteAudit.java" "$base/ViewerA/ViewerA.jfr" "$base/ViewerB/ViewerB.jfr" `
+        "$base/ViewerA/Rejoin3.jfr" "$base/ViewerA/Rejoin5.jfr"
+    if ($LASTEXITCODE) { throw 'Client file write audit failed' }
+    Select-String -Path "$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log" `
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS)' | ForEach-Object { $_.Line }
+} finally {
+    foreach ($proc in $procs) {
+        if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }
+    }
+    if (Test-Path "$db/postmaster.pid") {
+        & "$PgBin/pg_ctl.exe" -D $db -m fast -w stop
+        if ($LASTEXITCODE) { throw 'Failed to stop disposable database' }
+    }
+}

@@ -1,0 +1,135 @@
+package dev.engine_room.flywheel.protectedprobe;
+
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.textures.GpuTexture;
+import com.tacz.guns.api.item.IGun;
+import com.tacz.guns.client.renderer.item.ItemSkins;
+import com.tacz.guns.compat.meshloader.render.PolyMeshGpuRenderer;
+
+import dev.engine_room.flywheel.api.skin.SkinPixels;
+import dev.engine_room.flywheel.backend.item.RigidPartMesh;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.resources.Identifier;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.common.NeoForge;
+
+/** Test-only observation of completed TaCZ hand draws. Never saves or owns the borrowed resources. */
+final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
+	private static final GunCheck INSTANCE = new GunCheck();
+	private static final Identifier GEAR = Identifier.fromNamespaceAndPath("fwprobe", "gear");
+	private static final int ORIGINAL = 264, MARE = 5784;
+	private static int draws, vertices, uploads, mareUploads, checkedUploads;
+	private static boolean batched;
+	private static GpuBuffer vbo;
+	private static Image base, icon;
+
+	static void install() {
+		// Loading the renderer registers its pipelines. Keep that step on the client thread.
+		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> {
+			if (PolyMeshGpuRenderer.observer == null) PolyMeshGpuRenderer.observer = INSTANCE;
+			draws = vertices = uploads = 0;
+			batched = false;
+		});
+	}
+
+	@Override
+	public void drawn(boolean flywheel, int count) {
+		draws++;
+		batched = flywheel;
+		vertices = count;
+	}
+
+	@Override
+	public void uploaded(boolean flywheel, int count) {
+		uploads++;
+		if (flywheel && count == MARE) mareUploads++;
+	}
+
+	static boolean matches(boolean protectedGun) {
+		var mc = Minecraft.getInstance();
+		if (mc.player == null || mc.screen != null || mc.getOverlay() != null
+				|| mc.options.getCameraType() != CameraType.FIRST_PERSON || mc.options.hideGui
+				|| !mc.player.getOffhandItem().isEmpty()) return false;
+		var hand = mc.player.getMainHandItem();
+		if (!(hand.getItem() instanceof IGun gun) || !GEAR.equals(gun.getGunId(hand))) return false;
+		if (!batched || draws != 1 || vertices != (protectedGun ? MARE : ORIGINAL)) return false;
+		var model = ItemSkins.model(GEAR);
+		if (!protectedGun) return model == null && ItemSkins.revision(GEAR) == 0 && uploads == 0;
+		if (model == null || ItemSkins.revision(GEAR) <= 0 || model.asset.vertexCount() != MARE) return false;
+
+		if (vbo == null || checkedUploads != mareUploads) {
+			if (vbo != null && !vbo.isClosed()) throw new AssertionError("Old replacement VBO still open");
+			var next = image(model.texture, model.asset.palette());
+			var nextIcon = image(model.texture.withSuffix("_icon"), model.asset.icon());
+			if (base != null && next.gpu != base.gpu) base.assertClosed();
+			if (icon != null && nextIcon.gpu != icon.gpu) icon.assertClosed();
+			base = next;
+			icon = nextIcon;
+			vbo = uploadedBuffer(model);
+			checkedUploads = mareUploads;
+		}
+		// A cold upload is allowed. Only count subsequent frames as stable.
+		return uploads == 0 && checkedUploads > 0 && !vbo.isClosed() && base.open() && icon.open();
+	}
+
+	// TaCZ exposes the material and its asset, but not the uploaded VBO. A test-only read
+	// avoids calling prepare(), which would create a new binding and change the draw under test.
+	private static GpuBuffer uploadedBuffer(ItemSkins.DisplayModel model) {
+		try {
+			var field = ItemSkins.DisplayModel.class.getDeclaredField("mesh");
+			if (!field.trySetAccessible()) throw new AssertionError("TaCZ mesh is not visible to the probe");
+			if (field.get(model) instanceof RigidPartMesh mesh && mesh.vertexCount() == MARE)
+				return mesh.vertexBuffer();
+			throw new AssertionError("TaCZ replacement draw has no matching mesh");
+		} catch (ReflectiveOperationException e) {
+			throw new AssertionError("Unexpected TaCZ DisplayModel layout", e);
+		}
+	}
+
+	private record Image(NativeImage pixels, GpuTexture gpu) {
+		boolean open() { return !pixels.isClosed() && !gpu.isClosed(); }
+
+		void assertClosed() {
+			if (!pixels.isClosed() || !gpu.isClosed()) throw new AssertionError("Session image still open");
+		}
+	}
+
+	private static Image image(Identifier id, SkinPixels expected) {
+		var texture = Minecraft.getInstance().getTextureManager().getTexture(id);
+		if (!(texture instanceof DynamicTexture dynamic)) throw new AssertionError("Missing dynamic texture " + id);
+		var pixels = dynamic.getPixels();
+		if (pixels.getWidth() != expected.width() || pixels.getHeight() != expected.height())
+			throw new AssertionError("Wrong session texture size " + id);
+		for (int y = 0; y < expected.height(); y++)
+			for (int x = 0; x < expected.width(); x++)
+				if (pixels.getPixel(x, y) != expected.argb(x, y))
+					throw new AssertionError("Wrong session texture pixels " + id);
+		return new Image(pixels, dynamic.getTexture());
+	}
+
+	static void neverMounted() {
+		if (mareUploads != 0) throw new AssertionError("Unauthorized display mesh uploaded");
+		released();
+	}
+
+	static void released() {
+		if (ItemSkins.model(GEAR) != null || ItemSkins.revision(GEAR) != 0)
+			throw new AssertionError("TaCZ skin binding still installed");
+		if (vbo != null) {
+			if (!vbo.isClosed()) throw new AssertionError("Session VBO still open");
+			base.assertClosed();
+			icon.assertClosed();
+			vbo = null;
+			base = icon = null;
+		}
+	}
+
+	static String status() {
+		return "TaCZ[draws=" + draws + ",batched=" + batched + ",vertices=" + vertices + ",uploads=" + uploads
+				+ ",mareUploads=" + mareUploads + ",revision=" + ItemSkins.revision(GEAR)
+				+ ",vbo=" + (vbo == null ? "none" : vbo.isClosed() ? "closed" : "open") + "]";
+	}
+}

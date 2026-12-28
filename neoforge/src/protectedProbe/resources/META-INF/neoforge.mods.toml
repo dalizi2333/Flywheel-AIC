@@ -1,0 +1,11 @@
+modLoader = "javafml"
+loaderVersion = "[0,)"
+license = "MIT"
+
+[[mods]]
+modId = "flywheel_protected_probe"
+version = "1.0.0"
+displayName = "Flywheel protected TaCZ asset probe"
+
+[[mixins]]
+config = "flywheel.protected.mixins.json"
