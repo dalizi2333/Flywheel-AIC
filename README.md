@@ -12,6 +12,16 @@
 > 由于 `ResourceLocation` 改名为 `Identifier`，**API 与官方版二进制不兼容**（属永久性基线差异，japicmp 棘轮已确认无新增不兼容）。
 > **Alpha 状态：非官方发布版，仅供 AIC 及协作者使用。** 官方项目见 [Engine-Room/Flywheel](https://github.com/Engine-Room/Flywheel)。
 
+### 桌面应用与渲染库
+
+在仓库根目录执行 `./gradlew -p standalone desktopLibraries`，可独立构建 Java 21 渲染 API 和 OpenGL 后端。通过 `./gradlew -p standalone publishToMavenLocal` 发布到本机 Maven 仓库。YSM 模型、TaCZ 部件和 Colorwheel 着色器各有独立的可选库。
+
+- [模块边界、配套 Fork 分支和依赖坐标](standalone/MODULES.md)
+- [Stage、示例宿主与运行验证](standalone/README.md)
+- [GPU 物品、手部、会话换肤与专服开发分支](https://github.com/dalizi2333/Flywheel-AIC/tree/26.1.2/gpu-item-vertices)
+
+本分支的桌面构建与 NeoForge 构建相互独立。下文的 Alpha 使用说明适用于 Minecraft 模组。
+
 ### 项目介绍
 
 Flywheel 的目标是为模组开发者提供工具，使其不必再为 Minecraft 老旧渲染引擎的性能与限制操心。
