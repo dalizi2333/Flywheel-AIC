@@ -1,0 +1,15 @@
+{
+  "id": "mare_io_rehearsal",
+  "locales": [
+    "zh-CN",
+    "en-US"
+  ],
+  "chapters": {
+    "rehearsal": "rehearsal.js",
+    "sunset": "sunset.js"
+  },
+  "dialogue": {
+    "rehearsal": "dialogue/rehearsal.jsonl",
+    "sunset": "dialogue/sunset.jsonl"
+  }
+}

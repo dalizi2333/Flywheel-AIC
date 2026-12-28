@@ -1,0 +1,63 @@
+{
+  "duration": 14,
+  "actors": [
+    {
+      "id": "mare",
+      "model": "model",
+      "x": 480,
+      "y": 607,
+      "height": 565,
+      "yaw": 5,
+      "prop": "mare-io.fwskin",
+      "actions": [
+        {
+          "at": 0,
+          "pose": "wave"
+        },
+        {
+          "at": 3,
+          "pose": "tac:hold:pistol",
+          "blend": 0.65,
+          "move": {
+            "x": 548,
+            "y": 610,
+            "height": 566,
+            "yaw": 46
+          }
+        },
+        {
+          "at": 6,
+          "pose": "tac:aim:pistol",
+          "blend": 0.65,
+          "move": {
+            "x": 570,
+            "y": 610,
+            "height": 566,
+            "yaw": 52
+          }
+        },
+        {
+          "at": 9,
+          "pose": "tac:hold:pistol",
+          "blend": 0.55
+        },
+        {
+          "at": 10.5,
+          "pose": "nod",
+          "blend": 0.65,
+          "move": {
+            "x": 480,
+            "y": 607,
+            "height": 565,
+            "yaw": 5
+          }
+        },
+        {
+          "at": 12.6,
+          "pose": "idle",
+          "blend": 0.45
+        }
+      ]
+    }
+  ]
+}

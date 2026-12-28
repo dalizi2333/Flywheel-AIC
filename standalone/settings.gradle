@@ -1,0 +1,22 @@
+rootProject.name = 'flywheel-aic-desktop'
+rootProject.buildFileName = 'desktop.gradle'
+include 'api', 'core', 'cef'
+
+// Optional companion checkouts. Neither the renderer nor browser needs either fork.
+def ysm = file(providers.gradleProperty('ysmModelDir').getOrElse('../../YesSteveModel/model'))
+if (new File(ysm, 'build.gradle').isFile()) {
+    include 'ysm-model', 'scene', 'preview', 'stage'
+    project(':ysm-model').projectDir = ysm
+}
+def tacz = file(providers.gradleProperty('taczModelDir').getOrElse('../../TaCZ_Renovated/model'))
+if (new File(tacz, 'build.gradle').isFile()) {
+    include 'tacz-model', 'part-probe'
+    project(':tacz-model').projectDir = tacz
+}
+
+
+def colorwheel = file(providers.gradleProperty('colorwheelDesktopDir').getOrElse('../../Colorwheel/desktop'))
+if (new File(colorwheel, 'build.gradle').isFile()) {
+    include 'colorwheel-desktop'
+    project(':colorwheel-desktop').projectDir = colorwheel
+}

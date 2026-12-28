@@ -1,0 +1,92 @@
+{
+  "duration": 14,
+  "actors": [
+    {
+      "id": "mare",
+      "model": "model",
+      "x": 290,
+      "y": 510,
+      "height": 460,
+      "yaw": 5,
+      "prop": "mare-io.fwskin",
+      "actions": [
+        {
+          "at": 0,
+          "pose": "wave"
+        },
+        {
+          "at": 3,
+          "pose": "tac:hold:pistol",
+          "blend": 0.65,
+          "move": {
+            "x": 343,
+            "y": 510,
+            "height": 460,
+            "yaw": 46
+          }
+        },
+        {
+          "at": 6,
+          "pose": "tac:aim:pistol",
+          "blend": 0.65,
+          "move": {
+            "x": 343,
+            "y": 510,
+            "height": 460,
+            "yaw": 52
+          }
+        },
+        {
+          "at": 9,
+          "pose": "tac:hold:pistol",
+          "blend": 0.55
+        },
+        {
+          "at": 10.5,
+          "pose": "nod",
+          "blend": 0.65,
+          "move": {
+            "x": 290,
+            "y": 510,
+            "height": 460,
+            "yaw": 5
+          }
+        },
+        {
+          "at": 12.6,
+          "pose": "idle",
+          "blend": 0.45
+        }
+      ]
+    },
+    {
+      "id": "partner",
+      "model": "model",
+      "x": 680,
+      "y": 510,
+      "height": 460,
+      "yaw": -26,
+      "actions": [
+        {
+          "at": 0,
+          "pose": "idle"
+        },
+        {
+          "at": 3,
+          "pose": "nod",
+          "blend": 0.45
+        },
+        {
+          "at": 6,
+          "pose": "wave",
+          "blend": 0.6
+        },
+        {
+          "at": 10,
+          "pose": "idle",
+          "blend": 0.55
+        }
+      ]
+    }
+  ]
+}
