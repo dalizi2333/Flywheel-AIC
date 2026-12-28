@@ -56,6 +56,14 @@ dependencies {
 
 游戏内适配、会话传输及性能探针位于 [GPU 开发分支](https://github.com/dalizi2333/Flywheel-AIC/tree/26.1.2/gpu-item-vertices)。`26.1.2/dev-aic` 主线提供独立的桌面构建，保留自身的 NeoForge 模组实现。两套 Minecraft 构建产物不可混装。
 
+### 外部工程验收
+
+检出三个配套分支并执行上面的本地发布后，用 JDK 21 运行独立消费示例。它从本地 Maven 解析六个制品，检查类是否重复、源码包是否匹配，实际加载几何与材质，并确认编译和运行时依赖不含游戏或浏览器。此检查不创建图形上下文。
+
+```powershell
+.\gradlew.bat -p standalone/consumer-smoke run
+```
+
 ## 实例和状态
 
 ```java
