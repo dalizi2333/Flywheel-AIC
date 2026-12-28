@@ -20,8 +20,11 @@ public final class SkinRegistry implements AutoCloseable {
 	private final LinkedHashMap<String, SkinAsset> cache = new LinkedHashMap<>(64, 0.75f, true);
 	private int cursor;
 
-	record Query(List<UUID> subjects, String adapter, String target) {}
-	record Row(UUID subject, long revision, @Nullable String digest) {}
+	/** One independently authorized display on a persistent subject. */
+	public record Target(UUID subject, String target) {}
+
+	record Query(List<Target> keys, String adapter) {}
+	record Row(Target key, long revision, @Nullable String digest) {}
 
 	/** A null digest clears the binding. A non-null digest without an asset is pending. */
 	public record Resolved(UUID subject, long revision, @Nullable String digest, @Nullable SkinAsset asset) {}
@@ -34,10 +37,17 @@ public final class SkinRegistry implements AutoCloseable {
 
 	/** Keys of the map are persistent subjects, values are the digests already installed, or empty. */
 	public CompletableFuture<List<Resolved>> resolve(String adapter, String target, Map<UUID, String> installed) {
+		var targets = new LinkedHashMap<Target, String>();
+		installed.forEach((subject, digest) -> targets.put(new Target(subject, target), digest));
+		return resolveTargets(adapter, targets).thenApply(page -> List.copyOf(page.values()));
+	}
+
+	/** Resolve different targets in a single SQL page, including multiple items owned by one player. */
+	public CompletableFuture<Map<Target, Resolved>> resolveTargets(String adapter, Map<Target, String> installed) {
 		var snapshot = Map.copyOf(installed);
 		if (snapshot.isEmpty() || snapshot.size() > PAGE) throw new IllegalArgumentException("Invalid page size");
 		if (!busy.compareAndSet(false, true)) return CompletableFuture.failedFuture(new IllegalStateException("Registry busy"));
-		var query = new Query(List.copyOf(snapshot.keySet()), adapter, target);
+		var query = new Query(List.copyOf(snapshot.keySet()), adapter);
 		try {
 			return lookup(query, snapshot).thenCompose(rows -> populate(query, rows, snapshot))
 					.whenComplete((ignored, failure) -> busy.set(false)).copy();
@@ -47,11 +57,11 @@ public final class SkinRegistry implements AutoCloseable {
 		}
 	}
 
-	private CompletableFuture<Row[]> lookup(Query query, Map<UUID, String> snapshot) {
+	private CompletableFuture<Row[]> lookup(Query query, Map<Target, String> snapshot) {
 		return store.lookup(query).thenApply(rows -> {
 			var unseen = new HashSet<>(snapshot.keySet());
 			for (var row : rows) {
-				if (!unseen.remove(row.subject) || row.revision < 0 ||
+				if (!unseen.remove(row.key) || row.revision < 0 ||
 						row.digest != null && (row.revision == 0 || !row.digest.matches("[0-9a-f]{64}")))
 					throw new IllegalArgumentException("Invalid registry reply");
 			}
@@ -60,15 +70,15 @@ public final class SkinRegistry implements AutoCloseable {
 		});
 	}
 
-	private CompletableFuture<List<Resolved>> populate(Query query, Row[] rows, Map<UUID, String> snapshot) {
+	private CompletableFuture<Map<Target, Resolved>> populate(Query query, Row[] rows, Map<Target, String> snapshot) {
 		// All cache mutations occur in the single page pipeline, never on HTTP callbacks in parallel.
 		var ready = new HashMap<String, SkinAsset>();
 		var missing = new LinkedHashMap<String, UUID>();
 		for (var row : rows) {
-			if (row.digest == null || row.digest.equals(snapshot.get(row.subject))) continue;
+			if (row.digest == null || row.digest.equals(snapshot.get(row.key))) continue;
 			var hit = cache.get(row.digest);
 			if (hit != null) ready.put(row.digest, hit);
-			else missing.putIfAbsent(row.digest, row.subject);
+			else missing.putIfAbsent(row.digest, row.key.subject);
 		}
 		if (missing.isEmpty()) return CompletableFuture.completedFuture(result(rows, ready));
 		var candidates = new ArrayList<>(missing.keySet());
@@ -88,10 +98,10 @@ public final class SkinRegistry implements AutoCloseable {
 		}));
 	}
 
-	private static List<Resolved> result(Row[] rows, Map<String, SkinAsset> ready) {
-		var result = new ArrayList<Resolved>(rows.length);
-		for (Row row : rows) result.add(new Resolved(row.subject, row.revision, row.digest, ready.get(row.digest)));
-		return List.copyOf(result);
+	private static Map<Target, Resolved> result(Row[] rows, Map<String, SkinAsset> ready) {
+		var result = new LinkedHashMap<Target, Resolved>();
+		for (Row row : rows) result.put(row.key, new Resolved(row.key.subject, row.revision, row.digest, ready.get(row.digest)));
+		return java.util.Collections.unmodifiableMap(result);
 	}
 
 	@Override

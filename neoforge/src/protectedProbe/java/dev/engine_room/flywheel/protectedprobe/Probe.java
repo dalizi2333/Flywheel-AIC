@@ -4,14 +4,29 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.UUID;
+
+import dev.engine_room.flywheel.api.skin.ItemSkinInstance;
+import net.minecraft.resources.Identifier;
 
 import com.mojang.logging.LogUtils;
 
-/** Only barriers and measurements cross this directory. The game transports the asset. */
+/** Only test settings, barriers and measurements cross this directory. The game transports the asset. */
 final class Probe {
 	static final String A = "ViewerA", B = "ViewerB";
 	static final Path DIR = Path.of(System.getProperty("flywheel.s2c.dir"));
-	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5, LAST = 6;
+	static final boolean TRANSFER = has("instance");
+	static final UUID ITEM = TRANSFER ? instance() : null;
+	static final Identifier TARGET = TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
+	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5, LAST = TRANSFER ? 5 : 6;
+
+	private static UUID instance() {
+		try {
+			return UUID.fromString(Files.readString(DIR.resolve("instance")).trim());
+		} catch (IOException error) {
+			throw new UncheckedIOException(error);
+		}
+	}
 
 	static boolean has(String name) {
 		return Files.isRegularFile(DIR.resolve(name));

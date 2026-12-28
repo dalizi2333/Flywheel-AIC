@@ -17,7 +17,8 @@ Flywheel-AIC 是当前 Flywheel Fork。NeoForge 游戏服务端随世界启动�
 | FW_PG_ROOT_CERT | 远程强制 sslmode=verify-full。按供应商要求设置根 CA 文件路径，未设时使用驱动默认根证书路径 |
 | FW_REALM | 服组标识，例如 `survival`。1 至 64 位小写字母、数字、点、短横线或下划线 |
 | FW_ADAPTER | `tacz:display` |
-| FW_TARGET | `fwprobe:gear` |
+| FW_TARGET | 游戏服使用宿主内容 ID，例如 `fwprobe:gear`。逐实例模式的管理终端使用实例目标 |
+| FW_ITEM_INSTANCES | 游戏服可设为 `true` 启用逐物品授权。默认 `false`，按内容 ID 下发 |
 | FW_PG_INIT | 默认关闭。仅开发库可设为 true，使首次查询前自动建表，要求 DDL 权限。生产部署建议一次性执行 init |
 
 ## 管理工具
@@ -39,9 +40,42 @@ Linux 下 classpath 分隔符改为 `:`。源码中的管理工具在 `tools/ass
 ## 运行边界
 
 - Java 服务使用 fw_asset、fw_entitlement、fw_binding 三张表。受信的服主凭据与渲染客户端分离。每台游戏服独立缓存。仅查询协商了安装和撤销通道的在线玩家。每轮结束后按 20 tick 的检查周期发起下一轮，空服不查数据库。
-- 每个游戏服务端在首个请求到达时延迟创建一个后台线程和一条连接。每页最多 128 个 UUID，最多取四种缺失资产，合为一条 SQL。按摘要复用最多 32 份模型。下载后复查绑定，游戏线程复核连接后每 tick 最多处理四项待发变化。客户端仍在帧边界切换资源。
-- 数据库失联时丢弃失效连接，下一轮重新连接。约 15 秒未续期则在下一次检查回退，低 TPS 或积压会影响时效。已下发数据无法强制回收。暂时仅桥接一组适配器和内容 ID。同款物品共用外观。没有实现旁观者独立绑定、资产防提取、任意骨架或 PBR 通道。
+- 每个游戏服务端在首个请求到达时延迟创建一个后台线程和一条连接。每页最多 128 个玩家与目标组合，最多取四种缺失资产，合为一条 SQL。按摘要复用最多 32 份模型。下载后复查绑定，游戏线程复核连接后每 tick 最多处理四项待发变化。客户端仍在帧边界切换资源。
+- 数据库失联时丢弃失效连接，下一轮重新连接。约 15 秒未续期则在下一次检查回退，低 TPS 或积压会影响时效。已下发数据无法强制回收。每次配置一组适配器和宿主内容 ID。默认同款物品共用外观，逐实例模式可单独授权。没有实现物品的旁观者独立授权、资产防提取、任意骨架或 PBR 通道。
 - 已在本地 PostgreSQL 17.12 上测试 NeoForge 内置服和双客户端专服。实际云数据库、证书链和多人负载压测仍待验证。单连接串行查询会累积云数据库网络延迟，规模部署前应测跨区往返和一轮刷新时间。
+
+## 同款枪的逐实例授权
+
+游戏服设置 `FW_ADAPTER=tacz:display`、`FW_TARGET=fwprobe:gear` 和 `FW_ITEM_INSTANCES=true`。接入模组只在服务端首次发放单件、不可堆叠的枪时写标记，换槽、丢弃、拾取和重连时沿用同一个 ID。
+
+```java
+UUID instance = UUID.randomUUID();
+ItemSkinInstance.mark(stack, Identifier.parse("tacz:display"), gun.getGunId(stack), instance);
+Identifier target = ItemSkinInstance.key(instance);
+```
+
+[ItemSkinInstance](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/ItemSkinInstance.java) 把适配器、宿主内容 ID 和随机 UUID 写入物品的 `minecraft:custom_data`。其他玩家可以读到这三项。标记不包含模型、图标、摘要、玩家身份或任何授权凭证。发放系统应记录返回的 `target`，新建独立物品时重新分配 UUID，直接复制整栈会连标记一起复制。
+
+- **游戏服** 保持 `FW_TARGET` 为宿主内容 ID。每 20 tick 扫描玩家物品栏，仅向数据库查询匹配的已标记实例。一个玩家持有多个相同标记时暂停该标记的绑定。模型发送前再次检查连接与持有情况。物品离开背包后，下一轮检查清除会话外观，数据库授权保留。
+- **管理终端** 把自己的 `FW_TARGET` 设为上面返回的 `flywheel:instance/<uuid>`，按原有 `Manage.java` 命令向指定玩家授权。实例绑定精确到玩家和物品，`fw_entitlement` 仍按玩家和模型摘要共享。现有 `revoke` 会同时撤销该玩家使用同一摘要的其他绑定。
+- **客户端** 按实例选择手部网格、材质和快捷栏图标。匹配标记但没有授权时使用基础枪。未标记物品沿用内容 ID 查找。每连接仍有 16 个不同目标的接纳上限，撤销保留版本记录。当前桥接配置一次服务一种宿主，尚未覆盖箱子、跨服、防复制或地面模型换肤。
+
+### 专服转手测试
+
+在下方复测命令的 `run.ps1` 参数中增加 `-Instances`。使用同一个 Mare-io 样本、两套独立客户端和新建的回环 PostgreSQL 库。A 的热栏里有两把同款枪，只有一把带标记。数据库中 A、B 的绑定指向相同的实例及摘要，只有 A 获得授权。丢枪时不改数据库。
+
+| 阶段 | A 的第一人称绘制 | B 的第一人称绘制 | 新增的会话消息 |
+|---|---|---|---|
+| 初始 | 第一格，264 顶点 | 264 顶点 | 无 |
+| 授权 A | 第一格，5,784 顶点 | 264 顶点 | A 收到 62,986 字节模型 |
+| 交换两把枪，保持选中第一格 | 第一格，264 顶点 | 264 顶点 | 无 |
+| 选中第二格 | 第二格，5,784 顶点 | 264 顶点 | 无 |
+| A 丢出第二格的枪 | 第一格，264 顶点 | 264 顶点 | A 收到一次清除 |
+| B 拾取并选中同一把枪 | 第一格，264 顶点 | 第二格，264 顶点 | 无 |
+
+[专服操作](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/GunTransfer.java)经过实际的物品抛出事件和 `ItemEntity.playerTouch`。为确保能观察到地面阶段，测试将掉落物放在两人中间并暂缓拾取，再让 B 接触该实体。掉落和拾取记录核对实体 UUID 与实例 ID。[客户端检查](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/SlotCheck.java)核对两把枪的图集身份、GUI 图标提交和选中槽。地面及拾取阶段重新编码的完整物品栈均为 217 字节，这个数字不含游戏网络包头。
+
+A 的替换网格只上传一次，失去持有权后释放。B 拾取后必须有一次新的数据库查询命中该绑定且没有授权。专服向 B 提交及 B 客户端解码的模型、材质和清除包均为 0。两端合计 16 次目录扫描和两份 JVM 写入记录检查通过。该测试覆盖掉落实体的同步与归属，未验证地面物品的渲染像素。
 
 ## 专服双客户端验收
 
@@ -67,7 +101,7 @@ Linux 下 classpath 分隔符改为 `:`。源码中的管理工具在 `tools/ass
 
 ### 如何复测
 
-Windows 下使用 PowerShell 7.4 或更新版本、JDK 25、Node.js 22.2 或更新版本、PostgreSQL 17 的本地二进制文件和可用的图形桌面。先构建 [TaCZ 26.1.2 Fork](https://github.com/dalizi2333/TaCZ_Renovated/commit/c73735ddca2912e700124df360bc3c726097a5a0) 的模组 JAR。以下命令假设两个仓库位于同一父目录。指定实际 JAR 和 PostgreSQL 的 bin 目录。不要设置已有的游戏服数据库连接变量。
+Windows 下使用 PowerShell 7.4 或更新版本、JDK 25、Node.js 22.2 或更新版本、PostgreSQL 17 的本地二进制文件和可用的图形桌面。先构建 [TaCZ 26.1.2 Fork](https://github.com/dalizi2333/TaCZ_Renovated/commit/eec42aa258ac6780ca432e714f5d010023ab7ac7) 的模组 JAR。以下命令假设两个仓库位于同一父目录。指定实际 JAR 和 PostgreSQL 的 bin 目录。不要设置已有的游戏服数据库连接变量。
 
 ```powershell
 node ../TaCZ_Renovated/src/probe/make-gear.mjs 1 build/fixture
@@ -85,4 +119,4 @@ node tools/skin-service/make-mare.mjs build/fixture/mare-io.fwskin
 
 本机 Java 路径在不开 HTTP 资产服务的情况下完成两次进世界及资源重载。稳态 240 帧，手持模型每帧绘制一次，网格无重复上传。停掉测试库后约 16 秒从 5,784 顶点退回 264 顶点。重启后恢复，再用 Java 撤权恢复宿主。过期写入被拒绝。
 
-独立规模测试使用可丢弃的回环测试库。完成 init 后设置 `FW_REALM=bench-local`，运行 `java -cp $cp tools/JavaScale.java fixtures/mare-io.fwskin`。每次会写入 10 万个合成主体和 500 个调色板变体。先验证四份冷资产，再按已安装摘要顺序核对 782 页。一次实测耗时 1,415.5 ms，单页 P50 / P95 / P99 为 1.71 / 2.43 / 3.23 ms。计时不含造数、冷模型传输和 GPU 绘制。
+独立规模测试使用可丢弃的回环测试库。完成 init 后设置 `FW_REALM=bench-local`，运行 `java -cp $cp tools/JavaScale.java fixtures/mare-io.fwskin`。每次会写入 10 万个合成主体和 500 个调色板变体。先验证四份冷资产，再验证同一页中两人共用实例、其中一人无权和同一玩家另一个目标未绑定的情形。最后按已安装摘要顺序核对 782 页。一次实测耗时 1,415.5 ms，单页 P50 / P95 / P99 为 1.71 / 2.43 / 3.23 ms。计时不含造数、冷模型传输和 GPU 绘制。

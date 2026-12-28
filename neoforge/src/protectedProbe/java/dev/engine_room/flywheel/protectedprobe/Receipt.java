@@ -39,12 +39,12 @@ public final class Receipt {
 		}
 
 		private static boolean expected(String adapter, String target) {
-			return adapter.equals("tacz:display") && target.equals("fwprobe:gear");
+			return adapter.equals("tacz:display") && target.equals(Probe.TARGET.toString());
 		}
 
 		// Latch errors for the test thread even when a network handler would catch an exception.
 		Counts checked() {
-			if (!valid) throw new AssertionError("Expected only tacz:display fwprobe:gear models and clears");
+			if (!valid) throw new AssertionError("Unexpected target, adapter or material");
 			return this;
 		}
 

@@ -42,7 +42,7 @@ public final class ProtectedClient {
 			if (!A.equals(role) && !B.equals(role)) throw new AssertionError("Unknown client");
 			if (System.getenv("FW_PG_PASSWORD") != null || System.getenv("FW_PG_HOST") != null)
 				throw new AssertionError("Client inherited database configuration");
-			if (A.equals(role)) phase = has("detached" + GRANTED_LOGIN) ? GRANTED_LOGIN :
+			if (!TRANSFER && A.equals(role)) phase = has("detached" + GRANTED_LOGIN) ? GRANTED_LOGIN :
 					has("detached" + REVOKED_LOGIN) ? REVOKED_LOGIN : 0;
 		}
 		boolean first = A.equals(role);
@@ -52,10 +52,10 @@ public final class ProtectedClient {
 		}
 		if (acknowledged) {
 			if (!has("next" + phase)) return;
-			boolean restart = first && (phase + 1 == REVOKED_LOGIN || phase + 1 == GRANTED_LOGIN);
+			boolean restart = !TRANSFER && first && (phase + 1 == REVOKED_LOGIN || phase + 1 == GRANTED_LOGIN);
 			if (restart || phase == LAST) {
 				// A hand mesh can be rebuilt during the disk scan. Capture the last live buffer.
-				if (phase + 1 == GRANTED_LOGIN && !GunCheck.matches(true)) return;
+				if (restart && phase + 1 == GRANTED_LOGIN && !GunCheck.matches(true, true)) return;
 				if (first && (Receipt.models() != 1 || Receipt.clears() != (phase + 1 == GRANTED_LOGIN ? 0 : 1)))
 					throw new AssertionError("A received a late packet before exit");
 				finished = true;
@@ -71,15 +71,17 @@ public final class ProtectedClient {
 			frames = 0;
 			acknowledged = false;
 		}
-		if (first && (phase == 0 || phase == REVOKED_LOGIN)) GunCheck.neverMounted();
+		if (first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
 		if (!has("phase" + phase)) return;
-		boolean installed = first && (phase == 1 || phase == 4 || phase == GRANTED_LOGIN);
-		int models = installed || first && (phase == 2 || phase == LAST) ? 1 : 0;
+		boolean installed = first && (TRANSFER ? phase >= 1 && phase <= 3 : phase == 1 || phase == 4 || phase == GRANTED_LOGIN);
+		boolean holding = installed && (!TRANSFER || phase != 2);
+		int models = first && (TRANSFER ? phase > 0 : phase != 0 && phase != REVOKED_LOGIN) ? 1 : 0;
 		int clears = models > 0 && !installed ? 1 : 0;
 		if (Receipt.models() > models || Receipt.clears() > clears)
 			throw new AssertionError("Unexpected payload at " + role + " phase " + phase);
 		long now = System.nanoTime();
-		if (Receipt.models() != models || Receipt.clears() != clears || !GunCheck.matches(installed)) {
+		if (Receipt.models() != models || Receipt.clears() != clears || !GunCheck.matches(holding, installed) ||
+				(TRANSFER && !SlotCheck.matches(role, phase, TARGET))) {
 			frames = 0;
 			if (now - lastLog > TimeUnit.SECONDS.toNanos(5)) {
 				lastLog = now;

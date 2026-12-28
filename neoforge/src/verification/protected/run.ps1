@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string] $TaCZJar,
     [Parameter(Mandatory)][string] $HostPack,
     [Parameter(Mandatory)][string] $PgBin,
+    [switch] $Instances,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
@@ -50,6 +51,11 @@ $vars = @{
     FW_PG_USER='postgres'; FW_PG_PASSWORD=[guid]::NewGuid().ToString('N'); FW_PG_INIT='false'
     FW_REALM="probe_$test"; FW_ADAPTER='tacz:display'; FW_TARGET='fwprobe:gear'
 }
+$vars.FW_ITEM_INSTANCES = $Instances.IsPresent.ToString().ToLowerInvariant()
+$lastPhase = if ($Instances) { 5 } else { 6 }
+if ($Instances) {
+    [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
+}
 $db = "$serverDir/pgdata"
 $pw = "$serverDir/pg-init.txt"
 try {
@@ -90,8 +96,8 @@ try {
     $procs += $viewerA
     $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
     $procs += $viewerB
-    foreach ($phase in 0..6) {
-        if ($phase -in 3,5) {
+    foreach ($phase in 0..$lastPhase) {
+        if (!$Instances -and $phase -in 3,5) {
             Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart
             Confirm-ProbeExit $viewerA
             & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified
@@ -100,7 +106,7 @@ try {
         }
         Wait-ProbeFiles @("ViewerA.ack$phase","ViewerB.ack$phase")
         foreach ($role in 'ViewerA','ViewerB') {
-            $expected = if ($role -eq 'ViewerA' -and $phase -notin 0,3) { "$length $digest" } else { '0 none' }
+            $expected = if ($role -eq 'ViewerA' -and $phase -ne 0 -and ($Instances -or $phase -ne 3)) { "$length $digest" } else { '0 none' }
             $actual = Get-Content -Raw -LiteralPath "$base/$role.receipt$phase"
             if ($actual -cne $expected) { throw "Wrong asset receipt for $role at phase $phase" }
         }
@@ -112,11 +118,12 @@ try {
     foreach ($proc in $procs) { Confirm-ProbeExit $proc }
     & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified
     $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
-    & $java "$PSScriptRoot/WriteAudit.java" "$base/ViewerA/ViewerA.jfr" "$base/ViewerB/ViewerB.jfr" `
-        "$base/ViewerA/Rejoin3.jfr" "$base/ViewerA/Rejoin5.jfr"
+    $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
+    if (!$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
+    & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     Select-String -Path "$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log" `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS)' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|GUN_)|SLOT_CHECK' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }

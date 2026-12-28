@@ -44,26 +44,28 @@ final class PostgresSkinStore implements AutoCloseable {
 	CompletableFuture<SkinRegistry.Row[]> lookup(SkinRegistry.Query query) {
 		return read(db -> {
 			try (var statement = db.prepareStatement("""
-					SELECT ids.id, coalesce(b.revision,0), e.digest
-					FROM unnest(?::uuid[]) AS ids(id)
+					SELECT ids.id, ids.target, coalesce(b.revision,0), e.digest
+					FROM unnest(?::uuid[], ?::text[]) AS ids(id,target)
 					LEFT JOIN LATERAL (
 					    SELECT revision,digest FROM fw_binding
-					    WHERE realm=? AND subject=ids.id AND adapter=? AND target=? LIMIT 1
+					    WHERE realm=? AND subject=ids.id AND adapter=? AND target=ids.target LIMIT 1
 					) b ON true
 					LEFT JOIN LATERAL (
 					    SELECT digest FROM fw_entitlement
 					    WHERE realm=? AND subject=ids.id AND digest=b.digest LIMIT 1
 					) e ON true
 					""")) {
-				statement.setArray(1, db.createArrayOf("uuid", query.subjects().toArray()));
-				statement.setString(2, realm);
-				statement.setString(3, query.adapter());
-				statement.setString(4, query.target());
+				statement.setArray(1, db.createArrayOf("uuid", query.keys().stream().map(SkinRegistry.Target::subject).toArray()));
+				statement.setArray(2, db.createArrayOf("text", query.keys().stream().map(SkinRegistry.Target::target).toArray()));
+				statement.setString(3, realm);
+				statement.setString(4, query.adapter());
 				statement.setString(5, realm);
 				var rows = new ArrayList<SkinRegistry.Row>();
 				try (var result = statement.executeQuery()) {
-					while (result.next()) rows.add(new SkinRegistry.Row(result.getObject(1, UUID.class),
-							result.getLong(2), result.getString(3)));
+					while (result.next()) {
+						var key = new SkinRegistry.Target(result.getObject(1, UUID.class), result.getString(2));
+						rows.add(new SkinRegistry.Row(key, result.getLong(3), result.getString(4)));
+					}
 				}
 				return rows.toArray(SkinRegistry.Row[]::new);
 			}

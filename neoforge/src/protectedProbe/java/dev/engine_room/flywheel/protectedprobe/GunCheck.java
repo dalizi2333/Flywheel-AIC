@@ -48,7 +48,7 @@ final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (flywheel && count == MARE) mareUploads++;
 	}
 
-	static boolean matches(boolean protectedGun) {
+	static boolean matches(boolean protectedGun, boolean installed) {
 		var mc = Minecraft.getInstance();
 		if (mc.player == null || mc.screen != null || mc.getOverlay() != null
 				|| mc.options.getCameraType() != CameraType.FIRST_PERSON || mc.options.hideGui
@@ -56,9 +56,12 @@ final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		var hand = mc.player.getMainHandItem();
 		if (!(hand.getItem() instanceof IGun gun) || !GEAR.equals(gun.getGunId(hand))) return false;
 		if (!batched || draws != 1 || vertices != (protectedGun ? MARE : ORIGINAL)) return false;
-		var model = ItemSkins.model(GEAR);
-		if (!protectedGun) return model == null && ItemSkins.revision(GEAR) == 0 && uploads == 0;
-		if (model == null || ItemSkins.revision(GEAR) <= 0 || model.asset.vertexCount() != MARE) return false;
+		var model = ItemSkins.model(Probe.TARGET);
+		if (Probe.TRANSFER && (ItemSkins.model(GEAR) != null || ItemSkins.revision(GEAR) != 0))
+			throw new AssertionError("Instance binding leaked to the whole gun type");
+		if (protectedGun != (ItemSkins.modelKey(hand) != null)) return false;
+		if (!installed) return model == null && ItemSkins.revision(Probe.TARGET) == 0 && uploads == 0;
+		if (model == null || ItemSkins.revision(Probe.TARGET) <= 0 || model.asset.vertexCount() != MARE) return false;
 
 		if (vbo == null || checkedUploads != mareUploads) {
 			if (vbo != null && !vbo.isClosed()) throw new AssertionError("Old replacement VBO still open");
@@ -116,7 +119,7 @@ final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	}
 
 	static void released() {
-		if (ItemSkins.model(GEAR) != null || ItemSkins.revision(GEAR) != 0)
+		if (ItemSkins.model(Probe.TARGET) != null || ItemSkins.revision(Probe.TARGET) != 0)
 			throw new AssertionError("TaCZ skin binding still installed");
 		if (vbo != null) {
 			if (!vbo.isClosed()) throw new AssertionError("Session VBO still open");
@@ -129,7 +132,7 @@ final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 
 	static String status() {
 		return "TaCZ[draws=" + draws + ",batched=" + batched + ",vertices=" + vertices + ",uploads=" + uploads
-				+ ",mareUploads=" + mareUploads + ",revision=" + ItemSkins.revision(GEAR)
+				+ ",mareUploads=" + mareUploads + ",revision=" + ItemSkins.revision(Probe.TARGET)
 				+ ",vbo=" + (vbo == null ? "none" : vbo.isClosed() ? "closed" : "open") + "]";
 	}
 }

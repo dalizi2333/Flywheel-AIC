@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
-import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.mojang.logging.LogUtils;
@@ -33,10 +33,10 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 /** The fixture writes only SQL. Production polling, entitlement checks and delivery run unmodified. */
 @Mod(value = "flywheel_protected_probe", dist = Dist.DEDICATED_SERVER)
 public final class ProtectedServer {
-	private static final int[] MODELS = {0, 1, 1, 1, 2, 3, 3};
-	private static final int[] CLEARS = {0, 0, 1, 1, 1, 1, 2};
+	private static final int[] MODELS = TRANSFER ? new int[]{0, 1, 1, 1, 1, 1} : new int[]{0, 1, 1, 1, 2, 3, 3};
+	private static final int[] CLEARS = TRANSFER ? new int[]{0, 0, 0, 0, 1, 1} : new int[]{0, 0, 1, 1, 1, 1, 2};
 	private static final UUID SUBJECT_A = id(A), SUBJECT_B = id(B);
-	private static long pages;
+	private static long pages, pagesA, pagesB;
 	private static String allowed;
 	private static boolean invalid;
 	private ServerPlayer first, second;
@@ -71,9 +71,11 @@ public final class ProtectedServer {
 		return UUID.nameUUIDFromBytes(("OfflinePlayer:" + role).getBytes(StandardCharsets.UTF_8));
 	}
 
-	public static synchronized void resolved(List<SkinRegistry.Resolved> rows) {
+	public static synchronized void resolved(Map<SkinRegistry.Target, SkinRegistry.Resolved> rows) {
 		boolean foundA = false, foundB = false;
-		for (var row : rows) {
+		for (var entry : rows.entrySet()) {
+			invalid |= !entry.getKey().target().equals(TARGET.toString());
+			var row = entry.getValue();
 			if (SUBJECT_B.equals(row.subject())) {
 				foundB = true;
 				invalid |= row.digest() != null || row.asset() != null || row.revision() != 1;
@@ -84,11 +86,13 @@ public final class ProtectedServer {
 			}
 		}
 		if (foundA && foundB) pages++;
+		if (foundA) pagesA++;
+		if (foundB) pagesB++;
 	}
 
 	private void advance() {
 		synchronized (ProtectedServer.class) {
-			baseline = pages;
+			baseline = TRANSFER ? (phase + 1 == LAST ? pagesB : pagesA) : pages;
 		}
 		mark("phase" + ++phase);
 	}
@@ -104,7 +108,7 @@ public final class ProtectedServer {
 			SkinDatabase.initialize(db);
 			db.setAutoCommit(false);
 			try (var asset = db.prepareStatement("INSERT INTO fw_asset VALUES (?,?,?)");
-					var bind = db.prepareStatement("INSERT INTO fw_binding VALUES (?,?,'tacz:display','fwprobe:gear',1,?)")) {
+					var bind = db.prepareStatement("INSERT INTO fw_binding VALUES (?,?,'tacz:display',?,1,?)")) {
 				asset.setString(1, SkinDatabase.realm());
 				asset.setString(2, digest);
 				asset.setBytes(3, bytes);
@@ -113,7 +117,8 @@ public final class ProtectedServer {
 				for (String role : new String[]{A, B}) {
 					bind.setString(1, SkinDatabase.realm());
 					bind.setObject(2, id(role));
-					bind.setString(3, digest);
+					bind.setString(3, TARGET.toString());
+					bind.setString(4, digest);
 					bind.executeUpdate();
 				}
 				db.commit();
@@ -137,12 +142,13 @@ public final class ProtectedServer {
 				!NetworkRegistry.hasChannel(viewer.connection, SkinModelUpdate.TYPE.id()) ||
 				!NetworkRegistry.hasChannel(viewer.connection, SkinUpdate.TYPE.id()))
 			throw new AssertionError("Wrong identity or missing install/clear channel for " + name);
+		LogUtils.getLogger().info("PROTECTED_HOST {} uuid={} bothChannels=true", name, viewer.getUUID());
+		if (TRANSFER) return;
 		var item = GunItemBuilder.create().setId(Identifier.parse("fwprobe:gear")).build();
 		if (item.isEmpty()) throw new AssertionError("Missing TaCZ host");
 		viewer.setMainArm(HumanoidArm.RIGHT);
 		viewer.setItemInHand(InteractionHand.MAIN_HAND, item);
 		viewer.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
-		LogUtils.getLogger().info("PROTECTED_HOST {} uuid={} bothChannels=true", name, viewer.getUUID());
 	}
 
 	private void step(MinecraftServer server) throws Exception {
@@ -154,6 +160,7 @@ public final class ProtectedServer {
 			if (a == null || b == null) return;
 			equip(first = a, A);
 			equip(second = b, B);
+			if (TRANSFER) GunTransfer.equip(a, b, ITEM);
 			advance();
 			return;
 		}
@@ -172,7 +179,17 @@ public final class ProtectedServer {
 		if (!has("next" + phase)) return;
 		int next = phase + 1;
 		if (!has("detached" + next)) verify();
-		if (next == REVOKED_LOGIN || next == GRANTED_LOGIN) {
+		if (TRANSFER) {
+			if (a != first) throw new AssertionError("Lost A during transfer");
+			switch (next) {
+			case 1 -> authorize(true);
+			case 2 -> GunTransfer.swap(a);
+			case 3 -> GunTransfer.select(a);
+			case 4 -> GunTransfer.drop(a, b);
+			case 5 -> GunTransfer.pickup(a, b);
+			default -> throw new AssertionError("Unknown transfer step");
+			}
+		} else if (next == REVOKED_LOGIN || next == GRANTED_LOGIN) {
 			var detached = "detached" + next;
 			if (a == null) {
 				if (!has(detached)) mark(detached);
@@ -190,9 +207,17 @@ public final class ProtectedServer {
 
 	private void verify() {
 		synchronized (ProtectedServer.class) {
-			boolean granted = phase == 1 || phase == 4 || phase == GRANTED_LOGIN;
-			if (invalid || pages <= baseline || !(granted ? digest.equals(allowed) : allowed == null))
-				throw new AssertionError("Missing or incorrect registry page at phase " + phase);
+			if (invalid) throw new AssertionError("Wrong binding or grant to B");
+			if (TRANSFER) {
+				// No carrier at phase 4. The last phase requires a fresh, denied lookup for B.
+				if (phase < 4 && (pagesA <= baseline || !(phase == 0 ? allowed == null : digest.equals(allowed))))
+					throw new AssertionError("Wrong carried-item lookup for A");
+				if (phase == LAST && pagesB <= baseline) throw new AssertionError("Missing B lookup after pickup");
+			} else {
+				boolean granted = phase == 1 || phase == 4 || phase == GRANTED_LOGIN;
+				if (pages <= baseline || !(granted ? digest.equals(allowed) : allowed == null))
+					throw new AssertionError("Missing or incorrect registry page at phase " + phase);
+			}
 		}
 		if (Receipt.sentModels(A) != MODELS[phase] || Receipt.sentClears(A) != CLEARS[phase] ||
 				Receipt.sentBytes(A) != (long) size * MODELS[phase] ||

@@ -6,16 +6,24 @@ import jdk.jfr.consumer.RecordingFile;
 
 class WriteAudit {
 	public static void main(String[] args) throws Exception {
-		if (args.length != 4) throw new IllegalArgumentException("Expected A, B and both A rejoin recordings");
+		if (args.length != 2 && args.length != 4) throw new IllegalArgumentException("Expected both clients plus any rejoins");
 		var names = new HashSet<String>();
 		for (String arg : args) {
 			var file = Path.of(arg);
 			if (!names.add(file.getFileName().toString())) throw new AssertionError("Duplicate recording");
-			inspect(file);
+			inspect(file, args.length == 2);
 		}
 	}
 
-	static void inspect(Path file) throws Exception {
+	static Set<String> instanceReceipts(Path file) {
+		String role = file.getFileName().toString().replace(".jfr", "");
+		if (!role.equals("ViewerA") && !role.equals("ViewerB")) throw new AssertionError("Unknown client");
+		var expected = new HashSet<String>();
+		for (int phase = 0; phase <= 5; phase++) expected.add(role + ".receipt" + phase);
+		return expected;
+	}
+
+	static void inspect(Path file, boolean instances) throws Exception {
 		int writes = 0;
 		var paths = new HashSet<String>();
 		var receipts = new HashSet<String>();
@@ -39,7 +47,7 @@ class WriteAudit {
 				}
 			}
 		}
-		var expected = switch (file.getFileName().toString()) {
+		var expected = instances ? instanceReceipts(file) : switch (file.getFileName().toString()) {
 			case "ViewerA.jfr" -> Set.of("ViewerA.receipt0", "ViewerA.receipt1", "ViewerA.receipt2");
 			case "ViewerB.jfr" -> Set.of("ViewerB.receipt0", "ViewerB.receipt1", "ViewerB.receipt2",
 					"ViewerB.receipt3", "ViewerB.receipt4", "ViewerB.receipt5", "ViewerB.receipt6");

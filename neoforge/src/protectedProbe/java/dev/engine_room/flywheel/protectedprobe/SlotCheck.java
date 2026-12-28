@@ -1,0 +1,143 @@
+package dev.engine_room.flywheel.protectedprobe;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.logging.LogUtils;
+import com.tacz.guns.api.TimelessAPI;
+import com.tacz.guns.api.item.IGun;
+import com.tacz.guns.client.renderer.item.ItemSkins;
+import io.netty.buffer.Unpooled;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.item.TrackingItemStackRenderState;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.network.connection.ConnectionType;
+
+/** Resolve GUI keys and inspect the actual TaCZ icon submission without rendering or changing the atlas. */
+final class SlotCheck {
+	private static final Identifier GEAR = Identifier.parse("fwprobe:gear");
+	private static final String MARKER = "flywheel:skin_instance";
+	private static Icon ordinary, skinned;
+	private static int logged = -1;
+
+	private SlotCheck() {}
+
+	static boolean matches(String role, int phase, Identifier instanceKey) {
+		var mc = Minecraft.getInstance();
+		if (mc.player == null || mc.level == null || mc.getOverlay() != null || mc.screen != null) return false;
+		boolean a = Probe.A.equals(role);
+		boolean installed = a && phase >= 1 && phase <= 3;
+		int selected = (a && phase == 3 || !a && phase == 5) ? 1 : 0;
+		int plainSlot = a && phase <= 1 ? 1 : 0;
+		var inventory = mc.player.getInventory();
+		if (inventory.getSelectedSlot() != selected || !ItemStack.isSameItemSameComponents(
+				mc.player.getMainHandItem(), inventory.getItem(selected))) return false;
+		var plain = inventory.getItem(plainSlot);
+		if (!gear(plain) || !GEAR.equals(ItemSkins.displayKey(plain)) || ItemSkins.modelKey(plain) != null) return false;
+		var data = plain.get(DataComponents.CUSTOM_DATA);
+		if (data != null && data.contains(MARKER)) return false;
+
+		var marked = inventory.getItem(1 - plainSlot);
+		boolean carried = a ? phase <= 3 : phase == 5;
+		if (!carried && !marked.isEmpty()) return false;
+		if (phase >= 4) {
+			int dropped = 0;
+			for (var entity : mc.level.entitiesForRendering()) {
+				if (entity instanceof ItemEntity item && !item.isRemoved() && gear(item.getItem())) {
+					marked = item.getItem();
+					dropped++;
+				}
+			}
+			if (dropped != (phase == 4 ? 1 : 0)) return false;
+		}
+		var model = ItemSkins.model(instanceKey);
+		if (installed != (model != null) || installed != (ItemSkins.revision(instanceKey) > 0)) return false;
+		var host = TimelessAPI.getGunDisplay(plain).orElse(null);
+		if (host == null) return false;
+		var base = resolve(mc, plain, plainSlot);
+		if (base.type != RenderTypes.entityTranslucent(host.getSlotTexture()))
+			throw new AssertionError("Ordinary gun did not submit its host icon");
+		if (ordinary == null) ordinary = base;
+		if (!ordinary.equals(base)) throw new AssertionError("Ordinary GUI identity or icon changed on swap");
+
+		int bytes = 0;
+		if (carried || phase == 4) {
+			if (!gear(marked) || !instanceKey.equals(ItemSkins.displayKey(marked))
+					|| !Objects.equals(ItemSkins.modelKey(marked), installed ? instanceKey : null)) return false;
+			bytes = verifyMarker(mc, marked, instanceKey);
+			var icon = resolve(mc, marked, 1 - plainSlot);
+			if (installed) {
+				if (icon.identity.equals(base.identity) || icon.type == base.type
+						|| icon.type != RenderTypes.entityTranslucent(model.texture.withSuffix("_icon")))
+					throw new AssertionError("Installed instance did not receive a separate GUI key and icon");
+				if (skinned == null) skinned = icon;
+				if (!skinned.equals(icon)) throw new AssertionError("Instance GUI identity or icon changed on swap");
+			} else if (!base.equals(icon)) throw new AssertionError("Unentitled instance did not use the host icon and key");
+		}
+		if (logged != phase) {
+			logged = phase;
+			LogUtils.getLogger().info("SLOT_CHECK {} phase={} selected={} distinct={} ground={} markedStackBytes={}",
+					role, phase, selected, installed, phase == 4, bytes);
+		}
+		return true;
+	}
+
+	private static boolean gear(ItemStack stack) {
+		return stack.getCount() == 1 && stack.getMaxStackSize() == 1
+				&& stack.getItem() instanceof IGun gun && GEAR.equals(gun.getGunId(stack));
+	}
+
+	private static int verifyMarker(Minecraft mc, ItemStack stack, Identifier key) {
+		var tag = stack.get(DataComponents.CUSTOM_DATA).copyTag().getCompoundOrEmpty(MARKER);
+		if (!tag.keySet().equals(Set.of("adapter", "content", "id"))
+				|| !"tacz:display".equals(tag.getStringOr("adapter", ""))
+				|| !GEAR.toString().equals(tag.getStringOr("content", ""))
+				|| !key.toString().equals("flywheel:instance/" + tag.getStringOr("id", "")))
+			throw new AssertionError("Unexpected public instance marker");
+		// Bound this fixture's entire network stack, including all components. Even its raw palette is 1 KiB.
+		var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), mc.level.registryAccess(), ConnectionType.NEOFORGE);
+		try {
+			ItemStack.STREAM_CODEC.encode(buf, stack);
+			int bytes = buf.readableBytes();
+			if (bytes >= 1024) throw new AssertionError("Unexpectedly large fixture stack: " + bytes);
+			return bytes;
+		} finally {
+			buf.release();
+		}
+	}
+
+	private record Icon(List<?> identity, RenderType type) {}
+
+	private static Icon resolve(Minecraft mc, ItemStack stack, int slot) {
+		var state = new TrackingItemStackRenderState();
+		mc.getItemModelResolver().updateForTopItem(state, stack, ItemDisplayContext.GUI, mc.level, mc.player, slot);
+		var collector = new IconCollector();
+		state.submit(new PoseStack(), collector, 15728880, OverlayTexture.NO_OVERLAY, 0);
+		if (collector.icon == null || !(state.getModelIdentity() instanceof List<?> key) || key.isEmpty())
+			throw new AssertionError("Missing GUI slot submission or model identity");
+		return new Icon(List.copyOf(key), collector.icon);
+	}
+
+	private static final class IconCollector extends SubmitNodeStorage {
+		private RenderType icon;
+
+		@Override
+		public void submitCustomGeometry(PoseStack pose, RenderType type, SubmitNodeCollector.CustomGeometryRenderer geometry) {
+			if (icon != null) throw new AssertionError("Duplicate GUI slot submission");
+			icon = type;
+		}
+	}
+}
