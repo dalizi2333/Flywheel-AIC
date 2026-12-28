@@ -19,6 +19,7 @@ class WriteAudit {
 				|| Files.isRegularFile(run.resolve("avatar"));
 		var pending = new HashSet<>(Set.of("ViewerA.jfr", "ViewerB.jfr"));
 		int rejoin = rejoinB(run);
+		if (Files.isRegularFile(run.resolve("hot-swap"))) pending.add("ViewerC.jfr");
 		if (rejoin != 0) pending.addAll(Set.of("ViewerC.jfr", "Rejoin" + rejoin + ".jfr"));
 		if (tracking) pending.add("Rejoin12.jfr");
 		if (Files.isRegularFile(run.resolve("reuse"))) pending.add("Rejoin8.jfr");
@@ -36,6 +37,7 @@ class WriteAudit {
 		String role = file.getFileName().toString().replace(".jfr", "");
 		Path run = file.getParent().getParent();
 		int rejoin = rejoinB(run);
+		boolean hotSwap = Files.isRegularFile(run.resolve("hot-swap"));
 		boolean tracking = Files.isRegularFile(run.resolve("tracking"));
 		if (tracking && role.equals("Rejoin12")) return Set.of("ViewerA.receipt12");
 		boolean reuse = Files.isRegularFile(run.resolve("reuse"));
@@ -45,11 +47,11 @@ class WriteAudit {
 			role = "ViewerB";
 			first = rejoin;
 		}
-		if (!role.equals("ViewerA") && !role.equals("ViewerB") && !(rejoin != 0 && role.equals("ViewerC")))
+		if (!role.equals("ViewerA") && !role.equals("ViewerB") && !((rejoin != 0 || hotSwap) && role.equals("ViewerC")))
 			throw new AssertionError("Unknown client");
 		var expected = new HashSet<String>();
 		int last = Files.isRegularFile(run.resolve("observers")) ? 9 : 5;
-		if (Files.isRegularFile(run.resolve("avatar"))) last = 3;
+		if (Files.isRegularFile(run.resolve("avatar"))) last = hotSwap ? 13 : 3;
 		if (rejoin != 0) last = role.equals("ViewerB") && first == 0 ? rejoin - 2 : rejoin + 2;
 		if (tracking) last = role.equals("ViewerA") ? 11 : 12;
 		if (reuse) last = role.equals("ViewerA") ? 7 : 8;

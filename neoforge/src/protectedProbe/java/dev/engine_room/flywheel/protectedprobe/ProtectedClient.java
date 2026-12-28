@@ -28,6 +28,10 @@ public final class ProtectedClient {
 
 	public ProtectedClient() {
 		if (AVATAR || COMBINED) AvatarCheck.install();
+		if (HOT) {
+			new HotSwapClient();
+			return;
+		}
 		if (!AVATAR && !MANY) GunCheck.install();
 		if (CLUSTER) {
 			new ClusterClient();

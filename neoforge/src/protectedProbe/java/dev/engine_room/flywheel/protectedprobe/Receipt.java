@@ -34,6 +34,8 @@ public final class Receipt {
 	private static final class Ledger {
 		private final Map<Identifier, Counts> targets = new HashMap<>();
 		private volatile Counts total = EMPTY;
+		private int x, y;
+		private long revision;
 
 		void add(CustomPacketPayload payload, String role) {
 			var key = switch (payload) {
@@ -45,6 +47,16 @@ public final class Receipt {
 			};
 			var before = targets.getOrDefault(key, EMPTY);
 			var after = before.add(payload, role);
+			if (Probe.HOT) {
+				long version = 0;
+				if (payload instanceof SkinRemoteAvatarUpdate remote) {
+					version = remote.revision();
+					if (remote.asset().digest().equals(Probe.HASH_X)) x++;
+					if (remote.asset().digest().equals(Probe.HASH_Y)) y++;
+				} else if (payload instanceof SkinUpdate clear) version = clear.revision();
+				if (version <= revision) after = after.invalid();
+				revision = version;
+			}
 			targets.put(key, after);
 			total = new Counts(total.models + after.models - before.models, total.references + after.references - before.references,
 					total.clears + after.clears - before.clears,
@@ -60,16 +72,21 @@ public final class Receipt {
 	private Receipt() {}
 
 	private record Counts(int models, int references, int clears, long bytes, String digest, boolean valid) {
+		Counts invalid() {
+			return new Counts(models, references, clears, bytes, digest, false);
+		}
+
 		Counts add(CustomPacketPayload payload, String role) {
 			if (payload instanceof SkinRemoteAvatarUpdate remote) {
 				return new Counts(models + 1, references, clears, bytes + remote.asset().encodedSize(),
-						remote.asset().digest(), valid && (Probe.COMBINED || Probe.SHARED || Probe.SPLIT) && remote.asset().isAvatar()
+						remote.asset().digest(), valid && (Probe.COMBINED || Probe.THREE) && remote.asset().isAvatar()
 								&& expected(remote.adapter().toString(), remote.target())
-								&& (Probe.SPLIT ? SplitViews.digest(role) : Probe.hash(remote.target())).equals(remote.asset().digest()));
+								&& (Probe.HOT ? validHot(role, remote.asset().digest())
+										: (Probe.SPLIT ? SplitViews.digest(role) : Probe.hash(remote.target())).equals(remote.asset().digest())));
 			}
 			if (payload instanceof SkinAvatarUpdate avatar) {
 				return new Counts(models + 1, references, clears, bytes + avatar.asset().encodedSize(),
-						avatar.asset().digest(), valid && Probe.AVATAR && !Probe.SHARED && !Probe.SPLIT && avatar.asset().isAvatar()
+						avatar.asset().digest(), valid && Probe.AVATAR && !Probe.THREE && avatar.asset().isAvatar()
 								&& expected(avatar.adapter().toString(), avatar.target()));
 			}
 			if (payload instanceof SkinModelReference ref) {
@@ -95,8 +112,13 @@ public final class Receipt {
 					&& (!Probe.BURST || clear.revision() == 2) && expected(clear.adapter().toString(), clear.target()));
 		}
 
+		private static boolean validHot(String role, String digest) {
+			return Probe.A.equals(role) && (Probe.HASH_X.equals(digest) || Probe.HASH_Y.equals(digest))
+					|| Probe.B.equals(role) && Probe.HASH_Y.equals(digest);
+		}
+
 		private static boolean expected(String adapter, Identifier target) {
-			if (Probe.SPLIT) return adapter.equals("ysm:avatar") && SplitViews.TARGET.equals(target);
+			if (Probe.SPLIT || Probe.HOT) return adapter.equals("ysm:avatar") && SplitViews.TARGET.equals(target);
 			if (Probe.SHARED) return adapter.equals("ysm:avatar") && SharedAvatars.KEYS.contains(target);
 			if (Probe.AVATAR) return adapter.equals("ysm:avatar") && Probe.TARGET.equals(target);
 			if (Probe.COMBINED && adapter.equals("ysm:avatar")) return Combined.BODY.key().equals(target);
@@ -151,6 +173,12 @@ public final class Receipt {
 
 	public static int models() { return incoming.total.checked().models; }
 	static long avatarRevision() { return avatarRevision; }
+	static synchronized HotSwap.Traffic hotTraffic(String viewer) {
+		var ledger = viewer == null ? incoming : sent.getOrDefault(viewer, empty);
+		var total = ledger.total.checked();
+		if (total.references != 0 || total.models != ledger.x + ledger.y) throw new AssertionError("Unexpected hot swap traffic");
+		return new HotSwap.Traffic(ledger.x, ledger.y, total.clears);
+	}
 	static int references() { return incoming.total.checked().references; }
 	static boolean missed() { return missed; }
 	public static int clears() { return incoming.total.checked().clears; }

@@ -31,11 +31,12 @@ final class SplitAvatarCheck {
 		return 0;
 	}
 
-	static void drawn(Object mesh, ByteBuffer bones, int gpuPalette) {
+	static void drawn(Object mesh, ByteBuffer bones, Object inputs, int gpuPalette) {
 		var model = remote("remoteModel", C_ID);
 		if (model == null || field(model, "mesh") != mesh || field(model, "palette") != bones
+				|| (int) field(inputs, "baseTexture") != (int) field(model, "texture")
 				|| (int) field(field(model, "driver"), "palette") != gpuPalette || gpuPalette != 0 && !glIsBuffer(gpuPalette)) {
-			failure = "Submission did not use C's mesh and private pose";
+			failure = "Submission did not use C's mesh, texture and private pose";
 			return;
 		}
 		if (live == null) {
@@ -47,6 +48,7 @@ final class SplitAvatarCheck {
 		} else if (live.get() != model || palette != gpuPalette) {
 			failure = "Rebuilt C's model or pose without a new grant";
 		}
+		if (Probe.HOT) HotAvatarCheck.drawn(model, installs);
 	}
 
 	// AvatarCheck.closed also checks the GL texture and vertex buffer before their names can be reused.
@@ -57,13 +59,17 @@ final class SplitAvatarCheck {
 		closes++;
 		live = null;
 		palette = 0;
+		if (Probe.HOT) {
+			solid = translucent = 0;
+			resident = (long) field(others(), "resident");
+		}
 	}
 
-	private static Object others() {
+	static Object others() {
 		return field(field(field(null, "active"), "variants"), "others");
 	}
 
-	private static void checkUpload(String role, Object model) {
+	static void checkUpload(Object model, String expectedDigest, boolean mare, long applied) {
 		var others = others();
 		var entries = (Map<?, ?>) field(others, "entries");
 		var uploads = (Map<?, ?>) field(others, "uploads");
@@ -76,15 +82,21 @@ final class SplitAvatarCheck {
 		var shared = field(model, "shared");
 		var body = field(shared, "data");
 		resident = (long) field(others, "resident");
-		if (!asset.isAvatar() || !digest(role).equals(asset.digest()) || !TARGET.equals(update.target())
-				|| update.revision() != Receipt.avatarRevision() || update.base() != asset.palette()
+		if (!asset.isAvatar() || !expectedDigest.equals(asset.digest()) || !TARGET.equals(update.target())
+				|| update.revision() != applied || update.base() != asset.palette()
 				|| update.base().width() != 128 || update.base().height() != 64
 				|| uploads.get(asset.digest()) != shared || (int) field(shared, "references") != 1
 				|| resident != (long) field(shared, "staticBytes") + (long) field(shared, "poseBytes")
 				|| field(body, "mesh") != field(model, "mesh") || (int) field(body, "texture") != (int) field(model, "texture")
 				|| (int) field(body, "textureWidth") != 128 || (int) field(body, "textureHeight") != 64
-				|| (Probe.A.equals(role) ? solid != 1596 || translucent != 96 : solid != 864 || translucent != 0))
-			throw new AssertionError("Wrong avatar, geometry or material for " + role + " " + status());
+				|| (mare ? solid != 1596 || translucent != 96 : solid != 864 || translucent != 0))
+			throw new AssertionError("Wrong avatar, geometry or material " + status());
+	}
+
+	static boolean lifetime(int expectedInstalls, int expectedCloses) {
+		if (failure != null) throw new AssertionError(failure);
+		if (installs > expectedInstalls || closes > expectedCloses) throw new AssertionError("Unexpected model lifetime " + status());
+		return installs == expectedInstalls && closes == expectedCloses;
 	}
 
 	static boolean matches(Minecraft mc, String role, int phase) {
@@ -92,11 +104,9 @@ final class SplitAvatarCheck {
 		if (mc.options.getCameraType() != CameraType.FIRST_PERSON || ModList.get().isLoaded("tacz") || !ModList.get().isLoaded("ysm"))
 			throw new AssertionError("Expected first person and YSM only");
 		checkLocal();
-		if (failure != null) throw new AssertionError(failure);
 		boolean expected = active(role, phase);
 		var traffic = traffic(role, phase, false);
-		if (installs > traffic.models() || closes > traffic.clears()) throw new AssertionError("Unexpected model lifetime " + status());
-		if (installs < traffic.models() || closes < traffic.clears()) return false;
+		if (!lifetime(traffic.models(), traffic.clears())) return false;
 		if (Probe.C.equals(role)) {
 			released();
 			return splitFrame(phase == OFFLINE ? 1 : 3, phase == OFFLINE ? 2 : 0, false);
@@ -109,16 +119,20 @@ final class SplitAvatarCheck {
 		var model = remote("remoteModel", C_ID);
 		if (model == null || !(boolean) remote("remoteBodyDrawn", C_ID) || !(boolean) remote("remoteModelActive", C_ID)
 				|| (long) remote("remoteRevision", C_ID) != Receipt.avatarRevision()) return false;
-		checkUpload(role, model);
-		return remoteLive(model);
+		checkUpload(model, digest(role), Probe.A.equals(role), Receipt.avatarRevision());
+		return remoteLive(model, Receipt.avatarRevision());
 	}
 
 	static void released() {
+		released(Receipt.models());
+	}
+
+	static void released(int expectedInstalls) {
 		if (failure != null) throw new AssertionError(failure);
 		AvatarCheck.released();
 		var others = others();
 		resident = (long) field(others, "resident");
-		if (live != null || closes != installs || installs != Receipt.models() || resident != 0
+		if (live != null || closes != installs || installs != expectedInstalls || resident != 0
 				|| !((Map<?, ?>) field(others, "entries")).isEmpty() || !((Map<?, ?>) field(others, "uploads")).isEmpty()
 				|| remote("remoteModel", C_ID) != null || (long) remote("remoteRevision", C_ID) != 0)
 			throw new AssertionError("Retained unauthorized YSM state " + status());

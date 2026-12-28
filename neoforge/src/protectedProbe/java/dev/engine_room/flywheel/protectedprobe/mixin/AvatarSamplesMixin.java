@@ -22,6 +22,6 @@ abstract class AvatarSamplesMixin {
 	@Inject(method = "submit", at = @At("RETURN"))
 	private void protectedProbe$end(@Coerce Object mesh, ByteBuffer bones, @Coerce Object inputs, int gpuPalette,
 			CallbackInfoReturnable<Boolean> result) {
-		AvatarCheck.endDraw(result.getReturnValueZ(), mesh, bones, gpuPalette);
+		AvatarCheck.endDraw(result.getReturnValueZ(), mesh, bones, inputs, gpuPalette);
 	}
 }

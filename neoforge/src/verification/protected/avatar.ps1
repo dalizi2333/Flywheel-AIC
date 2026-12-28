@@ -8,6 +8,7 @@ param(
     [Parameter(Mandatory)][string] $PgBin,
     [switch] $SharedAvatars,
     [switch] $SplitViews,
+    [switch] $HotSwap,
     [string] $AvatarAsset,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )

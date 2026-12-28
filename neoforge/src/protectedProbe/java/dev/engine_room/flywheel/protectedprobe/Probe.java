@@ -21,8 +21,9 @@ final class Probe {
 	static final boolean AVATAR = has("avatar");
 	static final boolean SHARED = has("shared-avatars");
 	static final boolean SPLIT = has("split-views");
-	static final boolean THREE = SHARED || SPLIT;
-	static final int B_OFFLINE = SPLIT ? SplitViews.OFFLINE : SharedAvatars.OFFLINE;
+	static final boolean HOT = has("hot-swap");
+	static final boolean THREE = SHARED || SPLIT || HOT;
+	static final int B_OFFLINE = HOT ? -1 : SPLIT ? SplitViews.OFFLINE : SharedAvatars.OFFLINE;
 	static final boolean COMBINED = has("combined");
 	static final boolean OBSERVERS = TRANSFER && has("observers");
 	static final boolean CLUSTER = OBSERVERS && has("cluster");
@@ -38,15 +39,15 @@ final class Probe {
 	static final UUID ITEM = TRANSFER ? UUID.fromString(read("instance")) : null;
 	static final UUID SECOND = CLUSTER ? UUID.fromString(read("other")) : null;
 	static final Identifier OTHER = CLUSTER ? ItemSkinInstance.key(SECOND) : null;
-	static final String HASH_X = CLUSTER || MANY || COMBINED || SHARED || SPLIT ? read("hash-x") : "";
-	static final String HASH_Y = CLUSTER || COMBINED || SPLIT ? read("hash-y") : "";
+	static final String HASH_X = CLUSTER || MANY || COMBINED || THREE ? read("hash-x") : "";
+	static final String HASH_Y = CLUSTER || COMBINED || SPLIT || HOT ? read("hash-y") : "";
 	// Cluster grants to A. X in A's hand, Y in B's hand. Switch servers after phases 2 and 5.
 	static final int[] MASK = REALMS ? new int[]{3, 2, 3, 0, 1, 0, 3, 2} : new int[]{3, 2, 3, 1, 3, 2, 2, 3};
 	static final Identifier TARGET = AVATAR ? Identifier.parse("ysm:active") :
 			TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
 	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5;
 	static final int AWAY = 10, RETURN = 11, REJOIN = 12;
-	static final int LAST = SPLIT ? SplitViews.END : SHARED ? SharedAvatars.END : COMBINED ? Combined.RETURN : AVATAR ? 3 : REUSE ? 8 : BURST ? 5 : CLUSTER ? MASK.length - 1 : TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
+	static final int LAST = HOT ? HotSwap.END : SPLIT ? SplitViews.END : SHARED ? SharedAvatars.END : COMBINED ? Combined.RETURN : AVATAR ? 3 : REUSE ? 8 : BURST ? 5 : CLUSTER ? MASK.length - 1 : TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
 	// Cumulative server traffic to A. Stow, revoke and untrack clear the session.
 	// Disconnect releases locally. A fresh grant, tracking start or login installs once.
 	static final int[] REFERENCES = {0, 23, 23, 24, 24, 24, 24, 25, 26};

@@ -37,8 +37,10 @@ public final class AvatarCheck {
 	}
 
 	public static void vanilla(int id) {
-		if (Probe.SPLIT) {
-			vanilla |= SplitAvatarCheck.vanillaBit(id);
+		if (Probe.SPLIT || Probe.HOT) {
+			int bit = SplitAvatarCheck.vanillaBit(id);
+			if (Probe.HOT && bit == 4 && (vanilla & bit) == 0) HotAvatarCheck.vanillaFrame();
+			vanilla |= bit;
 			return;
 		}
 		if (Probe.SHARED) {
@@ -62,14 +64,14 @@ public final class AvatarCheck {
 		glBeginQuery(GL_SAMPLES_PASSED, query);
 	}
 
-	public static void endDraw(boolean success, Object mesh, ByteBuffer bones, int gpuPalette) {
+	public static void endDraw(boolean success, Object mesh, ByteBuffer bones, Object inputs, int gpuPalette) {
 		if (!Probe.AVATAR && !Probe.COMBINED) return;
 		try {
 			glEndQuery(GL_SAMPLES_PASSED);
 			if (success) {
 				int passed = glGetQueryObjecti(query, GL_QUERY_RESULT);
 				if (Probe.SHARED) SharedAvatarCheck.drawn(mesh, bones, gpuPalette, passed);
-				if (Probe.SPLIT) SplitAvatarCheck.drawn(mesh, bones, gpuPalette);
+				if (Probe.SPLIT || Probe.HOT) SplitAvatarCheck.drawn(mesh, bones, inputs, gpuPalette);
 				samples += passed;
 				draws++;
 			}
@@ -150,19 +152,20 @@ public final class AvatarCheck {
 		if (!(boolean) remote("remoteModelActive") || !(boolean) remote("remoteBodyDrawn")
 				|| (long) remote("remoteRevision") != Receipt.avatarRevision() || vanilla != 0 || draws != 1 || samples <= 0)
 			return false;
-		return remoteLive(remote("remoteModel"));
+		return remoteLive(remote("remoteModel"), Receipt.avatarRevision());
 	}
 
-	static boolean remoteLive(Object model) {
+	static boolean remoteLive(Object model, long applied) {
+		if (closeFailure != null) throw new AssertionError(closeFailure);
 		if (model == null || field(model, "leftArm") != null || field(model, "rightArm") != null)
 			throw new AssertionError("Expected a remote body without first-person arms");
 		if (texture == 0) {
-			if (Receipt.avatarRevision() <= revision) throw new AssertionError("Replayed remote revision");
-			revision = Receipt.avatarRevision();
+			if (applied <= revision) throw new AssertionError("Replayed remote revision");
+			revision = applied;
 			texture = (int) field(model, "texture");
 			buffers.add(buffer(model));
 		}
-		return live(model);
+		return live(model, applied);
 	}
 
 	static boolean matches(Minecraft mc, boolean expected) {
@@ -238,11 +241,11 @@ public final class AvatarCheck {
 			}
 			return false;
 		}
-		return live(model);
+		return live(model, Receipt.avatarRevision());
 	}
 
-	private static boolean live(Object model) {
-		if (revision != Receipt.avatarRevision() || texture != (int) field(model, "texture")
+	private static boolean live(Object model, long applied) {
+		if (revision != applied || texture != (int) field(model, "texture")
 				|| buffers.getFirst() != buffer(model) || !glIsTexture(texture)
 				|| buffers.stream().anyMatch(id -> !glIsBuffer(id)))
 			throw new AssertionError("Missing or replaced live avatar resource");
@@ -260,7 +263,7 @@ public final class AvatarCheck {
 			return;
 		}
 		if (!Probe.AVATAR && !Probe.COMBINED) return;
-		if (Probe.SPLIT) SplitAvatarCheck.closed(model);
+		if (Probe.SPLIT || Probe.HOT) SplitAvatarCheck.closed(model);
 		int id = (int) field(model, "texture");
 		boolean alive = glIsTexture(id);
 		var liveBuffers = buffers.stream().filter(handle -> glIsBuffer(handle)).toList();
@@ -269,6 +272,12 @@ public final class AvatarCheck {
 					+ " expectedTexture=" + texture + " actualTexture=" + id + " alive=" + alive + " buffers=" + liveBuffers;
 		}
 		closedRevision = revision;
+		if (Probe.HOT) {
+			// Direct replacement has no intervening clear or stable frame to reset these names.
+			texture = 0;
+			buffers.clear();
+			HotAvatarCheck.closed();
+		}
 	}
 
 	static void released() {
@@ -292,7 +301,7 @@ public final class AvatarCheck {
 	}
 
 	static String status() {
-		var current = Probe.SPLIT ? remote("remoteRevision", SplitViews.C_ID)
+		var current = Probe.SPLIT || Probe.HOT ? remote("remoteRevision", SplitViews.C_ID)
 				: Probe.COMBINED ? remote("remoteRevision") : state("sessionRevision");
 		return "Avatar[revision=" + current + ",closed=" + closedRevision + ",vanilla=" + vanilla + ",draws=" + draws
 				+ ",samples=" + samples + ",buffers=" + buffers.size() + "]";

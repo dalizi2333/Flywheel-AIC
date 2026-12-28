@@ -53,8 +53,8 @@ public final class ProtectedServer {
 	private long deniedOnly;
 
 	public ProtectedServer() {
-		if (SHARED || SPLIT) {
-			avatars = SPLIT ? new SplitViewServer() : new SharedAvatarServer();
+		if (THREE) {
+			avatars = HOT ? new HotSwapServer() : SPLIT ? new SplitViewServer() : new SharedAvatarServer();
 			avatars.install();
 			return;
 		}

@@ -24,7 +24,7 @@ import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
-/** Three-player probes share the same real connections, file barriers and B's full JVM restart. */
+/** Three-player probes share the same real connections and file barriers across reconnects. */
 abstract class AvatarProbeServer {
 	static final String ADAPTER = SkinAvatarUpdate.ADAPTER.toString();
 	final Map<Target, Resolved> latest = new HashMap<>();
@@ -92,7 +92,7 @@ abstract class AvatarProbeServer {
 	}
 
 	private void step(MinecraftServer server) throws Exception {
-		if (!SPLIT) Receipt.assertNotSent(B);
+		if (SHARED) Receipt.assertNotSent(B);
 		Receipt.assertNotSent(C);
 		var players = server.getPlayerList();
 		var first = players.getPlayer(A_ID);
@@ -119,8 +119,30 @@ abstract class AvatarProbeServer {
 			server.halt(false);
 			return;
 		}
-		if (a != first || c != third) throw new AssertionError("A or C changed connection");
 		int next = phase + 1;
+		if (HOT && next == HotSwap.REJOIN) {
+			if (b != second || c != third) throw new AssertionError("Other players changed during A's reconnect");
+			if (!has("leave" + phase)) {
+				verify();
+				mark("leave" + phase);
+			}
+			if (first == a) return;
+			if (first == null) {
+				if (!has("connect" + next)) {
+					transition(server, next);
+					mark("connect" + next);
+				}
+				return;
+			}
+			if (!has("connect" + next) || first.connection == a.connection)
+				throw new AssertionError("Missing fresh connection for A");
+			LogUtils.getLogger().info("HOT_REJOIN uuid={} before={} after={}", A_ID, a.getId(), first.getId());
+			a = first;
+			place(true);
+			advance();
+			return;
+		}
+		if (a != first || c != third) throw new AssertionError("A or C changed connection");
 		if (next == B_OFFLINE) {
 			if (!has("leave" + phase)) {
 				verify();
