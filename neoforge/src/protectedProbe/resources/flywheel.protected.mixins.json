@@ -8,6 +8,7 @@
     "MaterialPayloadMixin"
   ],
   "server": ["LookupMixin"],
+  "client": ["WorldSamplesMixin"],
   "injectors": {
     "defaultRequire": 1
   }

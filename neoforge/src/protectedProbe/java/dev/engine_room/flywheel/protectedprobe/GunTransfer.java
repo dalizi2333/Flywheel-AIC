@@ -33,10 +33,10 @@ final class GunTransfer {
 		ItemSkinInstance.mark(marked, ADAPTER, GEAR, instance);
 
 		// Face the midpoint from opposite ends of the same loaded, flat chunk.
-		int x = a.getBlockX(), z = (a.getBlockZ() & ~15) + 8;
+		int x = Probe.OBSERVERS ? (a.getBlockX() & ~15) + 8 : a.getBlockX();
+		int z = (a.getBlockZ() & ~15) + 8;
 		int y = a.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
-		a.connection.teleport(x + 0.5, y, z - 2.5, 0, 26);
-		b.connection.teleport(x + 0.5, y, z + 3.5, 180, 26);
+		face(a, b, x + 0.5, y, z - 2.5, Probe.OBSERVERS ? 7 : 26);
 		for (var player : new ServerPlayer[]{a,b}) {
 			player.setMainArm(HumanoidArm.RIGHT);
 			player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
@@ -49,6 +49,17 @@ final class GunTransfer {
 		sync(b, 0);
 		ownership(a, 0);
 		ownership(b, -1);
+	}
+
+	private static void face(ServerPlayer a, ServerPlayer b, double x, double y, double z, float pitch) {
+		a.connection.teleport(x, y, z, 0, pitch);
+		b.connection.teleport(x, y, z + 6, 180, pitch);
+		if (Probe.OBSERVERS) {
+			a.setYHeadRot(0);
+			a.setYBodyRot(0);
+			b.setYHeadRot(180);
+			b.setYBodyRot(180);
+		}
 	}
 
 	static void swap(ServerPlayer a) {
@@ -82,6 +93,7 @@ final class GunTransfer {
 		item.setNeverPickUp();
 		item.setDeltaMovement(0, 0, 0);
 		item.setPos((a.getX()+b.getX())/2, a.getY()+0.25, (a.getZ()+b.getZ())/2);
+		if (Probe.OBSERVERS) face(a, b, a.getX(), a.getY(), a.getZ(), 26);
 		dropped = item.getUUID();
 		check(item.getItem(), target);
 		sync(a, 0);
@@ -100,12 +112,30 @@ final class GunTransfer {
 		item.setNoPickUpDelay();
 		item.playerTouch(b);
 		if (!item.isRemoved()) throw new AssertionError("B did not consume the dropped entity");
+		// Resume the original six-block framing after pickup. Aim at the other player's hand.
+		if (Probe.OBSERVERS) face(a, b, a.getX(), a.getY(), a.getZ(), 7);
 		sync(b, 1);
 		ownership(a, -1);
 		ownership(b, 1);
 		if (a.getInventory().getSelectedSlot() != 0) throw new AssertionError("A changed slot during pickup");
 		LogUtils.getLogger().info("PROTECTED_GUN_PICKUP entity={} marker={} owner={}", dropped, target, b.getUUID());
 		dropped = null;
+	}
+
+	static void stow(ServerPlayer b) {
+		switchHand(b, 0);
+	}
+
+	static void show(ServerPlayer b) {
+		switchHand(b, 1);
+	}
+
+	private static void switchHand(ServerPlayer b, int slot) {
+		ownership(b, 1);
+		if (b.getInventory().getSelectedSlot() != 1 - slot) throw new AssertionError("Unexpected held slot for B");
+		sync(b, slot);
+		check(b.getMainHandItem(), slot == 1 ? target : null);
+		ownership(b, 1);
 	}
 
 	private static void sync(ServerPlayer player, int slot) {

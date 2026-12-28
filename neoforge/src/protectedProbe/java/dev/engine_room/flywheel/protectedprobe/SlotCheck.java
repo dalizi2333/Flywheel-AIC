@@ -39,19 +39,18 @@ final class SlotCheck {
 		var mc = Minecraft.getInstance();
 		if (mc.player == null || mc.level == null || mc.getOverlay() != null || mc.screen != null) return false;
 		boolean a = Probe.A.equals(role);
-		boolean installed = a && phase >= 1 && phase <= 3;
-		int selected = (a && phase == 3 || !a && phase == 5) ? 1 : 0;
+		boolean installed = a && Probe.active(phase);
+		boolean bHolding = phase >= 5 && phase != 6;
+		int selected = (a ? phase == 3 : bHolding) ? 1 : 0;
 		int plainSlot = a && phase <= 1 ? 1 : 0;
 		var inventory = mc.player.getInventory();
 		if (inventory.getSelectedSlot() != selected || !ItemStack.isSameItemSameComponents(
 				mc.player.getMainHandItem(), inventory.getItem(selected))) return false;
 		var plain = inventory.getItem(plainSlot);
-		if (!gear(plain) || !GEAR.equals(ItemSkins.displayKey(plain)) || ItemSkins.modelKey(plain) != null) return false;
-		var data = plain.get(DataComponents.CUSTOM_DATA);
-		if (data != null && data.contains(MARKER)) return false;
+		if (!ordinaryGun(plain)) return false;
 
 		var marked = inventory.getItem(1 - plainSlot);
-		boolean carried = a ? phase <= 3 : phase == 5;
+		boolean carried = a ? phase <= 3 : phase >= 5;
 		if (!carried && !marked.isEmpty()) return false;
 		if (phase >= 4) {
 			int dropped = 0;
@@ -65,6 +64,7 @@ final class SlotCheck {
 		}
 		var model = ItemSkins.model(instanceKey);
 		if (installed != (model != null) || installed != (ItemSkins.revision(instanceKey) > 0)) return false;
+		if (!installed) skinned = null; // A later grant creates a new binding.
 		var host = TimelessAPI.getGunDisplay(plain).orElse(null);
 		if (host == null) return false;
 		var base = resolve(mc, plain, plainSlot);
@@ -73,8 +73,17 @@ final class SlotCheck {
 		if (ordinary == null) ordinary = base;
 		if (!ordinary.equals(base)) throw new AssertionError("Ordinary GUI identity or icon changed on swap");
 
+		boolean observeHand = Probe.OBSERVERS && a && phase >= 5;
+		if (observeHand) {
+			var b = mc.level.players().stream().filter(player -> Probe.B.equals(player.getGameProfile().name()))
+					.findFirst().orElse(null);
+			if (b == null || b.isRemoved()) return false;
+			var held = b.getMainHandItem();
+			if (bHolding) marked = held;
+			else if (!ordinaryGun(held) || !base.equals(resolve(mc, held, 0))) return false;
+		}
 		int bytes = 0;
-		if (carried || phase == 4) {
+		if (carried || phase == 4 || observeHand && bHolding) {
 			if (!gear(marked) || !instanceKey.equals(ItemSkins.displayKey(marked))
 					|| !Objects.equals(ItemSkins.modelKey(marked), installed ? instanceKey : null)) return false;
 			bytes = verifyMarker(mc, marked, instanceKey);
@@ -89,8 +98,8 @@ final class SlotCheck {
 		}
 		if (logged != phase) {
 			logged = phase;
-			LogUtils.getLogger().info("SLOT_CHECK {} phase={} selected={} distinct={} ground={} markedStackBytes={}",
-					role, phase, selected, installed, phase == 4, bytes);
+			LogUtils.getLogger().info("SLOT_CHECK {} phase={} selected={} distinct={} ground={} markedStackBytes={} remote={}",
+					role, phase, selected, installed, phase == 4, bytes, observeHand ? bHolding ? "marked" : "plain" : "none");
 		}
 		return true;
 	}
@@ -98,6 +107,12 @@ final class SlotCheck {
 	private static boolean gear(ItemStack stack) {
 		return stack.getCount() == 1 && stack.getMaxStackSize() == 1
 				&& stack.getItem() instanceof IGun gun && GEAR.equals(gun.getGunId(stack));
+	}
+
+	private static boolean ordinaryGun(ItemStack stack) {
+		var data = stack.get(DataComponents.CUSTOM_DATA);
+		return gear(stack) && GEAR.equals(ItemSkins.displayKey(stack)) && ItemSkins.modelKey(stack) == null
+				&& (data == null || !data.contains(MARKER));
 	}
 
 	private static int verifyMarker(Minecraft mc, ItemStack stack, Identifier key) {

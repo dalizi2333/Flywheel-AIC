@@ -36,6 +36,16 @@ public final class ProtectedClient {
 		});
 	}
 
+	private int expectedModels() {
+		if (TRANSFER) return MODELS[phase];
+		return phase == 0 || phase == REVOKED_LOGIN ? 0 : 1;
+	}
+
+	private int expectedClears() {
+		if (TRANSFER) return CLEARS[phase];
+		return expectedModels() > 0 && !active(phase) ? 1 : 0;
+	}
+
 	private void step(Minecraft mc) throws IOException {
 		if (role == null) {
 			role = mc.getUser().getName();
@@ -56,7 +66,7 @@ public final class ProtectedClient {
 			if (restart || phase == LAST) {
 				// A hand mesh can be rebuilt during the disk scan. Capture the last live buffer.
 				if (restart && phase + 1 == GRANTED_LOGIN && !GunCheck.matches(true, true)) return;
-				if (first && (Receipt.models() != 1 || Receipt.clears() != (phase + 1 == GRANTED_LOGIN ? 0 : 1)))
+				if (first && (Receipt.models() != expectedModels() || Receipt.clears() != expectedClears()))
 					throw new AssertionError("A received a late packet before exit");
 				finished = true;
 				mc.disconnectWithProgressScreen();
@@ -73,15 +83,16 @@ public final class ProtectedClient {
 		}
 		if (first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
 		if (!has("phase" + phase)) return;
-		boolean installed = first && (TRANSFER ? phase >= 1 && phase <= 3 : phase == 1 || phase == 4 || phase == GRANTED_LOGIN);
-		boolean holding = installed && (!TRANSFER || phase != 2);
-		int models = first && (TRANSFER ? phase > 0 : phase != 0 && phase != REVOKED_LOGIN) ? 1 : 0;
-		int clears = models > 0 && !installed ? 1 : 0;
+		boolean installed = first && active(phase);
+		boolean holding = installed && (!TRANSFER || phase == 1 || phase == 3);
+		int models = first ? expectedModels() : 0;
+		int clears = first ? expectedClears() : 0;
 		if (Receipt.models() > models || Receipt.clears() > clears)
 			throw new AssertionError("Unexpected payload at " + role + " phase " + phase);
 		long now = System.nanoTime();
 		if (Receipt.models() != models || Receipt.clears() != clears || !GunCheck.matches(holding, installed) ||
-				(TRANSFER && !SlotCheck.matches(role, phase, TARGET))) {
+				(TRANSFER && !SlotCheck.matches(role, phase, TARGET)) ||
+				(OBSERVERS && !GunCheck.worldMatches(first, phase, installed))) {
 			frames = 0;
 			if (now - lastLog > TimeUnit.SECONDS.toNanos(5)) {
 				lastLog = now;

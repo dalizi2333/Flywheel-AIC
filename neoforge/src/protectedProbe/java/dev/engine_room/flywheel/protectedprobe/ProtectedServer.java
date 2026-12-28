@@ -33,14 +33,12 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 /** The fixture writes only SQL. Production polling, entitlement checks and delivery run unmodified. */
 @Mod(value = "flywheel_protected_probe", dist = Dist.DEDICATED_SERVER)
 public final class ProtectedServer {
-	private static final int[] MODELS = TRANSFER ? new int[]{0, 1, 1, 1, 1, 1} : new int[]{0, 1, 1, 1, 2, 3, 3};
-	private static final int[] CLEARS = TRANSFER ? new int[]{0, 0, 0, 0, 1, 1} : new int[]{0, 0, 1, 1, 1, 1, 2};
 	private static final UUID SUBJECT_A = id(A), SUBJECT_B = id(B);
 	private static long pages, pagesA, pagesB;
 	private static String allowed;
 	private static boolean invalid;
 	private ServerPlayer first, second;
-	private long baseline;
+	private long baseline, baselineA, baselineB;
 	private int phase = -1, size;
 	private String digest;
 	private boolean finished;
@@ -92,7 +90,9 @@ public final class ProtectedServer {
 
 	private void advance() {
 		synchronized (ProtectedServer.class) {
-			baseline = TRANSFER ? (phase + 1 == LAST ? pagesB : pagesA) : pages;
+			baseline = pages;
+			baselineA = pagesA;
+			baselineB = pagesB;
 		}
 		mark("phase" + ++phase);
 	}
@@ -187,6 +187,10 @@ public final class ProtectedServer {
 			case 3 -> GunTransfer.select(a);
 			case 4 -> GunTransfer.drop(a, b);
 			case 5 -> GunTransfer.pickup(a, b);
+			case 6 -> GunTransfer.stow(b);
+			case 7 -> GunTransfer.show(b);
+			case 8 -> authorize(false);
+			case 9 -> authorize(true);
 			default -> throw new AssertionError("Unknown transfer step");
 			}
 		} else if (next == REVOKED_LOGIN || next == GRANTED_LOGIN) {
@@ -209,12 +213,13 @@ public final class ProtectedServer {
 		synchronized (ProtectedServer.class) {
 			if (invalid) throw new AssertionError("Wrong binding or grant to B");
 			if (TRANSFER) {
-				// No carrier at phase 4. The last phase requires a fresh, denied lookup for B.
-				if (phase < 4 && (pagesA <= baseline || !(phase == 0 ? allowed == null : digest.equals(allowed))))
-					throw new AssertionError("Wrong carried-item lookup for A");
-				if (phase == LAST && pagesB <= baseline) throw new AssertionError("Missing B lookup after pickup");
+				boolean aVisible = OBSERVERS ? phase != 6 : phase < 4;
+				boolean bVisible = OBSERVERS ? phase != 2 : phase == LAST;
+				if (aVisible && (pagesA <= baselineA || !(active(phase) ? digest.equals(allowed) : allowed == null)))
+					throw new AssertionError("Wrong viewer lookup for A at " + phase);
+				if (bVisible && pagesB <= baselineB) throw new AssertionError("Missing B lookup at " + phase);
 			} else {
-				boolean granted = phase == 1 || phase == 4 || phase == GRANTED_LOGIN;
+				boolean granted = active(phase);
 				if (pages <= baseline || !(granted ? digest.equals(allowed) : allowed == null))
 					throw new AssertionError("Missing or incorrect registry page at phase " + phase);
 			}

@@ -5,26 +5,27 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import com.mojang.logging.LogUtils;
 
-import dev.engine_room.flywheel.api.skin.ItemSkinInstance;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
 import dev.engine_room.flywheel.api.skin.SkinRegistry.Target;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.entity.Entity;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
-/** Opt-in content or carried-instance bridge. All mutable session state belongs to the game server thread. */
+/** Opt-in content or viewer/instance bridge. All mutable session state belongs to the game server thread. */
 final class ServerSkinBindings {
 	private static final long LEASE = TimeUnit.SECONDS.toNanos(15);
 	private final Map<Target, Session> sessions = new HashMap<>();
@@ -32,7 +33,7 @@ final class ServerSkinBindings {
 	private final ArrayDeque<Runnable> deliveries = new ArrayDeque<>();
 	private final Identifier adapter;
 	private final Identifier content;
-	private final boolean instances;
+	private final ItemSkinViews instances;
 	// A dropped item can return to the same connection after its session entry was discarded.
 	private long wireRevision = 1;
 	private SkinRegistry registry;
@@ -41,7 +42,10 @@ final class ServerSkinBindings {
 	private int ticks;
 
 	private static final class Session {
-		final Object connection;
+		final ServerPlayer viewer;
+		final ServerGamePacketListenerImpl connection;
+		final ServerLevel level;
+		Entity source;
 		long sourceRevision;
 		final Identifier target;
 		long renewed;
@@ -49,17 +53,28 @@ final class ServerSkinBindings {
 
 		Session(ServerPlayer player, Identifier target) {
 			this.target = target;
+			viewer = player;
 			connection = player.connection;
+			level = player.level();
+		}
+
+		boolean current(ServerPlayer player) {
+			return player == viewer && player.connection == connection && player.level() == level;
 		}
 	}
 
 	private ServerSkinBindings() {
 		adapter = configuredId("FW_ADAPTER", 128);
 		content = configuredId("FW_TARGET", 192);
-		instances = switch (System.getenv().getOrDefault("FW_ITEM_INSTANCES", "false")) {
+		instances = flag("FW_ITEM_INSTANCES", false)
+				? new ItemSkinViews(adapter, content, flag("FW_ITEM_OBSERVERS", true)) : null;
+	}
+
+	private static boolean flag(String name, boolean fallback) {
+		return switch (System.getenv().getOrDefault(name, Boolean.toString(fallback))) {
 			case "true" -> true;
 			case "false" -> false;
-			default -> throw new IllegalArgumentException("Expected true or false for FW_ITEM_INSTANCES");
+			default -> throw new IllegalArgumentException("Expected true or false for " + name);
 		};
 	}
 
@@ -85,37 +100,28 @@ final class ServerSkinBindings {
 		bus.addListener(ServerStoppingEvent.class, event -> bridge.stop());
 	}
 
-	// Read only the authoritative inventory. Never accept a client request for a target or digest.
-	private Set<Identifier> targets(ServerPlayer player) {
-		if (!instances) return Set.of(content);
-		var found = new HashSet<Identifier>();
-		var duplicates = new HashSet<Identifier>();
-		var inventory = player.getInventory();
-		for (int i = 0; i < inventory.getContainerSize(); i++) {
-			var key = ItemSkinInstance.target(inventory.getItem(i), adapter, content);
-			if (key != null && !found.add(key)) duplicates.add(key);
-		}
-		found.removeAll(duplicates);
-		return found;
-	}
-
 	private void tick(MinecraftServer server) {
 		if (registry == null) return;
 		if (ticks++ % 20 == 0) {
 			var online = new HashSet<Target>();
+			var views = instances == null ? null : instances.scan(server);
 			boolean refill = pending.isEmpty() && !resolving && deliveries.isEmpty();
 			for (var player : server.getPlayerList().getPlayers()) {
 				// Both install and clear must be supported before issuing any lookup.
 				if (!NetworkRegistry.hasChannel(player.connection, SkinModelUpdate.TYPE.id()) ||
 						!NetworkRegistry.hasChannel(player.connection, SkinUpdate.TYPE.id())) continue;
-				for (var target : targets(player)) {
+				Map<Identifier, Entity> visible = views == null ? Map.of(content, player) : views.getOrDefault(player, Map.of());
+				for (var entry : visible.entrySet()) {
+					var target = entry.getKey();
 					var id = new Target(player.getUUID(), target.toString());
 					online.add(id);
 					var state = sessions.get(id);
-					if (state == null || state.connection != player.connection) {
+					if (state == null || !state.current(player)) {
+						if (state != null && state.connection == player.connection) clear(player, state);
 						state = new Session(player, target);
 						sessions.put(id, state);
 					}
+					state.source = entry.getValue();
 					if (!state.digest.isEmpty() && System.nanoTime() - state.renewed > LEASE) clear(player, state);
 					if (refill) pending.add(id);
 				}
@@ -158,7 +164,8 @@ final class ServerSkinBindings {
 				var id = entry.getKey();
 				var row = entry.getValue();
 				var state = snapshot.get(id);
-				if (sessions.get(id) != state || row.revision() < state.sourceRevision) continue;
+				if (sessions.get(id) != state || row.revision() < state.sourceRevision ||
+						!state.current(server.getPlayerList().getPlayer(id.subject()))) continue;
 				state.sourceRevision = row.revision();
 				state.renewed = now;
 				if (Objects.equals(state.digest, Objects.requireNonNullElse(row.digest(), ""))) continue;
@@ -170,10 +177,10 @@ final class ServerSkinBindings {
 
 	private void deliver(MinecraftServer server, Target id, Session state, SkinRegistry.Resolved row) {
 		var player = server.getPlayerList().getPlayer(row.subject());
-		if (player == null || player.connection != state.connection || sessions.get(id) != state) return;
+		if (!state.current(player) || sessions.get(id) != state) return;
 		// The item may have changed hands while the database page was in flight.
 		if (row.asset() == null || System.nanoTime() - state.renewed > LEASE ||
-				(instances && !targets(player).contains(state.target))) {
+				(instances != null && !instances.visible(player, state.source, state.target))) {
 			clear(player, state);
 			return;
 		}
@@ -194,6 +201,7 @@ final class ServerSkinBindings {
 		registry = null;
 		resolving = offline = false;
 		ticks = 0;
+		if (instances != null) instances.reset();
 		sessions.clear();
 		pending.clear();
 		deliveries.clear();

@@ -16,9 +16,19 @@ final class Probe {
 	static final String A = "ViewerA", B = "ViewerB";
 	static final Path DIR = Path.of(System.getProperty("flywheel.s2c.dir"));
 	static final boolean TRANSFER = has("instance");
+	static final boolean OBSERVERS = TRANSFER && has("observers");
 	static final UUID ITEM = TRANSFER ? instance() : null;
 	static final Identifier TARGET = TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
-	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5, LAST = TRANSFER ? 5 : 6;
+	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5, LAST = OBSERVERS ? 9 : TRANSFER ? 5 : 6;
+	// Cumulative A traffic. Observer phases 6/8 clear on stow/revoke, 7/9 reinstall.
+	static final int[] MODELS = OBSERVERS ? new int[]{0, 1, 1, 1, 1, 1, 1, 2, 2, 3}
+			: TRANSFER ? new int[]{0, 1, 1, 1, 1, 1} : new int[]{0, 1, 1, 1, 2, 3, 3};
+	static final int[] CLEARS = OBSERVERS ? new int[]{0, 0, 0, 0, 0, 0, 1, 1, 2, 2}
+			: TRANSFER ? new int[]{0, 0, 0, 0, 1, 1} : new int[]{0, 0, 1, 1, 1, 1, 2};
+
+	static boolean active(int phase) {
+		return TRANSFER ? MODELS[phase] > CLEARS[phase] : phase == 1 || phase == 4 || phase == GRANTED_LOGIN;
+	}
 
 	private static UUID instance() {
 		try {

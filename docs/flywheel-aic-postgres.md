@@ -19,6 +19,7 @@ Flywheel-AIC 是当前 Flywheel Fork。NeoForge 游戏服务端随世界启动�
 | FW_ADAPTER | `tacz:display` |
 | FW_TARGET | 游戏服使用宿主内容 ID，例如 `fwprobe:gear`。逐实例模式的管理终端使用实例目标 |
 | FW_ITEM_INSTANCES | 游戏服可设为 `true` 启用逐物品授权。默认 `false`，按内容 ID 下发 |
+| FW_ITEM_OBSERVERS | 仅逐物品模式生效，默认 `true`。按观察者查询地上和其他玩家手中的已标记物品。设为 `false` 限于持有者 |
 | FW_PG_INIT | 默认关闭。仅开发库可设为 true，使首次查询前自动建表，要求 DDL 权限。生产部署建议一次性执行 init |
 
 ## 管理工具
@@ -41,7 +42,7 @@ Linux 下 classpath 分隔符改为 `:`。源码中的管理工具在 `tools/ass
 
 - Java 服务使用 fw_asset、fw_entitlement、fw_binding 三张表。受信的服主凭据与渲染客户端分离。每台游戏服独立缓存。仅查询协商了安装和撤销通道的在线玩家。每轮结束后按 20 tick 的检查周期发起下一轮，空服不查数据库。
 - 每个游戏服务端在首个请求到达时延迟创建一个后台线程和一条连接。每页最多 128 个玩家与目标组合，最多取四种缺失资产，合为一条 SQL。按摘要复用最多 32 份模型。下载后复查绑定，游戏线程复核连接后每 tick 最多处理四项待发变化。客户端仍在帧边界切换资源。
-- 数据库失联时丢弃失效连接，下一轮重新连接。约 15 秒未续期则在下一次检查回退，低 TPS 或积压会影响时效。已下发数据无法强制回收。每次配置一组适配器和宿主内容 ID。默认同款物品共用外观，逐实例模式可单独授权。没有实现物品的旁观者独立授权、资产防提取、任意骨架或 PBR 通道。
+- 数据库失联时丢弃失效连接，下一轮重新连接。约 15 秒未续期则在下一次检查回退，低 TPS 或积压会影响时效。已下发数据无法强制回收。每次配置一组适配器和宿主内容 ID。默认同款物品共用外观，逐实例模式可单独授权。资产防提取、任意骨架和 PBR 通道尚未实现。
 - 已在本地 PostgreSQL 17.12 上测试 NeoForge 内置服和双客户端专服。实际云数据库、证书链和多人负载压测仍待验证。单连接串行查询会累积云数据库网络延迟，规模部署前应测跨区往返和一轮刷新时间。
 
 ## 同款枪的逐实例授权
@@ -56,13 +57,14 @@ Identifier target = ItemSkinInstance.key(instance);
 
 [ItemSkinInstance](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/ItemSkinInstance.java) 把适配器、宿主内容 ID 和随机 UUID 写入物品的 `minecraft:custom_data`。其他玩家可以读到这三项。标记不包含模型、图标、摘要、玩家身份或任何授权凭证。发放系统应记录返回的 `target`，新建独立物品时重新分配 UUID，直接复制整栈会连标记一起复制。
 
-- **游戏服** 保持 `FW_TARGET` 为宿主内容 ID。每 20 tick 扫描玩家物品栏，仅向数据库查询匹配的已标记实例。一个玩家持有多个相同标记时暂停该标记的绑定。模型发送前再次检查连接与持有情况。物品离开背包后，下一轮检查清除会话外观，数据库授权保留。
+- **游戏服** 保持 `FW_TARGET` 为宿主内容 ID。[可见实例收集](../neoforge/src/main/java/dev/engine_room/flywheel/impl/ItemSkinViews.java)每 20 tick 合并本人背包、正在跟踪的掉落物及其他玩家公开的主副手。观察范围以服务端实体跟踪为准，不要求在镜头内或无遮挡。其他玩家收进背包的物品不再公开。同一视野有重复标记时暂停该目标。
+- **授权** [服务端桥接](../neoforge/src/main/java/dev/engine_room/flywheel/impl/ServerSkinBindings.java)始终使用观察者 UUID 和实例 ID。物品从本人手里移到地上再到他人手中，连续可见且摘要未变时复用原会话。失去可见性在下一轮检查时清除，数据库授权保留。异步下发前再核对连接、维度、来源实体、实际标记和跟踪关系。其他玩家拾取不会继承授权。
 - **管理终端** 把自己的 `FW_TARGET` 设为上面返回的 `flywheel:instance/<uuid>`，按原有 `Manage.java` 命令向指定玩家授权。实例绑定精确到玩家和物品，`fw_entitlement` 仍按玩家和模型摘要共享。现有 `revoke` 会同时撤销该玩家使用同一摘要的其他绑定。
-- **客户端** 按实例选择手部网格、材质和快捷栏图标。匹配标记但没有授权时使用基础枪。未标记物品沿用内容 ID 查找。每连接仍有 16 个不同目标的接纳上限，撤销保留版本记录。当前桥接配置一次服务一种宿主，尚未覆盖箱子、跨服、防复制或地面模型换肤。
+- **客户端** 按实例选择手部和世界网格、材质及快捷栏图标。匹配标记但没有授权时使用基础枪。未标记物品沿用内容 ID 查找。每连接仍有 16 个不同目标的接纳上限，撤销保留版本记录。当前桥接配置一次服务一种宿主，尚未覆盖箱子、跨服或防复制。
 
 ### 专服转手测试
 
-在下方复测命令的 `run.ps1` 参数中增加 `-Instances`。使用同一个 Mare-io 样本、两套独立客户端和新建的回环 PostgreSQL 库。A 的热栏里有两把同款枪，只有一把带标记。数据库中 A、B 的绑定指向相同的实例及摘要，只有 A 获得授权。丢枪时不改数据库。
+在下方复测命令的 `run.ps1` 参数中仅增加 `-Instances`，脚本会显式设置 `FW_ITEM_OBSERVERS=false`，复测仅持有者模式。使用同一个 Mare-io 样本、两套独立客户端和新建的回环 PostgreSQL 库。A 的热栏里有两把同款枪，只有一把带标记。数据库中 A、B 的绑定指向相同的实例及摘要，只有 A 获得授权。丢枪时不改数据库。
 
 | 阶段 | A 的第一人称绘制 | B 的第一人称绘制 | 新增的会话消息 |
 |---|---|---|---|
@@ -75,7 +77,26 @@ Identifier target = ItemSkinInstance.key(instance);
 
 [专服操作](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/GunTransfer.java)经过实际的物品抛出事件和 `ItemEntity.playerTouch`。为确保能观察到地面阶段，测试将掉落物放在两人中间并暂缓拾取，再让 B 接触该实体。掉落和拾取记录核对实体 UUID 与实例 ID。[客户端检查](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/SlotCheck.java)核对两把枪的图集身份、GUI 图标提交和选中槽。地面及拾取阶段重新编码的完整物品栈均为 217 字节，这个数字不含游戏网络包头。
 
-A 的替换网格只上传一次，失去持有权后释放。B 拾取后必须有一次新的数据库查询命中该绑定且没有授权。专服向 B 提交及 B 客户端解码的模型、材质和清除包均为 0。两端合计 16 次目录扫描和两份 JVM 写入记录检查通过。该测试覆盖掉落实体的同步与归属，未验证地面物品的渲染像素。
+A 的第一人称替换网格只上传一次，失去持有权后由下一轮检查清除。B 拾取后必须有一次新的数据库查询命中该绑定且没有授权。专服向 B 提交及 B 客户端解码的模型、材质和清除包均为 0。两端合计 16 次目录扫描和两份 JVM 写入记录检查通过。该测试覆盖掉落实体的同步与归属，未验证地面物品的渲染像素。
+
+### 地面与第三人称验收
+
+在下方命令的 `run.ps1` 参数中增加 `-Instances -Observers`。使用[配套 TaCZ](https://github.com/dalizi2333/TaCZ_Renovated/blob/c6d1a464c678ee1f2c38cf51dbcce0c673599406/docs/records/FLYWHEEL_WORLD_26_1_2.md) 的默认世界 GPU 渲染，在平坦世界中让两人相距六格对视。两端均使用同款基础枪，未预装 Mare-io。前四个阶段沿用转手测试的初始、授权 A、交换热栏和选中第二格步骤。之后加入以下检查。
+
+| 阶段 | A 看到的目标 | B 看到的目标 | A 新增的会话消息 |
+|---|---|---|---|
+| 4 · A 丢出 | 地面 Mare-io，5,784 顶点 | 地面基础枪，264 顶点 | 无 |
+| 5 · B 拾取并选中 | B 主手 Mare-io，5,784 顶点 | 自己主手基础枪，264 顶点 | 无 |
+| 6 · B 换回普通枪 | B 主手普通枪，264 顶点 | 标记枪留在背包，仍用基础图标 | 清除一次 |
+| 7 · B 再次选中标记枪 | B 主手 Mare-io，5,784 顶点 | 基础枪，264 顶点 | 模型一份 |
+| 8 · 撤销 A 的授权 | B 主手基础枪，264 顶点 | 基础枪，264 顶点 | 清除一次 |
+| 9 · 恢复 A 的授权 | B 主手 Mare-io，5,784 顶点 | 基础枪，264 顶点 | 模型一份 |
+
+[绘制检查](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/GunCheck.java)按当前帧、物品实例和绘制上下文检查。每阶段要求连续满足条件至少 12 帧且至少两秒。落地时同时核对另一名玩家手里的未标记枪仍为 264 顶点。阶段 1 到 5，A 只收到一份 62,986 字节模型，手部和世界各上传一次替换网格。阶段 6、8 以及最终退出时检查先前借用的手部及世界顶点缓冲、两张 GPU 纹理和 CPU 图像均已关闭。全部十阶段 A 共收到 188,958 字节模型和两次清除。B 的服务端发送、客户端解码和替换网格上传均为零。两端共 24 次目录检查未找到样本，两份 JFR 均核对到十个已知回执，未发现皮肤接口直接写文件。两端按脚本同时退出时服务端记录了 `Connection reset`，客户端均已完成资源释放，三个游戏 JVM 的退出码均为 0。
+
+[测试用 OpenGL 查询](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/mixin/WorldSamplesMixin.java)包围实际的索引绘制，要求稳定帧中世界枪械的 `GL_SAMPLES_PASSED` 大于零。在一次验收帧中，落地枪在 A、B 端各有 5,094 和 3,603 个采样通过深度测试。B 拾取后，A 视角下 B 右手的 Mare-io 有 2,961 个采样通过。采样数随角度和动画变化，无法据此判断最终画面逐像素一致或估算渲染性能。探针只读取计数，未保存画面。
+
+范围限于正常主画面的近距离 TaCZ 同骨架受光裁切网格。需要启用 `MeshGpuBaking`、`MeshGpuWorld` 和 Flywheel 合批。TaCZ 沿用主手判定，此处实测右主手。镜内二次渲染、光影、半透明、展示框及 GPU 路径拒绝的提交仍走宿主回退。该测试不证明所有距离、视角和光影组合都能换网格。
 
 ## 专服双客户端验收
 
@@ -101,7 +122,7 @@ A 的替换网格只上传一次，失去持有权后释放。B 拾取后必须�
 
 ### 如何复测
 
-Windows 下使用 PowerShell 7.4 或更新版本、JDK 25、Node.js 22.2 或更新版本、PostgreSQL 17 的本地二进制文件和可用的图形桌面。先构建 [TaCZ 26.1.2 Fork](https://github.com/dalizi2333/TaCZ_Renovated/commit/eec42aa258ac6780ca432e714f5d010023ab7ac7) 的模组 JAR。以下命令假设两个仓库位于同一父目录。指定实际 JAR 和 PostgreSQL 的 bin 目录。不要设置已有的游戏服数据库连接变量。
+Windows 下使用 PowerShell 7.4 或更新版本、JDK 25、Node.js 22.2 或更新版本、PostgreSQL 17 的本地二进制文件和可用的图形桌面。先构建 [TaCZ 26.1.2 Fork](https://github.com/dalizi2333/TaCZ_Renovated/commit/c6d1a464c678ee1f2c38cf51dbcce0c673599406) 的模组 JAR。以下命令假设两个仓库位于同一父目录。指定实际 JAR 和 PostgreSQL 的 bin 目录。不要设置已有的游戏服数据库连接变量。
 
 ```powershell
 node ../TaCZ_Renovated/src/probe/make-gear.mjs 1 build/fixture

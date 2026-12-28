@@ -7,9 +7,11 @@ param(
     [Parameter(Mandatory)][string] $HostPack,
     [Parameter(Mandatory)][string] $PgBin,
     [switch] $Instances,
+    [switch] $Observers,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
+if ($Observers -and !$Instances) { throw '-Observers requires -Instances' }
 $TaCZJar = (Resolve-Path -LiteralPath $TaCZJar).Path
 $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
 $HostPack = (Resolve-Path -LiteralPath $HostPack).Path
@@ -52,7 +54,9 @@ $vars = @{
     FW_REALM="probe_$test"; FW_ADAPTER='tacz:display'; FW_TARGET='fwprobe:gear'
 }
 $vars.FW_ITEM_INSTANCES = $Instances.IsPresent.ToString().ToLowerInvariant()
-$lastPhase = if ($Instances) { 5 } else { 6 }
+$vars.FW_ITEM_OBSERVERS = $Observers.IsPresent.ToString().ToLowerInvariant()
+if ($Observers) { $null = New-Item "$base/observers" -ItemType File }
+$lastPhase = if ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
 if ($Instances) {
     [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
 }
@@ -106,7 +110,8 @@ try {
         }
         Wait-ProbeFiles @("ViewerA.ack$phase","ViewerB.ack$phase")
         foreach ($role in 'ViewerA','ViewerB') {
-            $expected = if ($role -eq 'ViewerA' -and $phase -ne 0 -and ($Instances -or $phase -ne 3)) { "$length $digest" } else { '0 none' }
+            $count = if ($Observers -and $phase -eq 9) { 3 } elseif ($Observers -and $phase -ge 7) { 2 } else { 1 }
+            $expected = if ($role -eq 'ViewerA' -and $phase -ne 0 -and ($Instances -or $phase -ne 3)) { "$($count * $length) $digest" } else { '0 none' }
             $actual = Get-Content -Raw -LiteralPath "$base/$role.receipt$phase"
             if ($actual -cne $expected) { throw "Wrong asset receipt for $role at phase $phase" }
         }

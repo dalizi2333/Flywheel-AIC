@@ -19,7 +19,8 @@ class WriteAudit {
 		String role = file.getFileName().toString().replace(".jfr", "");
 		if (!role.equals("ViewerA") && !role.equals("ViewerB")) throw new AssertionError("Unknown client");
 		var expected = new HashSet<String>();
-		for (int phase = 0; phase <= 5; phase++) expected.add(role + ".receipt" + phase);
+		int last = java.nio.file.Files.isRegularFile(file.getParent().getParent().resolve("observers")) ? 9 : 5;
+		for (int phase = 0; phase <= last; phase++) expected.add(role + ".receipt" + phase);
 		return expected;
 	}
 
@@ -36,7 +37,7 @@ class WriteAudit {
 				writes++;
 				var path = event.getString("path");
 				paths.add(path);
-				if (path != null && path.matches(".*Viewer[AB]\\.receipt[0-6]")) receipts.add(Path.of(path).getFileName().toString());
+				if (path != null && path.matches(".*Viewer[AB]\\.receipt[0-9]")) receipts.add(Path.of(path).getFileName().toString());
 				var trace = event.getStackTrace();
 				if (trace == null) throw new AssertionError("Missing FileWrite stack");
 				for (var frame : trace.getFrames()) {

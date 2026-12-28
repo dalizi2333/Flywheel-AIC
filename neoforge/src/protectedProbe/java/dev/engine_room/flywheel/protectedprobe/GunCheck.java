@@ -1,5 +1,8 @@
 package dev.engine_room.flywheel.protectedprobe;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.textures.GpuTexture;
@@ -13,11 +16,12 @@ import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemDisplayContext;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
-/** Test-only observation of completed TaCZ hand draws. Never saves or owns the borrowed resources. */
-final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
+/** Test-only observation of completed TaCZ hand and world draws. Never saves or owns the borrowed resources. */
+public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	private static final GunCheck INSTANCE = new GunCheck();
 	private static final Identifier GEAR = Identifier.fromNamespaceAndPath("fwprobe", "gear");
 	private static final int ORIGINAL = 264, MARE = 5784;
@@ -25,18 +29,33 @@ final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	private static boolean batched;
 	private static GpuBuffer vbo;
 	private static Image base, icon;
+	private static final List<GpuBuffer> worldBuffers = new ArrayList<>();
+	private static int ground, remote, plain, worldUploads, totalWorldUploads;
+
+	private static int lastSamples, groundSamples, remoteSamples;
+
+	public static boolean measureWorld() {
+		return Probe.OBSERVERS;
+	}
+
+	public static void samples(int count) {
+		lastSamples = count;
+	}
 
 	static void install() {
 		// Loading the renderer registers its pipelines. Keep that step on the client thread.
 		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> {
 			if (PolyMeshGpuRenderer.observer == null) PolyMeshGpuRenderer.observer = INSTANCE;
 			draws = vertices = uploads = 0;
+			ground = remote = plain = worldUploads = 0;
+			lastSamples = groundSamples = remoteSamples = 0;
 			batched = false;
 		});
 	}
 
 	@Override
 	public void drawn(boolean flywheel, int count) {
+		lastSamples = 0;
 		draws++;
 		batched = flywheel;
 		vertices = count;
@@ -46,6 +65,45 @@ final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	public void uploaded(boolean flywheel, int count) {
 		uploads++;
 		if (flywheel && count == MARE) mareUploads++;
+	}
+
+	@Override
+	public void worldUploaded(Identifier key, GpuBuffer buffer, int count) {
+		if (!Probe.TARGET.equals(key) || count != MARE || buffer.isClosed())
+			throw new AssertionError("Unexpected world mesh upload");
+		worldBuffers.add(buffer);
+		worldUploads++;
+		totalWorldUploads++;
+	}
+
+	@Override
+	public void worldDrawn(ItemDisplayContext context, Identifier key, boolean replacement, int count) {
+		if (!Probe.OBSERVERS) return;
+		int samples = lastSamples;
+		lastSamples = 0;
+		if (count != (replacement ? MARE : ORIGINAL) || replacement && !Probe.TARGET.equals(key))
+			throw new AssertionError("Wrong world mesh for " + context + " " + key + " vertices=" + count);
+		if (Probe.TARGET.equals(key)) {
+			if (context == ItemDisplayContext.GROUND) {
+				ground += count;
+				groundSamples += samples;
+			} else if (context == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND) {
+				remote += count;
+				remoteSamples += samples;
+			} else throw new AssertionError("Unexpected instance context " + context);
+		} else if (GEAR.equals(key) && context == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND) {
+			plain += count;
+			remoteSamples += samples;
+		}
+	}
+
+	static boolean worldMatches(boolean first, int phase, boolean installed) {
+		boolean heldByOther = first ? phase >= 5 && phase != 6 : phase == 0 || phase == 1 || phase == 3;
+		int expected = installed ? MARE : ORIGINAL;
+		if (remoteSamples <= 0 || phase == 4 && groundSamples <= 0) return false;
+		if (worldUploads != 0 || ground != (phase == 4 ? expected : 0) || remote != (heldByOther ? expected : 0)
+				|| plain != (heldByOther ? 0 : ORIGINAL)) return false;
+		return ground != MARE && remote != MARE || worldBuffers.stream().anyMatch(buffer -> !buffer.isClosed());
 	}
 
 	static boolean matches(boolean protectedGun, boolean installed) {
@@ -63,19 +121,21 @@ final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (!installed) return model == null && ItemSkins.revision(Probe.TARGET) == 0 && uploads == 0;
 		if (model == null || ItemSkins.revision(Probe.TARGET) <= 0 || model.asset.vertexCount() != MARE) return false;
 
-		if (vbo == null || checkedUploads != mareUploads) {
-			if (vbo != null && !vbo.isClosed()) throw new AssertionError("Old replacement VBO still open");
+		if (base == null || checkedUploads != mareUploads) {
 			var next = image(model.texture, model.asset.palette());
 			var nextIcon = image(model.texture.withSuffix("_icon"), model.asset.icon());
 			if (base != null && next.gpu != base.gpu) base.assertClosed();
 			if (icon != null && nextIcon.gpu != icon.gpu) icon.assertClosed();
 			base = next;
 			icon = nextIcon;
+		}
+		if (checkedUploads != mareUploads) {
+			if (vbo != null && !vbo.isClosed()) throw new AssertionError("Old replacement VBO still open");
 			vbo = uploadedBuffer(model);
 			checkedUploads = mareUploads;
 		}
 		// A cold upload is allowed. Only count subsequent frames as stable.
-		return uploads == 0 && checkedUploads > 0 && !vbo.isClosed() && base.open() && icon.open();
+		return uploads == 0 && (!protectedGun || vbo != null && !vbo.isClosed()) && base.open() && icon.open();
 	}
 
 	// TaCZ exposes the material and its asset, but not the uploaded VBO. A test-only read
@@ -114,18 +174,21 @@ final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	}
 
 	static void neverMounted() {
-		if (mareUploads != 0) throw new AssertionError("Unauthorized display mesh uploaded");
+		if (mareUploads != 0 || totalWorldUploads != 0) throw new AssertionError("Unauthorized display mesh uploaded");
 		released();
 	}
 
 	static void released() {
 		if (ItemSkins.model(Probe.TARGET) != null || ItemSkins.revision(Probe.TARGET) != 0)
 			throw new AssertionError("TaCZ skin binding still installed");
-		if (vbo != null) {
-			if (!vbo.isClosed()) throw new AssertionError("Session VBO still open");
+		if (vbo != null && !vbo.isClosed()) throw new AssertionError("Session hand VBO still open");
+		vbo = null;
+		for (var buffer : worldBuffers)
+			if (!buffer.isClosed()) throw new AssertionError("Session world VBO still open");
+		worldBuffers.clear();
+		if (base != null) {
 			base.assertClosed();
 			icon.assertClosed();
-			vbo = null;
 			base = icon = null;
 		}
 	}
@@ -133,6 +196,8 @@ final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	static String status() {
 		return "TaCZ[draws=" + draws + ",batched=" + batched + ",vertices=" + vertices + ",uploads=" + uploads
 				+ ",mareUploads=" + mareUploads + ",revision=" + ItemSkins.revision(Probe.TARGET)
+				+ ",ground=" + ground + ",remote=" + remote + ",plain=" + plain + ",worldUploads=" + totalWorldUploads
+				+ ",groundSamples=" + groundSamples + ",remoteSamples=" + remoteSamples
 				+ ",vbo=" + (vbo == null ? "none" : vbo.isClosed() ? "closed" : "open") + "]";
 	}
 }
