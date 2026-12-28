@@ -19,6 +19,8 @@ import net.minecraft.server.MinecraftServer;
 
 /** Change only A's decision for C. No explicit clear is issued between two authorized models. */
 final class HotSwapServer extends TwoModelServer {
+	private static final String REVOKE = "DELETE FROM fw_entitlement WHERE realm=? AND subject=? AND digest=?";
+
 	@Override
 	void transition(MinecraftServer server, int next) throws SQLException {
 		var realm = SkinDatabase.realm();
@@ -30,8 +32,12 @@ final class HotSwapServer extends TwoModelServer {
 				change(db, GRANT, realm, A_ID, HASH_Y);
 				change(db, GRANT, realm, B_ID, HASH_Y);
 			}
-			case 7, 12 -> change(db, "DELETE FROM fw_entitlement WHERE realm=? AND subject=? AND digest=?",
-					realm, A_ID, next == 7 ? HASH_Y : HASH_X);
+			case 4, 5 -> {
+				// Invalidate X in the very transaction selecting Y. Restore both the grant and binding together.
+				change(db, next == 4 ? REVOKE : GRANT, realm, A_ID, HASH_X);
+				bind(db, A_ID, HotSwap.digest(HotSwap.selected(A, next)));
+			}
+			case 7, 12 -> change(db, REVOKE, realm, A_ID, next == 7 ? HASH_Y : HASH_X);
 			case 8 -> change(db, GRANT, realm, A_ID, HASH_Y);
 			default -> bind(db, A_ID, HotSwap.digest(HotSwap.selected(A, next)));
 			}
@@ -61,6 +67,7 @@ final class HotSwapServer extends TwoModelServer {
 		}
 		for (String role : List.of(A, B, C)) {
 			var traffic = HotSwap.traffic(role, phase);
+			Receipt.verifySwaps(role, phase, true);
 			if (!traffic.equals(Receipt.hotTraffic(role)) || Receipt.sentBytes(role) != traffic.bytes(xBytes, yBytes))
 				throw new AssertionError("Unexpected traffic at " + phase + " for " + role + ": " + Receipt.hotTraffic(role));
 		}
@@ -69,8 +76,8 @@ final class HotSwapServer extends TwoModelServer {
 
 	@Override
 	void report() {
-		LogUtils.getLogger().info("HOT_SERVER_PASS A models={} bytes={} clears={} B models={} bytes={} clears={} C=0",
-				Receipt.sentModels(A), Receipt.sentBytes(A), Receipt.sentClears(A),
+		LogUtils.getLogger().info("HOT_SERVER_PASS A models={} bytes={} clears={} swaps={} B models={} bytes={} clears={} C=0",
+				Receipt.sentModels(A), Receipt.sentBytes(A), Receipt.sentClears(A), Receipt.verifySwaps(A, phase, true),
 				Receipt.sentModels(B), Receipt.sentBytes(B), Receipt.sentClears(B));
 	}
 }

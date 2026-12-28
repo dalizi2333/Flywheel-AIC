@@ -7,6 +7,7 @@ import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRejection;
 import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarReady;
+import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarSwap;
 import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,6 +30,7 @@ public final class SkinTransport {
 				if (bridge != null && ctx.player() instanceof ServerPlayer player) bridge.avatarReady(player, false);
 			});
 			channel.playToClient(SkinRemoteAvatarUpdate.TYPE, SkinRemoteAvatarUpdate.CODEC);
+			channel.playToClient(SkinRemoteAvatarSwap.TYPE, SkinRemoteAvatarSwap.CODEC);
 			channel.playToServer(SkinRemoteAvatarReady.TYPE, SkinRemoteAvatarReady.CODEC, (receipt, ctx) -> {
 				if (bridge != null && ctx.player() instanceof ServerPlayer player) bridge.avatarReady(player, true);
 			});

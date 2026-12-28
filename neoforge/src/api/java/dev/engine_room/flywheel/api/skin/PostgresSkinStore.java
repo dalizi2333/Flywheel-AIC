@@ -44,27 +44,32 @@ final class PostgresSkinStore implements AutoCloseable {
 	CompletableFuture<SkinRegistry.Row[]> lookup(SkinRegistry.Query query) {
 		return read(db -> {
 			try (var statement = db.prepareStatement("""
-					SELECT ids.id, ids.target, coalesce(b.revision,0), e.digest
-					FROM unnest(?::uuid[], ?::text[]) AS ids(id,target)
+					SELECT ids.id, ids.target, coalesce(b.revision,0), e.digest,
+					    CASE WHEN e.digest <> ids.previous_digest THEN (
+					        SELECT prior.digest FROM fw_entitlement prior
+					        WHERE prior.realm=e.realm AND prior.subject=ids.id AND prior.digest=ids.previous_digest
+					    ) END
+					FROM unnest(?::uuid[], ?::text[], ?::text[]) AS ids(id,target,previous_digest)
 					LEFT JOIN LATERAL (
 					    SELECT revision,digest FROM fw_binding
 					    WHERE realm=? AND subject=ids.id AND adapter=? AND target=ids.target LIMIT 1
 					) b ON true
 					LEFT JOIN LATERAL (
-					    SELECT digest FROM fw_entitlement
+					    SELECT realm,digest FROM fw_entitlement
 					    WHERE realm=? AND subject=ids.id AND digest=b.digest LIMIT 1
 					) e ON true
 					""")) {
 				statement.setArray(1, db.createArrayOf("uuid", query.keys().stream().map(SkinRegistry.Target::subject).toArray()));
 				statement.setArray(2, db.createArrayOf("text", query.keys().stream().map(SkinRegistry.Target::target).toArray()));
-				statement.setString(3, realm);
-				statement.setString(4, query.adapter());
-				statement.setString(5, realm);
+				statement.setArray(3, db.createArrayOf("text", query.keys().stream().map(query::previous).toArray()));
+				statement.setString(4, realm);
+				statement.setString(5, query.adapter());
+				statement.setString(6, realm);
 				var rows = new ArrayList<SkinRegistry.Row>();
 				try (var result = statement.executeQuery()) {
 					while (result.next()) {
 						var key = new SkinRegistry.Target(result.getObject(1, UUID.class), result.getString(2));
-						rows.add(new SkinRegistry.Row(key, result.getLong(3), result.getString(4)));
+						rows.add(new SkinRegistry.Row(key, result.getLong(3), result.getString(4), result.getString(5)));
 					}
 				}
 				return rows.toArray(SkinRegistry.Row[]::new);

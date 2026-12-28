@@ -35,15 +35,26 @@ public final class ClientSkins {
 	}
 
 	/** Supports player UUID targets as well as the local avatar. */
-	public interface RemoteAvatarReceiver extends AvatarReceiver {}
+	public interface RemoteAvatarReceiver extends AvatarReceiver {
+		/**
+		 * Both looks are authorized. Only an already visible matching revision may bridge the swap,
+		 * for at most three frames and never past the given System.nanoTime deadline.
+		 * Clear, disconnect and newer deliveries override this permission.
+		 */
+		default void swapModel(SkinUpdate update, SkinAsset asset, long previousRevision, long deadline) {
+			replaceModel(update, asset);
+		}
+	}
 
 	private record Key(Identifier adapter, Identifier target) {}
 	private static final Map<Identifier, Receiver> RECEIVERS = new HashMap<>();
-	private record Delivery(SkinUpdate material, SkinAsset asset) {}
+	private record Delivery(SkinUpdate material, SkinAsset asset, long previousRevision, long deadline) {}
 	// Four registry pages of metadata. Payload bytes cap large images independently.
 	private static final RevisionQueue<Key, Delivery> INBOX = new RevisionQueue<>(4 * SkinRegistry.PAGE, 16L << 20, Delivery::asset);
 	private static final SkinResidency<Key> ACTIVE = new SkinResidency<>(64L << 20);
 	private static final Map<Key, SkinUpdate> RELEASES = new HashMap<>();
+	// If a replacement misses the next frame's install budget, still retire the old avatar.
+	private static final Map<Key, SkinUpdate> REPLACEMENTS = new HashMap<>();
 	private static boolean warned;
 	private static boolean warnedRelease;
 
@@ -75,15 +86,20 @@ public final class ClientSkins {
 					// A remote player accepts only a full model or a withdrawal, never a recolor.
 					if (packet.base() != null || !remoteTarget(packet.target())) return;
 				}
-				accept(ctx.connection(), packet, null);
+				accept(ctx.connection(), packet, null, 0);
 			});
-			event.register(SkinModelUpdate.TYPE, (packet, ctx) -> accept(ctx.connection(), packet.material(), packet.asset()));
+			event.register(SkinModelUpdate.TYPE, (packet, ctx) -> accept(ctx.connection(), packet.material(), packet.asset(), 0));
 			event.register(SkinAvatarUpdate.TYPE, (packet, ctx) -> {
 				if (RECEIVERS.get(packet.adapter()) instanceof AvatarReceiver)
-					accept(ctx.connection(), packet.material(), packet.asset());
+					accept(ctx.connection(), packet.material(), packet.asset(), 0);
 			});
 			event.register(SkinRemoteAvatarUpdate.TYPE, (packet, ctx) -> {
-				if (remoteTarget(packet.target())) accept(ctx.connection(), packet.material(), packet.asset());
+				if (remoteTarget(packet.target())) accept(ctx.connection(), packet.material(), packet.asset(), 0);
+			});
+			event.register(SkinRemoteAvatarSwap.TYPE, (packet, ctx) -> {
+				var next = packet.next();
+				if (remoteTarget(next.target()))
+					accept(ctx.connection(), next.material(), next.asset(), packet.previousRevision());
 			});
 			event.register(SkinModelReference.TYPE, (packet, ctx) -> {
 				if (!current(ctx.connection(), packet.adapter())) return;
@@ -94,7 +110,7 @@ public final class ClientSkins {
 					return;
 				}
 				accept(ctx.connection(), new SkinUpdate(packet.adapter(), packet.target(), packet.revision(),
-						asset.palette(), asset.icon()), asset);
+						asset.palette(), asset.icon()), asset, 0);
 			});
 		});
 		var bus = NeoForge.EVENT_BUS;
@@ -104,6 +120,13 @@ public final class ClientSkins {
 			// Releases cannot be starved by an install backlog or a loading overlay.
 			if (!RELEASES.isEmpty()) RELEASES.entrySet().removeIf(entry -> release(entry.getKey(), entry.getValue()));
 			if (mc.getOverlay() == null) INBOX.drain(2, ClientSkins::publish);
+			if (!REPLACEMENTS.isEmpty()) {
+				REPLACEMENTS.forEach((key, removal) -> {
+					// Leave the incoming grant and its queue position intact.
+					if (ACTIVE.contains(key) && !release(key, removal)) RELEASES.put(key, removal);
+				});
+				REPLACEMENTS.clear();
+			}
 		});
 		bus.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> {
 			var listener = Minecraft.getInstance().getConnection();
@@ -115,6 +138,7 @@ public final class ClientSkins {
 		bus.addListener(EventPriority.HIGHEST, ClientPlayerNetworkEvent.LoggingOut.class, event -> {
 			INBOX.clear();
 			RELEASES.clear();
+			REPLACEMENTS.clear();
 			ACTIVE.clear();
 			warned = warnedRelease = false;
 			for (var receiver : RECEIVERS.values()) {
@@ -143,7 +167,7 @@ public final class ClientSkins {
 		return ACTIVE.lookup(adapter.toString(), digest);
 	}
 
-	private static void accept(Connection source, SkinUpdate update, SkinAsset asset) {
+	private static void accept(Connection source, SkinUpdate update, SkinAsset asset, long previousRevision) {
 		if (!current(source, update.adapter())) return;
 		if (update.base() == null) {
 			withdraw(update, false);
@@ -157,12 +181,15 @@ public final class ClientSkins {
 				update = new SkinUpdate(key.adapter(), key.target(), update.revision(), asset.palette(), asset.icon());
 			}
 		}
-		var result = INBOX.offer(key, update.revision(), new Delivery(update, asset),
+		long deadline = previousRevision == 0 ? 0 : System.nanoTime() + 100_000_000L;
+		var result = INBOX.offer(key, update.revision(), new Delivery(update, asset, previousRevision, deadline),
 				SkinResidency.payload(update.base(), update.icon(), asset));
 		switch (result) {
 		case STALE -> {}
 		case FULL -> withdraw(removal(update), true);
 		case ACCEPTED -> {
+			if (SkinAvatarUpdate.ADAPTER.equals(key.adapter()) && !SkinAvatarUpdate.TARGET.equals(key.target())
+					&& ACTIVE.contains(key)) REPLACEMENTS.put(key, removal(update));
 			if (asset == null) ACTIVE.withdraw(key);
 			else ACTIVE.grant(key, key.adapter().toString(), asset);
 		}
@@ -172,6 +199,7 @@ public final class ClientSkins {
 	private static void withdraw(SkinUpdate removal, boolean rejected) {
 		var key = new Key(removal.adapter(), removal.target());
 		if (!INBOX.cancel(key, removal.revision())) return;
+		REPLACEMENTS.remove(key);
 		ACTIVE.withdraw(key);
 		if (ACTIVE.contains(key)) RELEASES.put(key, removal);
 		if (rejected) reject(removal);
@@ -221,11 +249,15 @@ public final class ClientSkins {
 	private static void publish(Delivery delivery) {
 		var update = delivery.material();
 		var key = new Key(update.adapter(), update.target());
+		REPLACEMENTS.remove(key);
 		if (!RELEASES.containsKey(key) && ACTIVE.reserve(key, update.adapter().toString(), update.base(), update.icon(), delivery.asset())) {
 			try {
 				var receiver = RECEIVERS.get(update.adapter());
 				var asset = ACTIVE.model(key);
 				if (asset == null) receiver.replace(update);
+				else if (delivery.previousRevision() > 0 && receiver instanceof RemoteAvatarReceiver remote
+						&& System.nanoTime() - delivery.deadline() < 0)
+					remote.swapModel(update, asset, delivery.previousRevision(), delivery.deadline());
 				else receiver.replaceModel(update, asset);
 				return;
 			} catch (RuntimeException error) {

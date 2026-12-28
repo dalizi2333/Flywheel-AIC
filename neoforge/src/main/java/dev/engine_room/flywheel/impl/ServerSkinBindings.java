@@ -16,6 +16,7 @@ import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
 import dev.engine_room.flywheel.api.skin.SkinRegistry.Target;
 import dev.engine_room.flywheel.api.skin.SkinRejection;
+import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarSwap;
 import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.resources.Identifier;
@@ -42,6 +43,8 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 	private SkinRegistry registry;
 	private boolean resolving;
 	private boolean offline;
+
+	private record Lookup(Session session, long sentRevision) {}
 
 	private final class Session {
 		final ServerPlayer viewer;
@@ -166,13 +169,13 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 	@Override
 	public boolean startPage(MinecraftServer server) {
 		if (resolving || !deliveries.isEmpty() || pending.isEmpty()) return false;
-		var snapshot = new HashMap<Target, Session>();
+		var snapshot = new HashMap<Target, Lookup>();
 		var installed = new HashMap<Target, String>();
 		while (snapshot.size() < SkinRegistry.PAGE && !pending.isEmpty()) {
 			var id = pending.remove();
 			var state = sessions.get(id);
 			if (state == null) continue;
-			snapshot.put(id, state);
+			snapshot.put(id, new Lookup(state, state.sentRevision));
 			installed.put(id, state.backingOff(System.nanoTime()) ? state.failedDigest : state.model.digest());
 		}
 		if (snapshot.isEmpty()) return false;
@@ -192,7 +195,8 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 			for (var entry : page.entrySet()) {
 				var id = entry.getKey();
 				var row = entry.getValue();
-				var state = snapshot.get(id);
+				var lookup = snapshot.get(id);
+				var state = lookup.session();
 				if (sessions.get(id) != state || row.revision() < state.sourceRevision ||
 						!state.current(server.getPlayerList().getPlayer(id.subject()))) continue;
 				state.sourceRevision = row.revision();
@@ -201,13 +205,14 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 						(!state.model.digest().isEmpty() && now - state.retryAfter > LEASE))) state.resetFailures();
 				if (state.backingOff(now) || Objects.equals(state.model.digest(), Objects.requireNonNullElse(row.digest(), ""))) continue;
 				if (state.model.digest().isEmpty() && row.asset() == null) continue;
-				deliveries.add(() -> deliver(server, id, state, row));
+				deliveries.add(() -> deliver(server, id, lookup, row));
 			}
 		}, server);
 		return true;
 	}
 
-	private void deliver(MinecraftServer server, Target id, Session state, SkinRegistry.Resolved row) {
+	private void deliver(MinecraftServer server, Target id, Lookup lookup, SkinRegistry.Resolved row) {
+		var state = lookup.session();
 		var player = server.getPlayerList().getPlayer(row.subject());
 		if (!state.current(player) || !state.connection.isAcceptingMessages() || sessions.get(id) != state ||
 				(state.backingOff(System.nanoTime()) && state.failedDigest.equals(row.digest()))) return;
@@ -226,7 +231,11 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 				new SkinModelReference(adapter, state.target, revision, row.digest()).sendTo(player)) {
 			sent = true;
 		} else if (avatars != null) {
-			sent = new SkinRemoteAvatarUpdate(adapter, state.target, revision, row.asset()).sendTo(player);
+			var update = new SkinRemoteAvatarUpdate(adapter, state.target, revision, row.asset());
+			// A rejection or lease expiry during SQL invalidates the previous delivery, even on the same connection.
+			boolean swap = lookup.sentRevision() > 0 && lookup.sentRevision() == state.sentRevision
+					&& state.model.digest().equals(row.previousDigest());
+			sent = (swap && new SkinRemoteAvatarSwap(state.sentRevision, update).sendTo(player)) || update.sendTo(player);
 		} else {
 			sent = new SkinModelUpdate(adapter, state.target, revision, row.asset()).sendTo(player);
 		}

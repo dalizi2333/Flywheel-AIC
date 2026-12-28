@@ -3,9 +3,23 @@ package dev.engine_room.flywheel.protectedprobe;
 import java.util.Map;
 
 import dev.engine_room.flywheel.api.skin.ClientSkins;
+import dev.engine_room.flywheel.api.skin.SkinAsset;
+import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
+import net.minecraft.resources.Identifier;
 
-/** Inspect the real Flywheel client accounting only after a stable render or a completed disconnect. */
+/** Inspect Flywheel's actual frame-boundary bindings and check complete residency at stable barriers. */
 final class SharedResidency {
+	// Inspect the binding published in RenderFrameEvent.Pre, not the network inbox or YSM's visible entry.
+	static SkinAsset activeAvatar(Identifier target) {
+		var active = (Map<?, ?>) field(field(null, "ACTIVE"), "active");
+		if (active.size() != 1) throw new AssertionError("Expected a single published avatar");
+		var entry = active.entrySet().iterator().next();
+		if (!SkinAvatarUpdate.ADAPTER.equals(field(entry.getKey(), "adapter")) || !target.equals(field(entry.getKey(), "target"))
+				|| !(field(entry.getValue(), "model") instanceof SkinAsset asset) || !asset.isAvatar())
+			throw new AssertionError("Wrong published avatar for " + target);
+		return asset;
+	}
+
 	static void verify(int count) {
 		var cache = field(null, "ACTIVE");
 		var grants = (Map<?, ?>) field(cache, "granted");

@@ -9,12 +9,14 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 import org.jetbrains.annotations.Nullable;
 
 /** One bounded page at a time on the embedded PostgreSQL worker. */
 public final class SkinRegistry implements AutoCloseable {
 	public static final int PAGE = 128;
+	private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
 	private final PostgresSkinStore store = new PostgresSkinStore();
 	private final AtomicBoolean busy = new AtomicBoolean();
 	private final LinkedHashMap<String, SkinAsset> cache = new LinkedHashMap<>(64, 0.75f, true);
@@ -23,11 +25,26 @@ public final class SkinRegistry implements AutoCloseable {
 	/** One independently authorized display on a persistent subject. */
 	public record Target(UUID subject, String target) {}
 
-	record Query(List<Target> keys, String adapter) {}
-	record Row(Target key, long revision, @Nullable String digest) {}
+	record Query(List<Target> keys, String adapter, Map<Target, String> installed) {
+		@Nullable String previous(Target key) {
+			String digest = installed.get(key);
+			if (!AvatarTarget.ADAPTER.equals(adapter) || digest.isEmpty() || !DIGEST.matcher(digest).matches()) return null;
+			var player = AvatarTarget.player(key.target());
+			return player != null && !player.equals(key.subject()) ? digest : null;
+		}
+	}
+	record Row(Target key, long revision, @Nullable String digest, @Nullable String previousDigest) {}
 
-	/** A null digest clears the binding. A non-null digest without an asset is pending. */
-	public record Resolved(UUID subject, long revision, @Nullable String digest, @Nullable SkinAsset asset) {}
+	/**
+	 * A null digest clears the binding. A non-null digest without an asset is pending.
+	 * A previous digest confirms an independent grant for the old remote avatar in the same SQL snapshot.
+	 */
+	public record Resolved(UUID subject, long revision, @Nullable String digest, @Nullable SkinAsset asset,
+			@Nullable String previousDigest) {
+		public Resolved(UUID subject, long revision, @Nullable String digest, @Nullable SkinAsset asset) {
+			this(subject, revision, digest, asset, null);
+		}
+	}
 
 	public static SkinRegistry postgres() {
 		return new SkinRegistry();
@@ -47,7 +64,7 @@ public final class SkinRegistry implements AutoCloseable {
 		var snapshot = Map.copyOf(installed);
 		if (snapshot.isEmpty() || snapshot.size() > PAGE) throw new IllegalArgumentException("Invalid page size");
 		if (!busy.compareAndSet(false, true)) return CompletableFuture.failedFuture(new IllegalStateException("Registry busy"));
-		var query = new Query(List.copyOf(snapshot.keySet()), adapter);
+		var query = new Query(List.copyOf(snapshot.keySet()), adapter, snapshot);
 		try {
 			return lookup(query, snapshot).thenCompose(rows -> populate(query, rows, snapshot))
 					.whenComplete((ignored, failure) -> busy.set(false)).copy();
@@ -62,7 +79,9 @@ public final class SkinRegistry implements AutoCloseable {
 			var unseen = new HashSet<>(snapshot.keySet());
 			for (var row : rows) {
 				if (!unseen.remove(row.key) || row.revision < 0 ||
-						row.digest != null && (row.revision == 0 || !row.digest.matches("[0-9a-f]{64}")))
+						row.digest != null && (row.revision == 0 || !DIGEST.matcher(row.digest).matches()) ||
+						row.previousDigest != null && (row.digest == null || row.previousDigest.equals(row.digest)
+								|| !row.previousDigest.equals(query.previous(row.key))))
 					throw new IllegalArgumentException("Invalid registry reply");
 			}
 			if (!unseen.isEmpty()) throw new IllegalArgumentException("Incomplete registry page");
@@ -100,7 +119,8 @@ public final class SkinRegistry implements AutoCloseable {
 
 	private static Map<Target, Resolved> result(Row[] rows, Map<String, SkinAsset> ready) {
 		var result = new LinkedHashMap<Target, Resolved>();
-		for (Row row : rows) result.put(row.key, new Resolved(row.key.subject, row.revision, row.digest, ready.get(row.digest)));
+		for (Row row : rows) result.put(row.key,
+				new Resolved(row.key.subject, row.revision, row.digest, ready.get(row.digest), row.previousDigest));
 		return java.util.Collections.unmodifiableMap(result);
 	}
 

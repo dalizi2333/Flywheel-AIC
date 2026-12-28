@@ -58,6 +58,7 @@ final class HotSwapClient {
 			Receipt.observeAs(role);
 		}
 		BakeGate.check();
+		HotAvatarCheck.afterFrame(mc, role);
 		if (C.equals(role)) Receipt.assertEmpty();
 		if (detached) {
 			if (mc.level != null || mc.player != null || mc.getConnection() != null || connection.isConnected()
@@ -118,7 +119,7 @@ final class HotSwapClient {
 		HotAvatarCheck.reportSwap(role, phase);
 		var observed = Receipt.hotTraffic(null);
 		String report = observed.x() + " " + observed.y() + " " + Receipt.bytes() + " " + observed.clears();
-		LogUtils.getLogger().info("HOT_PHASE {} phase={} traffic={} {} {} {}", role, phase, report,
+		LogUtils.getLogger().info("HOT_PHASE {} phase={} traffic={} swaps={} {} {} {}", role, phase, report, Receipt.verifySwaps(role, phase, false),
 				HotAvatarCheck.status(), BakeGate.status(), Receipt.codecStats());
 		if (A.equals(role) && HotSwap.held(phase + 1))
 			BakeGate.arm(phase + 1, HotSwap.digest(HotSwap.selected(role, phase + 1)));

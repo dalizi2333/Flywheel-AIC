@@ -10,8 +10,10 @@ import java.util.Map;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
+import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarSwap;
 import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
+import net.minecraft.network.VarLong;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
@@ -34,8 +36,9 @@ public final class Receipt {
 	private static final class Ledger {
 		private final Map<Identifier, Counts> targets = new HashMap<>();
 		private volatile Counts total = EMPTY;
-		private int x, y;
-		private long revision;
+		private int x, y, swaps;
+		private long revision, previous, lastSwap;
+		private String lastDigest, previousDigest;
 
 		void add(CustomPacketPayload payload, String role) {
 			var key = switch (payload) {
@@ -48,9 +51,13 @@ public final class Receipt {
 			var before = targets.getOrDefault(key, EMPTY);
 			var after = before.add(payload, role);
 			if (Probe.HOT) {
+				previous = revision;
+				previousDigest = lastDigest;
+				lastDigest = null;
 				long version = 0;
 				if (payload instanceof SkinRemoteAvatarUpdate remote) {
 					version = remote.revision();
+					lastDigest = remote.asset().digest();
 					if (remote.asset().digest().equals(Probe.HASH_X)) x++;
 					if (remote.asset().digest().equals(Probe.HASH_Y)) y++;
 				} else if (payload instanceof SkinUpdate clear) version = clear.revision();
@@ -61,6 +68,16 @@ public final class Receipt {
 			total = new Counts(total.models + after.models - before.models, total.references + after.references - before.references,
 					total.clears + after.clears - before.clears,
 					total.bytes + after.bytes - before.bytes, after.digest, total.valid && after.valid);
+		}
+
+		void swap(SkinRemoteAvatarSwap packet, String role) {
+			var next = packet.next();
+			if (!Probe.HOT || !Probe.A.equals(role) || previousDigest == null || previousDigest.equals(lastDigest)
+					|| previous != packet.previousRevision() || revision != next.revision() || lastSwap >= revision
+					|| !next.asset().digest().equals(lastDigest) || !SplitViews.TARGET.equals(next.target()))
+				total = total.invalid();
+			lastSwap = revision;
+			swaps++;
 		}
 
 		Counts get(Identifier key) {
@@ -169,6 +186,35 @@ public final class Receipt {
 
 	public static synchronized void decoded(CustomPacketPayload payload) {
 		incoming.add(payload, clientRole);
+	}
+
+	// The nested update codec has already recorded the model and its wire bytes. Only the
+	// previous-revision prefix belongs to the wrapper. sendTo, in contrast, is not nested.
+	public static synchronized void decodedSwap(SkinRemoteAvatarSwap packet) {
+		fullBytes += VarLong.getByteSize(packet.previousRevision());
+		incoming.swap(packet, clientRole);
+	}
+
+	public static synchronized void sentSwap(String role, SkinRemoteAvatarSwap packet) {
+		sent(role, packet.next());
+		sent.get(role).swap(packet, role);
+	}
+
+	static synchronized int verifySwaps(String role, int phase, boolean server) {
+		var ledger = server ? sent.getOrDefault(role, empty) : incoming;
+		ledger.total.checked();
+		int count = 0;
+		if (Probe.A.equals(role)) {
+			for (int step : new int[]{2, 3, 5, 6, 9, 11}) {
+				if (step > phase) break;
+				if (step == phase && ledger.lastSwap != ledger.revision)
+					throw new AssertionError("Missing swap at revision " + ledger.revision);
+				count++;
+			}
+		}
+		if (ledger.swaps != count)
+			throw new AssertionError("Wrong swap count " + ledger.swaps + " for " + role + " at phase " + phase);
+		return count;
 	}
 
 	public static int models() { return incoming.total.checked().models; }

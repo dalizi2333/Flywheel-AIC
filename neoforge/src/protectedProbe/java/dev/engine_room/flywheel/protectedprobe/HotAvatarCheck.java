@@ -15,7 +15,10 @@ import net.neoforged.fml.ModList;
 
 /** Audit every successful submission, including frames between the stable phase barriers. */
 final class HotAvatarCheck {
-	private static int installedPhase, expectedInstalls, gapFrames;
+	private static int installedPhase, expectedInstalls;
+	private static int watchedSwap, gapFrames, oldFrames, newFrames;
+	private static int watchedHold, retainedFrames, fallbackFrames;
+	private static long firstRetained, lastRetained;
 	private static long blockedRevision;
 	private static boolean replacing;
 	private static AssertionError failure;
@@ -50,22 +53,81 @@ final class HotAvatarCheck {
 	}
 
 	static void closed() {
-		replacing = installedPhase > 0 && installedPhase < END && starts(Probe.A, installedPhase + 1)
-				&& Probe.A.equals(Minecraft.getInstance().getUser().getName());
-		gapFrames = 0;
+		replacing = watchedSwap != 0;
 	}
 
 	// Only count frames with a real vanilla submission of C, at most once per frame.
 	static void vanillaFrame() {
-		if (replacing) gapFrames++;
+		if (watchedSwap != 0) gapFrames++;
 	}
 
-	// Report only after the frame, outside YSM's audited submission stack.
+	// Called on every Post before the client checks receipts or phase barriers. Watch from the
+	// previous stable view through the first new draw and settling, even if close and upload coincide.
+	static void afterFrame(Minecraft mc, String role) {
+		if (!Probe.A.equals(role) || watchedSwap == 0 && watchedHold == 0) return;
+		if (failure != null) throw failure;
+		if (gapFrames != 0) throw new AssertionError("Vanilla C submitted during swap " + watchedSwap);
+		if (mc.level == null || mc.player == null || mc.screen != null || mc.getOverlay() != null
+				|| mc.level.getEntity(C_ID) == null) return;
+		if (watchedHold != 0) {
+			heldFrame(mc, watchedHold);
+			return;
+		}
+		if (!splitFrame(0, 4, true) || !(boolean) remote("remoteBodyDrawn", C_ID))
+			throw new AssertionError("Expected one visible C draw during swap " + watchedSwap + " " + status());
+		if (installedPhase == watchedSwap) newFrames++;
+		else if (installedPhase == watchedSwap - 1 && newFrames == 0) oldFrames++;
+		else throw new AssertionError("Unexpected C installation during swap " + watchedSwap + " " + status());
+	}
+
+	// A decoded packet can arrive mid-frame. Start at the first render with the new Flywheel binding,
+	// even if YSM still reports the old visible entry while the replacement is being prepared.
+	private static void heldFrame(Minecraft mc, int phase) {
+		var active = SharedResidency.activeAvatar(SplitViews.TARGET);
+		if (retainedFrames == 0 && fallbackFrames == 0 && active.digest().equals(digest(selected(Probe.A, phase - 1)))) return;
+		var working = field(SplitAvatarCheck.others(), "working");
+		if (!active.digest().equals(digest(selected(Probe.A, phase))) || working == null || field(working, "asset") != active
+				|| field(working, "player") != mc.level.getEntity(C_ID) || field(working, "model") != null)
+			throw new AssertionError("Expected the published avatar in the bake queue at " + phase);
+		var update = (SkinUpdate) field(working, "update");
+		if (!SplitViews.TARGET.equals(update.target()) || update.base() != active.palette()
+				|| update.revision() != Receipt.avatarRevision())
+			throw new AssertionError("Pending revision does not match the delivered model at " + phase);
+		if ((boolean) remote("remoteModelActive", C_ID)) {
+			if (phase == 4 || fallbackFrames != 0 || ++retainedFrames > 3)
+				throw new AssertionError("Ineligible old avatar retained at " + phase + " " + status());
+			if (installedPhase != phase - 1 || (long) remote("remoteRevision", C_ID) >= update.revision()
+					|| !splitFrame(0, 4, true) || !(boolean) remote("remoteBodyDrawn", C_ID))
+				throw new AssertionError("Expected one visible previous body at " + phase + " " + status());
+			lastRetained = System.nanoTime();
+			if (retainedFrames == 1) firstRetained = lastRetained;
+		} else {
+			if (!splitFrame(4, 0, false) || (boolean) remote("remoteBodyDrawn", C_ID)
+					|| (long) remote("remoteRevision", C_ID) != 0 || !pending(mc, phase))
+				throw new AssertionError("Expected vanilla C while the replacement is pending at " + phase + " " + status());
+			fallbackFrames++;
+		}
+	}
+
 	static void reportSwap(String role, int phase) {
-		if (phase < 2 || visible(role, phase - 1) == '-' || !starts(role, phase)) return;
-		if (installedPhase != phase || replacing) throw new AssertionError("Missing swap at " + phase);
-		LogUtils.getLogger().info("HOT_SWAP_FRAME phase={} from={} to={} vanillaFrames={}",
-				phase, visible(role, phase - 1), visible(role, phase), gapFrames);
+		if (!Probe.A.equals(role)) return;
+		if (watchedSwap != 0) {
+			if (watchedSwap != phase || installedPhase != phase || replacing || gapFrames != 0 || newFrames == 0)
+				throw new AssertionError("Missing or interrupted swap at " + phase + " " + status());
+			LogUtils.getLogger().info("HOT_SWAP_FRAME phase={} from={} to={} vanillaFrames={} oldFrames={} newFrames={}",
+					phase, visible(role, phase - 1), visible(role, phase), gapFrames, oldFrames, newFrames);
+		}
+		if (watchedHold != 0) {
+			if (watchedHold != phase || fallbackFrames == 0 || (phase == 4 ? retainedFrames != 0 : retainedFrames < 1))
+				throw new AssertionError("Unexpected held frames at " + phase + " retained=" + retainedFrames + " fallback=" + fallbackFrames);
+			LogUtils.getLogger().info("HOT_HELD_FRAME phase={} previousAuthorized={} retainedFrames={} retainedSpanMs={} vanillaFrames={}",
+					phase, phase != 4, retainedFrames, (lastRetained - firstRetained) / 1e6, fallbackFrames);
+		}
+		watchedSwap = phase < END && visible(role, phase) != '-' && starts(role, phase + 1) ? phase + 1 : 0;
+		watchedHold = held(phase + 1) ? phase + 1 : 0;
+		retainedFrames = fallbackFrames = 0;
+		firstRetained = lastRetained = 0;
+		gapFrames = oldFrames = newFrames = 0;
 	}
 
 	private static boolean pending(Minecraft mc, int phase) {
