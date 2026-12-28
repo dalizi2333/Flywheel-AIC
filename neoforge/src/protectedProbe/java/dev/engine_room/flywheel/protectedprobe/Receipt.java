@@ -58,17 +58,17 @@ public final class Receipt {
 		Counts add(CustomPacketPayload payload) {
 			if (payload instanceof SkinRemoteAvatarUpdate remote) {
 				return new Counts(models + 1, references, clears, bytes + remote.asset().encodedSize(),
-						remote.asset().digest(), valid && Probe.COMBINED && remote.asset().isAvatar()
+						remote.asset().digest(), valid && (Probe.COMBINED || Probe.SHARED) && remote.asset().isAvatar()
 								&& expected(remote.adapter().toString(), remote.target())
 								&& Probe.hash(remote.target()).equals(remote.asset().digest()));
 			}
 			if (payload instanceof SkinAvatarUpdate avatar) {
 				return new Counts(models + 1, references, clears, bytes + avatar.asset().encodedSize(),
-						avatar.asset().digest(), valid && Probe.AVATAR && avatar.asset().isAvatar()
+						avatar.asset().digest(), valid && Probe.AVATAR && !Probe.SHARED && avatar.asset().isAvatar()
 								&& expected(avatar.adapter().toString(), avatar.target()));
 			}
 			if (payload instanceof SkinModelReference ref) {
-				return new Counts(models, references + 1, clears, bytes, ref.digest(), valid && Probe.REUSE
+				return new Counts(models, references + 1, clears, bytes, ref.digest(), valid && (Probe.REUSE || Probe.SHARED)
 						&& expected(ref.adapter().toString(), ref.target()) && Probe.hash(ref.target()).equals(ref.digest()));
 			}
 			if (payload instanceof SkinModelUpdate model) {
@@ -91,6 +91,7 @@ public final class Receipt {
 		}
 
 		private static boolean expected(String adapter, Identifier target) {
+			if (Probe.SHARED) return adapter.equals("ysm:avatar") && SharedAvatars.KEYS.contains(target);
 			if (Probe.AVATAR) return adapter.equals("ysm:avatar") && Probe.TARGET.equals(target);
 			if (Probe.COMBINED && adapter.equals("ysm:avatar")) return Combined.BODY.key().equals(target);
 			if (Probe.MANY) return adapter.equals("tacz:display") && Probe.KEYS.contains(target);

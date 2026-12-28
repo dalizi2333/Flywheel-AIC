@@ -17,7 +17,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
-/** Receipts are per JVM. B stays connected across A restarts. */
+/** Receipts are per JVM, including fresh logins with the same UUID. */
 @Mod(value = "flywheel_protected_probe", dist = Dist.CLIENT)
 public final class ProtectedClient {
 	private String role;
@@ -61,6 +61,7 @@ public final class ProtectedClient {
 	}
 
 	private int expectedModels() {
+		if (SHARED) return SharedAvatars.traffic(phase).full();
 		if (COMBINED) return Combined.GUN.models()[phase] + Combined.BODY.models()[phase];
 		if (phase == REJOIN || REUSE && phase == LAST) return 1;
 		if (TRANSFER || BURST || AVATAR) return deliveries(phase);
@@ -68,6 +69,7 @@ public final class ProtectedClient {
 	}
 
 	private int expectedClears() {
+		if (SHARED) return SharedAvatars.traffic(phase).clears();
 		if (COMBINED) return Combined.GUN.clears()[phase] + Combined.BODY.clears()[phase];
 		if (phase == REJOIN || REUSE && phase == LAST) return 0;
 		if (TRANSFER || BURST || AVATAR) return CLEARS[phase];
@@ -75,13 +77,15 @@ public final class ProtectedClient {
 	}
 
 	private int expectedReferences() {
+		if (SHARED) return SharedAvatars.traffic(phase).refs();
 		return REUSE ? phase == LAST ? 1 : REFERENCES[phase] : 0;
 	}
 
 	private void step(Minecraft mc) throws IOException {
 		if (role == null) {
 			role = mc.getUser().getName();
-			if (!A.equals(role) && !B.equals(role)) throw new AssertionError("Unknown client");
+			if (!A.equals(role) && !B.equals(role) && !(SHARED && C.equals(role))) throw new AssertionError("Unknown client");
+			if (SHARED && B.equals(role) && has("detached10")) phase = SharedAvatars.RECONNECT;
 			if (System.getenv("FW_PG_PASSWORD") != null || System.getenv("FW_PG_HOST") != null)
 				throw new AssertionError("Client inherited database configuration");
 			if (TRACKING && A.equals(role) && has("detached" + REJOIN)) phase = REJOIN;
@@ -92,16 +96,17 @@ public final class ProtectedClient {
 		boolean first = A.equals(role);
 		if (!first) {
 			Receipt.assertEmpty();
-			if (AVATAR || COMBINED) AvatarCheck.denied();
+			if (!SHARED && (AVATAR || COMBINED)) AvatarCheck.denied();
 			if (MANY) BurstCheck.released();
 			else if (!AVATAR) GunCheck.neverMounted();
 		}
 		if (acknowledged) {
 			if (!has("next" + phase)) return;
-			boolean restart = first && restartAt(phase + 1);
+			boolean restart = SHARED ? B.equals(role) && phase + 1 == SharedAvatars.OFFLINE : first && restartAt(phase + 1);
 			if (restart || phase == LAST) {
 				// Keep the remote holder tracked until A disconnects with both live grants.
-				if (COMBINED && !first && !has(A + ".pass")) return;
+				if (SHARED && restart && !has("leave9")) return;
+				if ((SHARED || COMBINED) && !first && !restart && !has(A + ".pass")) return;
 				// A hand mesh can be rebuilt during the disk scan. Capture the last live buffer.
 				if (restart && phase + 1 == GRANTED_LOGIN && !GunCheck.matches(true, true)) return;
 				if (first && (Receipt.models() != expectedModels() || Receipt.clears() != expectedClears()
@@ -109,12 +114,17 @@ public final class ProtectedClient {
 					throw new AssertionError("A received a late packet before exit");
 				if ((TRACKING || COMBINED) && first) GunCheck.requireLiveWorld();
 				if (COMBINED && first && !AvatarCheck.remoteMatches(true, phase)) return;
-				if (AVATAR && !AvatarCheck.matches(mc, first)) return;
+				if (SHARED) {
+					if (first && !SharedAvatarCheck.matches(mc, role, phase)) return;
+				} else if (AVATAR && !AvatarCheck.matches(mc, first)) return;
 				finished = true;
 				// Close the game connection before tearing down the level and exiting the JVM.
 				mc.level.disconnect(ClientLevel.DEFAULT_QUIT_MESSAGE);
 				mc.disconnectWithProgressScreen();
-				if (AVATAR || COMBINED) AvatarCheck.released();
+				if (SHARED) {
+					SharedAvatarCheck.released();
+					SharedResidency.verify(0);
+				} else if (AVATAR || COMBINED) AvatarCheck.released();
 				if (MANY) BurstCheck.released();
 				else if (!AVATAR) GunCheck.released();
 				if (!first) Receipt.assertEmpty();
@@ -147,7 +157,8 @@ public final class ProtectedClient {
 			throw new AssertionError("Unexpected payload at " + role + " phase " + phase);
 		long now = System.nanoTime();
 		if (Receipt.models() != models || Receipt.clears() != clears || Receipt.references() != refs ||
-				!(AVATAR ? AvatarCheck.matches(mc, installed) :
+				!(SHARED ? SharedAvatarCheck.matches(mc, role, phase) :
+						AVATAR ? AvatarCheck.matches(mc, installed) :
 						MANY ? BurstCheck.matches(mc, first, phase) : GunCheck.matches(holding, installed)
 						&& (!TRANSFER || SlotCheck.matches(role, phase, TARGET))
 						&& (!OBSERVERS || GunCheck.worldMatches(first, phase, installed))
@@ -172,6 +183,10 @@ public final class ProtectedClient {
 		// Hold stable frames long enough for the server to check a fresh registry page.
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(RETRY && phase == 5 ? 6 : 2)) return;
 		if (!AVATAR && !MANY && !installed) GunCheck.released();
+		if (SHARED) {
+			if (first) SharedAvatars.checkTargets(phase, false);
+			SharedResidency.verify(first ? Integer.bitCount(SharedAvatars.mask(phase)) : 0);
+		}
 		if (COMBINED && first) {
 			Combined.GUN.received(phase);
 			Combined.BODY.received(phase);
@@ -180,12 +195,13 @@ public final class ProtectedClient {
 				role, phase, models, Receipt.bytes(), clears, status());
 		Files.writeString(DIR.resolve(role + ".receipt" + phase), COMBINED ?
 				Combined.GUN.receipt() + " " + Combined.BODY.receipt() :
-				Receipt.bytes() + " " + Receipt.digest() + (REUSE ? " " + Receipt.references() : ""));
+				Receipt.bytes() + " " + Receipt.digest() + (SHARED ? " " + refs + " " + clears : REUSE ? " " + Receipt.references() : ""));
 		mark(role + ".ack" + phase);
 		acknowledged = true;
 	}
 
 	private String status() {
+		if (SHARED) return SharedAvatarCheck.status() + " " + Receipt.codecStats();
 		if (COMBINED) return AvatarCheck.status() + " " + GunCheck.status();
 		return AVATAR ? AvatarCheck.status() : MANY ? BurstCheck.status() : GunCheck.status();
 	}

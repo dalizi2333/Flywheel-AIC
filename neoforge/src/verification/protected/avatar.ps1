@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string] $TaCZJar,
     [Parameter(Mandatory)][string] $YsmJar,
     [Parameter(Mandatory)][string] $PgBin,
+    [switch] $SharedAvatars,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'

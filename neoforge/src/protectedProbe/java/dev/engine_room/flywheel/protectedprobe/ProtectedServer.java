@@ -52,6 +52,10 @@ public final class ProtectedServer {
 	private long deniedOnly;
 
 	public ProtectedServer() {
+		if (SHARED) {
+			new SharedAvatarServer();
+			return;
+		}
 		if (CLUSTER) {
 			new ClusterServer();
 			return;
@@ -110,6 +114,10 @@ public final class ProtectedServer {
 	}
 
 	public static synchronized void resolved(Map<SkinRegistry.Target, SkinRegistry.Resolved> rows) {
+		if (SHARED) {
+			SharedAvatarServer.resolved(rows);
+			return;
+		}
 		if (COMBINED) {
 			CombinedLookup.resolved(rows);
 			return;

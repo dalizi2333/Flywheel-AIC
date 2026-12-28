@@ -149,7 +149,7 @@ neoForge {
             val base = layout.projectDirectory.dir("run/s2c/$name")
             val port = providers.gradleProperty("s2cPort").get().toInt()
             require(port in 1024..65535)
-            for (role in listOf("Server", "ViewerA", "ViewerB")) {
+            for (role in listOf("Server", "ViewerA", "ViewerB", "ViewerC")) {
                 create("s2c$role") {
                     if (role == "Server") {
                         server()

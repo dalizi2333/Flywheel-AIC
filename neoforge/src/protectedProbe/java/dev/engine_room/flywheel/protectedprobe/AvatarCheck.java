@@ -2,6 +2,7 @@ package dev.engine_room.flywheel.protectedprobe;
 
 import static org.lwjgl.opengl.GL33C.*;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -29,10 +30,17 @@ public final class AvatarCheck {
 	private static String closeFailure;
 
 	static void install() {
-		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> vanilla = draws = samples = 0);
+		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> {
+			vanilla = draws = samples = 0;
+			if (Probe.SHARED) SharedAvatarCheck.beginFrame();
+		});
 	}
 
 	public static void vanilla(int id) {
+		if (Probe.SHARED) {
+			SharedAvatarCheck.vanilla(id);
+			return;
+		}
 		if (Probe.COMBINED) {
 			var mc = Minecraft.getInstance();
 			if (mc.level != null && mc.level.getEntity(id) instanceof Player player
@@ -50,12 +58,14 @@ public final class AvatarCheck {
 		glBeginQuery(GL_SAMPLES_PASSED, query);
 	}
 
-	public static void endDraw(boolean success) {
+	public static void endDraw(boolean success, Object mesh, ByteBuffer bones, int gpuPalette) {
 		if (!Probe.AVATAR && !Probe.COMBINED) return;
 		try {
 			glEndQuery(GL_SAMPLES_PASSED);
 			if (success) {
-				samples += glGetQueryObjecti(query, GL_QUERY_RESULT);
+				int passed = glGetQueryObjecti(query, GL_QUERY_RESULT);
+				if (Probe.SHARED) SharedAvatarCheck.drawn(mesh, bones, gpuPalette, passed);
+				samples += passed;
 				draws++;
 			}
 		} finally {
@@ -64,7 +74,7 @@ public final class AvatarCheck {
 		}
 	}
 
-	private static Object state(String method) {
+	static Object state(String method) {
 		try {
 			return Class.forName(MODELS).getMethod(method).invoke(null);
 		} catch (ReflectiveOperationException e) {
@@ -77,16 +87,20 @@ public final class AvatarCheck {
 	}
 
 	private static Object remote(String name) {
+		return remote(name, peer());
+	}
+
+	static Object remote(String name, UUID player) {
 		try {
 			var method = Class.forName(MODELS).getDeclaredMethod(name, UUID.class);
 			if (!method.trySetAccessible()) throw new AssertionError("Inaccessible remote YSM method " + name);
-			return method.invoke(null, peer());
+			return method.invoke(null, player);
 		} catch (ReflectiveOperationException e) {
 			throw new AssertionError("Missing remote YSM diagnostic " + name, e);
 		}
 	}
 
-	private static Object field(Object owner, String name) {
+	static Object field(Object owner, String name) {
 		try {
 			var member = (owner == null ? Class.forName(MODELS) : owner.getClass()).getDeclaredField(name);
 			if (!member.trySetAccessible()) throw new AssertionError("Inaccessible YSM field " + name);
@@ -96,13 +110,13 @@ public final class AvatarCheck {
 		}
 	}
 
-	private static Object avatar() {
+	static Object avatar() {
 		var active = field(null, "active");
 		if (field(active, "pack") != null) throw new AssertionError("Unexpected local YSM model");
 		return field(field(active, "variants"), "avatar");
 	}
 
-	private static int buffer(Object part) {
+	static int buffer(Object part) {
 		return ((GlBuffer) field(field(part, "mesh"), "vertices")).handle();
 	}
 
@@ -224,6 +238,10 @@ public final class AvatarCheck {
 	}
 
 	public static void closed(Object model) {
+		if (Probe.SHARED) {
+			SharedAvatarCheck.closed(model);
+			return;
+		}
 		if (!Probe.AVATAR && !Probe.COMBINED) return;
 		int id = (int) field(model, "texture");
 		boolean alive = glIsTexture(id);

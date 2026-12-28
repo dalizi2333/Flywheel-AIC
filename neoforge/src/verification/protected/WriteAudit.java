@@ -7,12 +7,13 @@ import jdk.jfr.consumer.RecordingFile;
 
 class WriteAudit {
 	public static void main(String[] args) throws Exception {
-		if (args.length < 2 || args.length > 4) throw new IllegalArgumentException("Expected both clients plus any rejoins");
+		if (args.length < 2 || args.length > 4) throw new IllegalArgumentException("Expected all clients plus any rejoins");
 		Path run = Path.of(args[0]).toAbsolutePath().getParent().getParent();
 		boolean tracking = Files.isRegularFile(run.resolve("tracking"));
 		boolean instances = Files.isRegularFile(run.resolve("instance")) || Files.isRegularFile(run.resolve("burst"))
 				|| Files.isRegularFile(run.resolve("avatar"));
 		var pending = new HashSet<>(Set.of("ViewerA.jfr", "ViewerB.jfr"));
+		if (Files.isRegularFile(run.resolve("shared-avatars"))) pending.addAll(Set.of("ViewerC.jfr", "Rejoin11.jfr"));
 		if (tracking) pending.add("Rejoin12.jfr");
 		if (Files.isRegularFile(run.resolve("reuse"))) pending.add("Rejoin8.jfr");
 		if (!instances) pending.addAll(Set.of("Rejoin3.jfr", "Rejoin5.jfr"));
@@ -27,18 +28,22 @@ class WriteAudit {
 
 	static Set<String> instanceReceipts(Path file) {
 		String role = file.getFileName().toString().replace(".jfr", "");
-		boolean tracking = Files.isRegularFile(file.getParent().getParent().resolve("tracking"));
+		Path run = file.getParent().getParent();
+		boolean shared = Files.isRegularFile(run.resolve("shared-avatars"));
+		boolean tracking = Files.isRegularFile(run.resolve("tracking"));
 		if (tracking && role.equals("Rejoin12")) return Set.of("ViewerA.receipt12");
-		boolean reuse = Files.isRegularFile(file.getParent().getParent().resolve("reuse"));
+		boolean reuse = Files.isRegularFile(run.resolve("reuse"));
 		if (reuse && role.equals("Rejoin8")) return Set.of("ViewerA.receipt8");
-		if (!role.equals("ViewerA") && !role.equals("ViewerB")) throw new AssertionError("Unknown client");
+		if (shared && role.equals("Rejoin11")) return Set.of("ViewerB.receipt11", "ViewerB.receipt12", "ViewerB.receipt13");
+		if (!role.equals("ViewerA") && !role.equals("ViewerB") && !(shared && role.equals("ViewerC")))
+			throw new AssertionError("Unknown client");
 		var expected = new HashSet<String>();
-		int last = Files.isRegularFile(file.getParent().getParent().resolve("observers")) ? 9 : 5;
-		if (Files.isRegularFile(file.getParent().getParent().resolve("avatar"))) last = 3;
+		int last = Files.isRegularFile(run.resolve("observers")) ? 9 : 5;
+		if (Files.isRegularFile(run.resolve("avatar"))) last = 3;
+		if (shared) last = role.equals("ViewerB") ? 9 : 13;
 		if (tracking) last = role.equals("ViewerA") ? 11 : 12;
 		if (reuse) last = role.equals("ViewerA") ? 7 : 8;
-		if (Files.isRegularFile(file.getParent().getParent().resolve("cluster"))
-				|| Files.isRegularFile(file.getParent().getParent().resolve("combined"))) last = 7;
+		if (Files.isRegularFile(run.resolve("cluster")) || Files.isRegularFile(run.resolve("combined"))) last = 7;
 		for (int phase = 0; phase <= last; phase++) expected.add(role + ".receipt" + phase);
 		return expected;
 	}
@@ -56,7 +61,7 @@ class WriteAudit {
 				writes++;
 				var path = event.getString("path");
 				paths.add(path);
-				if (path != null && path.matches(".*Viewer[AB]\\.receipt[0-9]+")) receipts.add(Path.of(path).getFileName().toString());
+				if (path != null && path.matches(".*Viewer[ABC]\\.receipt[0-9]+")) receipts.add(Path.of(path).getFileName().toString());
 				var trace = event.getStackTrace();
 				if (trace == null) throw new AssertionError("Missing FileWrite stack");
 				for (var frame : trace.getFrames()) {

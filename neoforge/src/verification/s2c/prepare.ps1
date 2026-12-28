@@ -1,5 +1,6 @@
 # Dot-sourced by the two independent multiplayer probes. Use a private world and loopback port.
 # The caller supplies $Gradle and $GradleArgs. No configured database is reused.
+param([switch] $ThirdViewer)
 if ($env:FW_PG_HOST) { throw 'Use a development shell without FW_PG_HOST for this isolated probe.' }
 $root = (Resolve-Path "$PSScriptRoot/../../../..").Path
 if (!$Gradle) { $Gradle = Join-Path $root 'gradlew.bat' }
@@ -13,10 +14,12 @@ try {
     $listener.Stop()
 }
 Write-Host "S2C run: $base"
+$viewers = @('ViewerA','ViewerB')
+if ($ThirdViewer) { $viewers += 'ViewerC' }
+$clientTasks = @($viewers | ForEach-Object { ":flywheel-neoforge:runS2c$_" })
 & $Gradle -p $root --no-configuration-cache --console=plain -I "$PSScriptRoot/prepare.gradle" @GradleArgs `
-    "-Ps2cRun=$test" "-Ps2cPort=$port" :flywheel-neoforge:runS2cServer `
-    :flywheel-neoforge:runS2cViewerA :flywheel-neoforge:runS2cViewerB
-if ($LASTEXITCODE) { throw 'Could not prepare the three NeoForge launches' }
+    "-Ps2cRun=$test" "-Ps2cPort=$port" :flywheel-neoforge:runS2cServer @clientTasks
+if ($LASTEXITCODE) { throw 'Could not prepare NeoForge launches' }
 if (Test-Path -LiteralPath "$base/Server/server.properties") { throw 'Test requires a fresh directory' }
 @"
 server-ip=127.0.0.1
@@ -26,7 +29,7 @@ enable-status=true
 enforce-secure-profile=false
 enable-rcon=false
 enable-query=false
-max-players=2
+max-players=$($viewers.Count)
 level-type=minecraft:flat
 generator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}
 generate-structures=false
@@ -38,7 +41,7 @@ spawn-protection=0
 pause-when-empty-seconds=0
 level-seed=4512
 "@ |Set-Content -Encoding ascii "$base/Server/server.properties"
-foreach ($role in 'ViewerA','ViewerB') {
+foreach ($role in $viewers) {
     $dir = Join-Path $base $role
     $null = New-Item -Path "$dir/config" -ItemType Directory -Force
     'earlyWindowControl = false' | Set-Content -Encoding ascii "$dir/config/fml.toml"
