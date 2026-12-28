@@ -1,0 +1,23 @@
+plugins { id 'application' }
+repositories {
+    exclusiveContent {
+        forRepository { mavenLocal() }
+        filter { includeGroup("dev.flywheel.aic") }
+    }
+    mavenCentral()
+}
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+tasks.withType(JavaCompile).configureEach { options.release=21 }
+application { mainClass = 'Check' }
+def modules = ['flywheel-aic-api','flywheel-aic-gl','flywheel-aic-scene','colorwheel-desktop','ysm-model','tacz-model']
+dependencies {
+    modules.each { module -> implementation "dev.flywheel.aic:$module:0.1.0-SNAPSHOT" }
+}
+tasks.named('run') {
+    doFirst {
+        [configurations.compileClasspath, configurations.runtimeClasspath].each { files ->
+            assert files.files*.name.findAll { it.endsWith("SNAPSHOT.jar") }.size() == 6
+            assert !files.files*.name.any { it.toLowerCase() =~ /minecraft|neoforge|jcef|forge-/ }
+        }
+    }
+}

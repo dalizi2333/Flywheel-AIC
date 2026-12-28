@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $java = if ($JavaHome) { Join-Path $JavaHome 'bin/java.exe' } else { (Get-Command java.exe).Source }
 $javac = Join-Path (Split-Path $java) 'javac.exe'
 $repo = (Resolve-Path "$PSScriptRoot/../../../..").Path
-$backend = "$repo/common/src/backend"
+$backend = "$repo/standalone/core/src/main"
 $out = "$repo/neoforge/build/verification/pose"
 $manifest = "$repo/neoforge/build/tmp/createMinecraftArtifacts/nfrt_artifact_manifest.properties"
 if (!(Test-Path -LiteralPath $manifest)) {
