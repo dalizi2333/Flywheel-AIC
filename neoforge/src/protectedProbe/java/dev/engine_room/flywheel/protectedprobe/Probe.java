@@ -23,6 +23,9 @@ final class Probe {
 	// The rejoining process repeats the regular selector check, without another live revoke.
 	static final boolean SELECTOR = has("selector") && !(MIXED && has("detached4"));
 	static final boolean WORKBENCH = has("workbench");
+	static final boolean PARTS = has("parts");
+	static final boolean SHADERS = has("shaderpack");
+	static final int MENUS = SHADERS ? 4 : 3;
 	static final boolean SHARED = has("shared-avatars");
 	static final boolean SPLIT = has("split-views");
 	static final boolean HOT = has("hot-swap");

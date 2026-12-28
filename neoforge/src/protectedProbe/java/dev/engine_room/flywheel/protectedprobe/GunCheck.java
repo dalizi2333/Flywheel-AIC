@@ -25,7 +25,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	private static final GunCheck INSTANCE = new GunCheck();
 	static final Identifier GEAR = Identifier.fromNamespaceAndPath("fwprobe", "gear");
 	static final int ORIGINAL = 264, MARE = 5784;
-	private static int draws, vertices, uploads, mareUploads, checkedUploads;
+	private static int draws, vertices, uploads, mareUploads, checkedUploads, handTotal;
 	private static boolean batched;
 	private static GpuBuffer vbo;
 	private static Image base, icon;
@@ -47,7 +47,8 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		// Loading the renderer registers its pipelines. Keep that step on the client thread.
 		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> {
 			if (PolyMeshGpuRenderer.observer == null) PolyMeshGpuRenderer.observer = INSTANCE;
-			draws = vertices = uploads = 0;
+			draws = vertices = uploads = handTotal = 0;
+			if (Probe.PARTS) PartCheck.beginFrame();
 			ground = remote = plain = worldUploads = 0;
 			remoteKey = null;
 			lastSamples = groundSamples = remoteSamples = 0;
@@ -61,6 +62,8 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		draws++;
 		batched = flywheel;
 		vertices = count;
+		handTotal += count;
+		if (Probe.PARTS) PartCheck.opaque(true);
 	}
 
 	@Override
@@ -84,6 +87,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 
 	@Override
 	public void worldDrawn(ItemDisplayContext context, Identifier key, boolean replacement, int count) {
+		if (Probe.PARTS) PartCheck.opaque(false);
 		if (!Probe.OBSERVERS) return;
 		int samples = lastSamples;
 		lastSamples = 0;
@@ -109,6 +113,32 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		}
 	}
 
+	static boolean shaderHost() {
+		if (batched || handTotal != ORIGINAL || remote != ORIGINAL || worldUploads != 0 || ItemSkins.model(Probe.TARGET) == null) {
+			com.mojang.logging.LogUtils.getLogger().info("WORKBENCH_SHADER_WAIT handTotal={} {}", handTotal, status());
+			return false;
+		}
+		if (totalWorldUploads != 1) throw new AssertionError("Unexpected shader-on world upload " + totalWorldUploads);
+		if (!PartCheck.shaderLayers()) throw new AssertionError("Iris hand or world layers " + PartCheck.layers());
+		com.mojang.logging.LogUtils.getLogger().info("WORKBENCH_SHADER_HOST hand={} world={} grant=true {}", handTotal, remote, PartCheck.layers());
+		return true;
+	}
+
+	static boolean shaderReturn() {
+		if (!batched || draws != 1 || vertices != ORIGINAL || remote != MARE || remoteSamples <= 0
+				|| worldUploads != 0 || ItemSkins.model(Probe.TARGET) == null) return false;
+		verifyRebuild(2);
+		com.mojang.logging.LogUtils.getLogger().info("WORKBENCH_SHADER_RETURN world={} uploads={} samples={}",
+				remote, totalWorldUploads, remoteSamples);
+		return true;
+	}
+
+	private static void verifyRebuild(int expected) {
+		if (totalWorldUploads != expected || worldBuffers.size() != expected || worldBuffers.getLast().isClosed()
+				|| worldBuffers.stream().filter(buffer -> !buffer.isClosed()).count() != 1)
+			throw new AssertionError("Expected one current world VBO after " + expected + " uploads, saw " + totalWorldUploads);
+	}
+
 	static boolean clusterMatches(boolean first, int mask) {
 		if (mask < 0 || mask > 3 || !first && mask != 0) throw new AssertionError("Invalid cluster grants " + mask);
 		// An upload frame is never a stable sample. B sees X in the world and holds Y, both original.
@@ -131,10 +161,11 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (remoteSamples <= 0 || onGround && groundSamples <= 0) return false;
 		if (worldUploads != 0 || ground != (onGround ? expected : 0) || remote != (heldByOther ? expected : 0)
 				|| plain != (heldByOther ? 0 : ORIGINAL)) return false;
-		// One client resource reload during the workbench test invalidates its world mesh as well.
-		int reloads = Probe.WORKBENCH && first && WorkbenchCheck.completedReload() ? 1 : 0;
+		// Leaving the Iris vertex format and reloading resources are separate generation changes.
+		int reloads = Probe.WORKBENCH && first && WorkbenchCheck.completedReload() ? (Probe.SHADERS ? 2 : 1) : 0;
+		if (reloads != 0 && phase == 1) verifyRebuild(1 + reloads);
 		if (Probe.COMBINED && (mareUploads != 0 || totalWorldUploads != (first ? Combined.GUN.models()[phase] + reloads : 0)))
-			throw new AssertionError("Gun uploaded in hand or reuploaded without a grant");
+			throw new AssertionError("Unexpected hand/world upload count " + status());
 		return ground != MARE && remote != MARE || worldBuffers.stream().anyMatch(buffer -> !buffer.isClosed());
 	}
 

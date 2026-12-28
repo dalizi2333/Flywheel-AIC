@@ -218,6 +218,7 @@ public final class ProtectedClient {
 			Combined.GUN.received(phase);
 			Combined.BODY.received(phase);
 		}
+		if (PARTS) PartCheck.report(role, phase);
 		LogUtils.getLogger().info("PROTECTED_PHASE {} phase={} models={} bytes={} clears={} {}",
 				role, phase, models, Receipt.bytes(), clears, status());
 		Files.writeString(DIR.resolve(role + ".receipt" + phase), COMBINED ?

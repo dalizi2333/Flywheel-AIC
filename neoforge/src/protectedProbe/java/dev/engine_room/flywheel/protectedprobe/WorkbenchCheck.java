@@ -46,7 +46,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * The dedicated server opens three real TaCZ menus. A selects test recipes in the normal screen.
+ * The dedicated server opens real TaCZ menus. A selects test recipes in the normal screen.
  * Only A's recipe list and a scratch key are local. No craft packet or inventory mutation.
  */
 public final class WorkbenchCheck {
@@ -89,8 +89,8 @@ public final class WorkbenchCheck {
 			if (!test.closed(mc)) return;
 			test = null;
 			passed = true;
-			LogUtils.getLogger().info("WORKBENCH_PASS observer=A steps={} menus=3 additional={} localMaterials=3 released=3",
-					Step.REOPEN.ordinal(), Step.values().length - Step.REOPEN.ordinal());
+			LogUtils.getLogger().info("WORKBENCH_PASS observer=A steps={} menus={} additional={} localMaterials=3 released=3",
+					Step.REOPEN.ordinal(), Probe.MENUS, Probe.SHADERS ? 7 : 5);
 			return;
 		}
 		if (!test.extracted) return;
@@ -112,10 +112,15 @@ public final class WorkbenchCheck {
 		scale = guiScale;
 		vertices = samples = 0;
 		WorkbenchMeshCheck.begin(test.mesh());
+		if (Probe.PARTS) PartCheck.panel(test.glass, test.row == 2);
 	}
 
 	public static boolean drawing() {
 		return drawing;
+	}
+
+	static boolean bodyReady() {
+		return samples > 0 || WorkbenchMeshCheck.bodyReady();
 	}
 
 	public static void measure(RenderType type, RenderPass pass, int base, int first, int count, int instances, int size) {
@@ -144,6 +149,7 @@ public final class WorkbenchCheck {
 	public static void end(PictureInPictureRenderState state) {
 		if (!drawing || !test.isPanel(state)) return;
 		int meshSamples = WorkbenchMeshCheck.end();
+		if (Probe.PARTS) PartCheck.panelEnd(test.step.name(), test.zoom(), scale);
 		if (test.mesh()) {
 			if (vertices != 0 || samples != 0 || meshSamples <= 0) throw new AssertionError("Wrong independent preview pass");
 			samples = meshSamples;
@@ -162,7 +168,7 @@ public final class WorkbenchCheck {
 
 	private enum Step {
 		HOST, RED, REBIND_AFTER_EXTRACTION, CYAN, DIRECT_GOLD, PLAIN_WHILE_GRANTED, REVOKE_AFTER_EXTRACTION, REVOKED,
-		REVOKE_MESH_AFTER_EXTRACTION, SERVER_MESH, REOPEN, ZOOM, HOT, RELOADED, RELOADED_HOT
+		REVOKE_MESH_AFTER_EXTRACTION, SERVER_MESH, REOPEN, ZOOM, HOT, SHADER, SHADER_HOT, RELOADED, RELOADED_HOT
 	}
 
 	private static final class Test {
@@ -181,7 +187,10 @@ public final class WorkbenchCheck {
 		private final Field filter, selected;
 		private GunSmithTableScreen table;
 		private GunCheck.Image image;
-		private RenderType expected;
+		private RenderType expected, glass;
+		private int shaderFrames, stableShaderFrames, returnFrames;
+		private LensView view = LensView.FRONT;
+		private int lensSamples, visibleViews;
 		private Step step = Step.HOST;
 		private boolean extracted, completed, closing;
 		private int session, menuId, previous, row = -1;
@@ -276,7 +285,9 @@ public final class WorkbenchCheck {
 					((GunPackList) filter.get(table)).setByHandSelected(false);
 					table.init();
 				}
-				int next = mesh() ? 2 : step == Step.HOST || step == Step.PLAIN_WHILE_GRANTED ? 0 : 1;
+				boolean shaders = step == Step.SHADER || step == Step.SHADER_HOT;
+				if (Probe.SHADERS) ShaderCheck.verify(shaders);
+				int next = mesh() || shaders ? 2 : step == Step.HOST || step == Step.PLAIN_WHILE_GRANTED ? 0 : 1;
 				if (row != next) {
 					var buttons = table.children().stream().filter(ResultButton.class::isInstance).map(ResultButton.class::cast).toList();
 					if (buttons.size() != IDS.size()) throw new AssertionError("Recipe buttons: " + buttons.size());
@@ -291,7 +302,7 @@ public final class WorkbenchCheck {
 				var input = (GunSmithTableRecipe) selected.get(table);
 				if (input == null || !input.getId().equals(IDS.get(row)) || input.getResult() != recipes.get(IDS.get(row)).getResult())
 					throw new AssertionError("Wrong recipe selected at " + step);
-				if (mesh() && !Probe.TARGET.equals(ItemSkins.modelKey(input.getOutput())))
+				if (next == 2 && !Probe.TARGET.equals(ItemSkins.modelKey(input.getOutput())))
 					throw new AssertionError("Missing independent server mesh");
 				if (step == Step.REVOKE_MESH_AFTER_EXTRACTION && !KEY.equals(ItemSkins.modelKey(input.getOutput())))
 					throw new AssertionError("Missing scratch mesh before withdrawal");
@@ -317,13 +328,15 @@ public final class WorkbenchCheck {
 			boolean colored = step == Step.RED || step == Step.CYAN || step == Step.DIRECT_GOLD;
 			if (colored && (image == null || !image.open() || ItemSkins.revision(KEY) != revision))
 				throw new AssertionError("Missing workbench material");
-			expected = mesh() ? null : RenderTypes.entityCutout(colored ? textures.get(KEY).base() : host);
+			var texture = colored ? textures.get(KEY).base() : host;
+			expected = mesh() ? null : RenderTypes.entityCutout(texture);
+			glass = RenderTypes.entityTranslucent(texture);
 			extracted = true;
 		}
 
 		void next() {
 			extracted = completed = false;
-			if (step == Step.SERVER_MESH || step == Step.HOT || step == Step.RELOADED_HOT) {
+			if (step == Step.SERVER_MESH || step == Step.HOT || step == Step.SHADER_HOT || step == Step.RELOADED_HOT) {
 				if (image != null || textures.get(KEY) != null || ItemSkins.revision(KEY) != 0 || ItemSkins.model(KEY) != null)
 					throw new AssertionError("Preview binding survived removal");
 				closing = true;
@@ -360,16 +373,52 @@ public final class WorkbenchCheck {
 					|| CommonNetworkCache.INSTANCE.tableRecipe != recipes)
 				throw new AssertionError("Workbench screen survived menu close");
 			checkServerBinding();
-			if (session == 1 && step == Step.HOT) {
+			if (Probe.SHADERS && step == Step.HOT) {
+				if (shaderFrames++ == 0) {
+					ShaderCheck.toggle(true);
+					return false;
+				}
+				ShaderCheck.verify(true);
+				if (shaderFrames > 600) throw new AssertionError("Iris views did not stabilize at " + view);
+				var holder = mc.level.getPlayerByUUID(Combined.HOLDER);
+				if (holder == null || Math.abs(mc.player.getX() - holder.getX() - view.x) > 0.01
+						|| Math.abs(mc.player.getZ() - holder.getZ() - view.z) > 0.01) return false;
+				if (shaderFrames < 5 || !GunCheck.shaderHost()) {
+					stableShaderFrames = 0;
+					lensSamples = 0;
+					return false;
+				}
+				lensSamples += PartCheck.worldGlassSamples();
+				if (++stableShaderFrames < 5) return false;
+				LogUtils.getLogger().info("WORKBENCH_IRIS_LENS view={} frames=5 samples={}", view, lensSamples);
+				if (lensSamples > 0) visibleViews++;
+				if (view != LensView.RETURN) {
+					view = LensView.values()[view.ordinal() + 1];
+					lensSamples = stableShaderFrames = 0;
+					Probe.mark(view.request());
+					return false;
+				}
+				if (visibleViews == 0) throw new AssertionError("No visible third-person Iris lens in any view");
+				step = Step.SHADER;
+			}
+			if (step == Step.HOT || step == Step.SHADER_HOT) {
+				if (step == Step.SHADER_HOT) {
+					if (returnFrames++ == 0) {
+						ShaderCheck.toggle(false);
+						return false;
+					}
+					ShaderCheck.verify(false);
+					if (returnFrames < 5 || !GunCheck.shaderReturn()) return false;
+				}
 				step = Step.RELOADED;
 				reload = mc.reloadResourcePacks();
 				return false;
 			}
-			if (session < 2) {
+			if (session + 1 < Probe.MENUS) {
 				session++;
 				previous = menuId;
 				row = -1;
-				step = session == 1 ? Step.REOPEN : Step.RELOADED;
+				if (session == 1) step = Step.REOPEN;
 				closing = false;
 				Probe.mark("bench.open" + session);
 				return false;

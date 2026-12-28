@@ -285,7 +285,7 @@ public final class ProtectedServer {
 		}
 		if (second != b) throw new AssertionError("Lost B during run");
 		if (COMBINED || TRACKING && phase >= AWAY) GunTransfer.checkHolder(b);
-		if (WORKBENCH && phase == 1) WorkbenchServer.tick(a);
+		if (WORKBENCH && phase == 1) WorkbenchServer.tick(a, b);
 		if (!has("next" + phase)) return;
 		int next = phase + 1;
 		if (!has("detached" + next)) verify();

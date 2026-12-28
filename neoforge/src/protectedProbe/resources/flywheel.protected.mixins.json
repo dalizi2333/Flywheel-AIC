@@ -13,7 +13,7 @@
     "WorldSamplesMixin", "InboxMixin", "AvatarSamplesMixin", "AvatarVanillaMixin", "AvatarCloseMixin",
     "BakeGateMixin", "BakeDiscardMixin", "BakeTakeMixin",
     "SelectorCardMixin", "SelectorMaterialMixin",
-    "WorkbenchPipMixin", "WorkbenchSubmitMixin"
+    "WorkbenchPipMixin", "WorkbenchSubmitMixin", "WorkbenchClockMixin"
   ],
   "injectors": {
     "defaultRequire": 1

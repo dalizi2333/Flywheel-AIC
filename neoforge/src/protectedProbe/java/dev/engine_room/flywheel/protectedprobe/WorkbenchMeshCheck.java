@@ -52,6 +52,10 @@ public final class WorkbenchMeshCheck {
 		total++;
 	}
 
+	static boolean bodyReady() {
+		return expected && samples > 0;
+	}
+
 	static int end() {
 		if (draws != (expected ? 1 : 0)) throw new AssertionError("Wrong workbench GPU draw count " + draws);
 		return samples;

@@ -10,11 +10,19 @@ import net.minecraft.world.SimpleMenuProvider;
 /** Mirrors AbstractGunSmithTableBlock.openMenu. Only the block interaction is skipped. */
 final class WorkbenchServer {
 	private static int session, menuId, previous;
+	private static int view;
 
 	private WorkbenchServer() {}
 
-	static void tick(ServerPlayer player) {
+	static void tick(ServerPlayer player, ServerPlayer holder) {
 		if (player == null || !Probe.A.equals(player.getGameProfile().name())) throw new AssertionError("Lost workbench viewer");
+		if (Probe.SHADERS && session == 2 && menuId == 0 && view < LensView.RETURN.ordinal()) {
+			var next = LensView.values()[view + 1];
+			if (Probe.has(next.request())) {
+				player.connection.teleport(holder.getX() + next.x, holder.getY(), holder.getZ() + next.z, next.yaw, next.pitch);
+				view++;
+			}
+		}
 		if (menuId != 0) {
 			if (player.containerMenu == player.inventoryMenu) {
 				if (!Probe.has("bench.closing" + session + "." + menuId)) throw new AssertionError("Unexpected server close");
@@ -26,7 +34,7 @@ final class WorkbenchServer {
 			} else if (!(player.containerMenu instanceof GunSmithTableMenu menu) || menu.containerId != menuId) {
 				throw new AssertionError("Changed server workbench menu");
 			}
-		} else if (session < 3 && Probe.has("bench.open" + session)) {
+		} else if (session < Probe.MENUS && Probe.has("bench.open" + session)) {
 			if (player.containerMenu != player.inventoryMenu) throw new AssertionError("Unexpected previous container");
 			var table = DefaultAssets.DEFAULT_BLOCK_ID;
 			menuId = player.openMenu(new SimpleMenuProvider((id, inv, p) -> new GunSmithTableMenu(id, inv, table),
@@ -36,6 +44,6 @@ final class WorkbenchServer {
 				throw new AssertionError("Invalid server workbench");
 			LogUtils.getLogger().info("WORKBENCH_MENU open={} id={}", session, menuId);
 		}
-		if (Probe.has("next1") && (session != 3 || menuId != 0)) throw new AssertionError("Incomplete workbench sessions");
+		if (Probe.has("next1") && (session != Probe.MENUS || menuId != 0)) throw new AssertionError("Incomplete workbench sessions");
 	}
 }

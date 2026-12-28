@@ -9,6 +9,8 @@ param(
     [string] $LegacyYsmJar,
     [switch] $Selector,
     [switch] $Workbench,
+    [switch] $Parts,
+    [string] $IrisFixture,
     [string] $AvatarAsset,
     [string] $PgBin,
     [switch] $Combined,
@@ -31,6 +33,10 @@ $restartB = $SharedAvatars -or $SplitViews
 $twoAvatars = $SplitViews -or $HotSwap
 $threeViewers = $restartB -or $HotSwap
 if ($Workbench -and !$Combined) { throw '-Workbench requires -Combined' }
+if ($Parts -and !$Workbench -and !($Observers -and $Instances -and !$YsmJar -and !$Tracking -and !$Cluster -and !$Realms -and !$Retry)) {
+    throw '-Parts requires -Combined -Workbench or -Instances -Observers'
+}
+if ($IrisFixture -and !($Parts -and $Workbench)) { throw '-IrisFixture requires -Parts -Workbench' }
 if (($LegacyYsmJar -or $Selector) -and (!$avatar -or $threeViewers)) {
     throw '-LegacyYsmJar and -Selector require the two-client avatar fixture'
 }
@@ -125,6 +131,28 @@ if ($LegacyYsmJar) {
 }
 if ($Selector) { $null = New-Item -ItemType File "$base/selector" }
 if ($Workbench) { $null = New-Item -ItemType File "$base/workbench" }
+if ($Parts) {
+    $null = New-Item -ItemType File "$base/parts"
+    & "$PSScriptRoot/parts.ps1" -HostPack $HostPack -Destination "$base/fixture/fwprobe"
+    $HostPack = "$base/fixture/fwprobe"
+}
+if ($IrisFixture) {
+    $iris = (Resolve-Path -LiteralPath $IrisFixture).Path
+    $packs = @(Get-ChildItem -LiteralPath "$iris/shaderpacks" -File -Filter '*.zip')
+    if ($packs.Count -ne 1 -or $packs[0].Name -cnotmatch '^[A-Za-z0-9._+-]+\.zip$') { throw 'Expected one named shader pack ZIP' }
+    $pack = $packs[0].Name
+    $pack | Set-Content -Encoding ascii "$base/shaderpack"
+    $viewer = "$base/ViewerA"
+    $null = New-Item -ItemType Directory "$viewer/mods" -Force
+    foreach ($prefix in 'iris','sodium-neoforge') {
+        $jar = @(Get-ChildItem -LiteralPath "$iris/mods" -File -Filter "$prefix-*.jar")
+        if ($jar.Count -ne 1) { throw "Expected one $prefix JAR" }
+        Copy-Item -LiteralPath $jar[0].FullName -Destination "$viewer/mods"
+    }
+    Copy-Item -LiteralPath "$iris/shaderpacks" -Destination "$viewer/shaderpacks" -Recurse
+    @("shaderPack=$pack", 'enableShaders=false', 'disableUpdateMessage=true', 'maxShadowRenderDistance=32') |
+        Set-Content -Encoding ascii "$viewer/config/iris.properties"
+}
 if ($SharedAvatars) {
     $null = New-Item -ItemType File "$base/shared-avatars"
     $digest | Set-Content -Encoding ascii "$base/hash-x"
@@ -358,14 +386,31 @@ try {
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     $required = @()
     if ($Workbench) {
-        $required += 'WORKBENCH_PASS observer=A steps=10 menus=3 additional=5 localMaterials=3 released=3'
+        $menus = 3
+        $additional = 5
+        if ($IrisFixture) {
+            $menus = 4
+            $additional = 7
+            $required += "WORKBENCH_SHADER_TOGGLE enabled=true pack=$pack", "WORKBENCH_SHADER_TOGGLE enabled=false pack=$pack"
+            $required += 'WORKBENCH_SHADER_HOST hand=264 world=264 grant=true'
+            $required += 'WORKBENCH_SHADER_RETURN world=5784 uploads=2'
+            foreach ($angle in 'FRONT','RIGHT','NEAR','LEFT','RETURN') {
+                $required += "WORKBENCH_IRIS_LENS view=$angle frames=5"
+            }
+            foreach ($step in 'SHADER','SHADER_HOT') {
+                $required += "WORKBENCH_DRAW step=$step collector=264 independent=0"
+                $required += "PART_PANEL step=$step mask=15"
+            }
+        }
+        $required += "WORKBENCH_PASS observer=A steps=10 menus=$menus additional=$additional localMaterials=3 released=3"
         $required += 'WORKBENCH_VBO_PASS draws=6 vertices=5784 buffers=2 revoked=true'
         $required += 'WORKBENCH_RELOAD_PASS oldBufferClosed=true grantRetained=true'
         $required += 'WORKBENCH_DRAW step=REVOKE_MESH_AFTER_EXTRACTION collector=264 independent=0'
         foreach ($step in 'SERVER_MESH','REOPEN','ZOOM','HOT','RELOADED','RELOADED_HOT') {
             $required += "WORKBENCH_DRAW step=$step collector=0 independent=5784"
+            if ($Parts) { $required += "PART_PANEL step=$step mask=15" }
         }
-        foreach ($event in 'open=0','close=0','open=1','close=1','open=2','close=2') {
+        foreach ($event in (0..($menus-1) | ForEach-Object { "open=$_"; "close=$_" })) {
             if (!(Select-String -LiteralPath "$serverDir/Server.log" -SimpleMatch "WORKBENCH_MENU $event id=" -Quiet)) {
                 throw "Missing workbench server event $event"
             }

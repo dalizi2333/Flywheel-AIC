@@ -5,6 +5,8 @@ import java.util.UUID;
 
 import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.item.IGun;
+import com.tacz.guns.api.item.attachment.AttachmentType;
+import com.tacz.guns.api.item.builder.AttachmentItemBuilder;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 
 import dev.engine_room.flywheel.api.skin.ItemSkinInstance;
@@ -30,6 +32,15 @@ final class GunTransfer {
 		var plain = GunItemBuilder.create().setId(GEAR).build();
 		check(plain, null);
 		var marked = plain.copy();
+		if (Probe.PARTS) {
+			var gun = (IGun) marked.getItem();
+			for (var id : new String[]{"muzzle", "grip", "scope"}) {
+				var key = Identifier.fromNamespaceAndPath("fwprobe", id);
+				gun.installAttachment(marked, AttachmentItemBuilder.create().setId(key).build());
+				if (!key.equals(gun.getAttachmentId(marked, AttachmentType.valueOf(id.toUpperCase(java.util.Locale.ROOT)))))
+					throw new AssertionError("Failed to install " + key);
+			}
+		}
 		ItemSkinInstance.mark(marked, ADAPTER, GEAR, instance);
 
 		// Face the midpoint from opposite ends of the same loaded, flat chunk.
