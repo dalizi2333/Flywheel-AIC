@@ -36,7 +36,7 @@ if ($Workbench -and !$Combined) { throw '-Workbench requires -Combined' }
 if ($Parts -and !$Workbench -and !($Observers -and $Instances -and !$YsmJar -and !$Tracking -and !$Cluster -and !$Realms -and !$Retry)) {
     throw '-Parts requires -Combined -Workbench or -Instances -Observers'
 }
-if ($IrisFixture -and !($Parts -and $Workbench)) { throw '-IrisFixture requires -Parts -Workbench' }
+if ($IrisFixture -and !$Parts) { throw '-IrisFixture requires -Parts' }
 if (($LegacyYsmJar -or $Selector) -and (!$avatar -or $threeViewers)) {
     throw '-LegacyYsmJar and -Selector require the two-client avatar fixture'
 }
@@ -385,25 +385,32 @@ try {
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     $required = @()
+    if ($IrisFixture) {
+        $required += "WORKBENCH_SHADER_TOGGLE enabled=true pack=$pack", "WORKBENCH_SHADER_TOGGLE enabled=false pack=$pack"
+        $required += 'IRIS_PROGRAM world='
+        if (!$Workbench) {
+            $required += 'IRIS_UPLOAD world=false vertices=5784', 'IRIS_HAND_PASS frames=5 vertices=5784', 'IRIS_HAND_RETURN frames=5 vertices=5784'
+        }
+    }
     if ($Workbench) {
         $menus = 3
         $additional = 5
         if ($IrisFixture) {
             $menus = 4
             $additional = 7
-            $required += "WORKBENCH_SHADER_TOGGLE enabled=true pack=$pack", "WORKBENCH_SHADER_TOGGLE enabled=false pack=$pack"
-            $required += 'WORKBENCH_SHADER_HOST hand=264 world=264 grant=true'
+            $required += 'IRIS_UPLOAD world=true vertices=5784', 'WORKBENCH_SHADER_MESH hand=264 world=5784 grant=true ranges=3'
             $required += 'WORKBENCH_SHADER_RETURN world=5784 uploads=2'
             foreach ($angle in 'FRONT','RIGHT','NEAR','LEFT','RETURN') {
                 $required += "WORKBENCH_IRIS_LENS view=$angle frames=5"
             }
             foreach ($step in 'SHADER','SHADER_HOT') {
-                $required += "WORKBENCH_DRAW step=$step collector=264 independent=0"
+                $required += "WORKBENCH_DRAW step=$step collector=0 independent=5784"
                 $required += "PART_PANEL step=$step mask=15"
             }
         }
         $required += "WORKBENCH_PASS observer=A steps=10 menus=$menus additional=$additional localMaterials=3 released=3"
-        $required += 'WORKBENCH_VBO_PASS draws=6 vertices=5784 buffers=2 revoked=true'
+        if ($IrisFixture) { $required += 'WORKBENCH_VBO_PASS draws=8 vertices=5784 buffers=3 revoked=true' }
+        else { $required += 'WORKBENCH_VBO_PASS draws=6 vertices=5784 buffers=2 revoked=true' }
         $required += 'WORKBENCH_RELOAD_PASS oldBufferClosed=true grantRetained=true'
         $required += 'WORKBENCH_DRAW step=REVOKE_MESH_AFTER_EXTRACTION collector=264 independent=0'
         foreach ($step in 'SERVER_MESH','REOPEN','ZOOM','HOT','RELOADED','RELOADED_HOT') {
@@ -438,7 +445,7 @@ try {
     if ($restartB) { $logs += "$base/ViewerB/Rejoin$rejoinB.log" }
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|IRIS_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }

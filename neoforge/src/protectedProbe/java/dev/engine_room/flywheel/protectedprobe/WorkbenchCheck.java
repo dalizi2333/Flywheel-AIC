@@ -248,7 +248,7 @@ public final class WorkbenchCheck {
 
 		boolean mesh() {
 			return switch (step) {
-				case SERVER_MESH, REOPEN, ZOOM, HOT, RELOADED, RELOADED_HOT -> true;
+				case SERVER_MESH, REOPEN, ZOOM, HOT, SHADER, SHADER_HOT, RELOADED, RELOADED_HOT -> true;
 				default -> false;
 			};
 		}
@@ -383,7 +383,7 @@ public final class WorkbenchCheck {
 				var holder = mc.level.getPlayerByUUID(Combined.HOLDER);
 				if (holder == null || Math.abs(mc.player.getX() - holder.getX() - view.x) > 0.01
 						|| Math.abs(mc.player.getZ() - holder.getZ() - view.z) > 0.01) return false;
-				if (shaderFrames < 5 || !GunCheck.shaderHost()) {
+				if (shaderFrames < 5 || !GunCheck.shaderWorld()) {
 					stableShaderFrames = 0;
 					lensSamples = 0;
 					return false;

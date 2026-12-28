@@ -200,14 +200,14 @@ $body = 'build/fixture/advanced.fwavatar'
 
 ### 三附件与半透明镜片
 
-沿用上节的 `$mods`、`$body` 和[原始测试枪](#如何复测)。使用包含本次手部顺序修复的 TaCZ 26.1.2 开发分支。两次运行分别验证持枪转手和工作台光影。第一个命令仅需 TaCZ，第二个命令还需 YSM。运行前将兼容 NeoForge 26.1.2 的 Iris 和 Sodium 放入 `build/iris/mods`，文件名分别以 `iris-`、`sodium-neoforge-` 开头。在 `build/iris/shaderpacks` 放一份光影 ZIP 和可选的同名配置文件。光影只装在 A，B 为对照。省略 `-IrisFixture` 可复测无光影的三个工作台。
+沿用上节的 `$mods`、`$body` 和[原始测试枪](#如何复测)。使用包含 `ShaderMesh` 的配套 TaCZ 26.1.2 开发构建。第一轮让 A 持标记枪并在开关光影后继续换槽、丢枪和转手。第二轮需要 YSM，让 A 看 B 持标记枪并打开工作台。运行前将兼容 NeoForge 26.1.2 的 Iris 和 Sodium 放入 `build/iris/mods`，文件名分别以 `iris-`、`sodium-neoforge-` 开头。在 `build/iris/shaderpacks` 放一份光影 ZIP 和可选的同名配置文件。光影只装在 A，B 为对照。省略 `-IrisFixture` 可复测无光影路径。
 
 ```powershell
 $test = './neoforge/src/verification/protected/run.ps1'
 $gun = 'build/fixture/mare-io.fwskin'
 $hostGun = 'build/fixture/tacz/fwprobe'
 & $test -Parts -Instances -Observers -Asset $gun -HostPack $hostGun `
-    -TaCZJar $mods.TaCZJar -PgBin $mods.PgBin
+    -TaCZJar $mods.TaCZJar -PgBin $mods.PgBin -IrisFixture build/iris
 & $test @mods -Combined -Workbench -Parts -Asset $gun -HostPack $hostGun `
     -AvatarAsset $body -IrisFixture build/iris
 ```
@@ -220,19 +220,34 @@ $hostGun = 'build/fixture/tacz/fwprobe'
 |---|---:|---:|---:|---:|---:|
 | 开始与重开，缩放 70 | 5,784 | 1,421 | 1,699 | 2,027 | 458 |
 | 放大到 90 | 5,784 | 1,589 | 2,815 | 3,321 | 737 |
-| 光影开启，缩放 70 | 264 | 1,672 | 1,936 | 1,614 | 144 |
+| 旧版光影回退基线，缩放 70 | 264 | 1,672 | 1,936 | 1,614 | 144 |
+| Iris 独立网格，缩放 70 | 5,784 | 1,421 | 1,699 | 2,027 | 458 |
 
 手部原先在半透明层之后才绘制 GPU 枪身，带半透明骨骼的批次现在在手部实心阶段末尾绘制不透明组。普通手部和 Iris 的 `HAND_SOLID` 分别检查当前阶段，保留镜内二次渲染和高倍镜深度遮罩的原有时机。换槽和丢枪期间允许客户端把多个堆栈合并到一次绘制，稳定后逐件核对数量和顺序。
 
 10 阶段转手复测中，A 首次持有马娘枪及换槽后重新拿起时都提交 5,784 顶点，三个附件各一份。丢地和 B 拾取后，A 继续看到 5,784 顶点，B 始终看到 264 顶点。地面阶段世界中有两把枪和两块镜片，只有一把枪安装了三件附件。A 共收 3 个模型包、188,958 字节和 2 次清除，B 零字节。两端合计 24 次目录扫描和两份 JFR 写入检查均通过。
 
-光影对照使用 NeoForge 26.1.2.126、Iris 1.11.4、Sodium 0.9.2 和 Complementary Unbound r5.8.1。通过 Iris API 在同一会话中开关光影，同时检查实际光影管线、包名和 TaCZ 的识别结果。A 持普通枪，B 持带标记的枪。四次打开工作台共 17 步。开光影时，A 看 B 和预览带标记配方产物都回退到宿主枪身，授权仍生效。关闭光影时 A 看 B 自动恢复马娘枪，之后再触发单独的资源重载。世界网格首次授权、关光影、资源重载分别上传一次，每次重建后只留一个有效缓冲。没有额外收包。
+**历史基线**（TaCZ `e5c67a9`，配套 Flywheel `15dc6b97`）。光影对照使用 NeoForge 26.1.2.126、Iris 1.11.4、Sodium 0.9.2 和 Complementary Unbound r5.8.1。通过 Iris API 在同一会话中开关光影，同时检查实际光影管线、包名和 TaCZ 的识别结果。A 持普通枪，B 持带标记的枪。四次打开工作台共 17 步。开光影时，A 看 B 和预览带标记配方产物都回退到宿主枪身，授权仍生效。关闭光影时 A 看 B 自动恢复马娘枪，之后再触发单独的资源重载。世界网格首次授权、关光影、资源重载分别上传一次，每次重建后只留一个有效缓冲。没有额外收包。
 
 使用修复后的手部路径，开启光影时连续五帧都先画不透明组再画镜片，A 第一人称每帧有 118 个镜片样本通过深度测试。光影轮共 8 个授权阶段，A 收到 6 个模型包、502,314 字节，B 未收到受保护数据。两端 20 次目录扫描与两份 JFR 写入审计均通过。
 
 [多视角对照](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/LensView.java)中，B 保持原地持枪，专服仅移动 A。在 Iris 光影开启时，第三人称镜片在右侧 2.5 格近景累计通过 85 个样本，正面 6 格、正面 2.5 格、左侧 2.5 格和回到初始位置都为 0。每个位置连续采集五帧，均检查三件附件各一份、镜片一份及枪身先画。该对照验证了镜片确实可见，也说明单个视角的零样本不足以认定漏画。
 
-该路径只验证 Iris 下的宿主回退。开启光影时尚不能显示受保护独立网格。测试不涵盖动态准星、高倍镜遮罩、其他光影包或最终画面调色。只读取公开宿主镜片的纹理，不保存游戏截图。
+### Iris 下的独立网格
+
+授权、协议和 FWS1 格式沿用原有实现。TaCZ 在提交组完整、骨骼顺序一致且光照和顶点格式匹配时，按目标取当前授权。每个布局上传一个按骨骼分段的扩展实体缓冲。手部与世界分别注册 Iris 的 HAND 和 ENTITIES 程序。每根骨骼独立绘制，保证着色器读取该骨骼的模型视图和法线变换。工作台使用 Flywheel 的离屏入口和常规刚性合批。
+
+[绘制探针](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/GunCheck.java)核对扩展步长、缓冲身份、连续顶点区间、会话纹理、Iris 变换 uniform 及通过深度测试的样本。测试包须提供 `iris_NormalMat` 或 `iris_ModelViewMatInverse`。关闭光影后还要确认旧扩展缓冲已释放。同一阶段内不允许因光影切换而额外收包。
+
+[配套 TaCZ 构建](https://github.com/dalizi2333/TaCZ_Renovated/blob/dfc654855e68689e32668a8c505573317d43445d/docs/records/FLYWHEEL_IRIS_26_1_2.md)使用相同的渲染与收包代码跑两轮。A 自持标记枪时，开光影和关光影各连续五帧通过。光影开启时每帧三次绘制，最后一帧枪身通过 161,939 个样本，镜片通过 1,292 个样本。关闭光影后恢复单次合批，仍为 5,784 顶点。换槽、丢地、转手、撤权和重新授权都发生在关闭光影后。
+
+本机使用 NeoForge 26.1.2.126、Iris 1.11.4、Sodium 0.9.2 和 Complementary Unbound r5.8.1。标记枪由 B 持有时，A 手里同款未标记枪仍画 264 顶点。A 看 B 的 5 个视角各连续 5 帧通过，单帧枪身样本数为 2,671 到 23,932。世界缓冲只上传一次，步长 56 字节，共 323,904 字节。三个区间各有 1,128、2,400 和 2,256 个顶点。镜片在右侧近景和正面近景分别累计通过 1,151 和 730 个样本，其余三个位置为零。三个附件和镜片每帧各提交一份。
+
+A 打开工作台时，带标记的配方产物在开光影的两次预览中都绘制 5,784 个独立顶点，原枪身提交 0 顶点，枪身各通过 28,186 个样本。全程四次开窗、17 步、8 次独立网格绘制。切换光影和资源重载各重建一次预览缓冲，同代复用，撤权后释放。
+
+两轮分别通过 10 和 8 个阶段。A 分别收到 188,958 字节的枪模型和 502,314 字节的枪及角色模型。B 两轮均为零。两端共 44 次目录检查、4 份 JFR 写入审计通过。写入检查覆盖会话接收端和新建的 ShaderMesh。A 在第一轮撤权期间进入暂停菜单，恢复后由同一客户端继续完成测试。
+
+本轮未覆盖高倍镜裁剪、镜内二次世界渲染、动态准星、光影开启时的地面掉落物及其他光影包。只验证调色板和公开半透明镜片，未验证专用 PBR 贴图、按物品 ID 的材质规则或最终调色。采样数是通过深度测试的样本数，可含重复覆盖。测试不保存画面。
 
 ### 同服联合验收
 
@@ -433,7 +448,7 @@ A 的第一人称替换网格只上传一次，失去持有权后由下一轮检
 
 [测试用 OpenGL 查询](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/mixin/WorldSamplesMixin.java)包围实际的索引绘制，要求稳定帧中世界枪械的 `GL_SAMPLES_PASSED` 大于零。在一次验收帧中，落地枪在 A、B 端各有 5,094 和 3,603 个采样通过深度测试。B 拾取后，A 视角下 B 右手的 Mare-io 有 2,961 个采样通过。采样数随角度和动画变化，无法据此判断最终画面逐像素一致或估算渲染性能。探针只读取计数，未保存画面。
 
-范围限于正常主画面的近距离 TaCZ 同骨架受光裁切网格。需要启用 `MeshGpuBaking`、`MeshGpuWorld` 和 Flywheel 合批。TaCZ 沿用主手判定，此处实测右主手。镜内二次渲染、光影、半透明、展示框及 GPU 路径拒绝的提交仍走宿主回退。该测试不证明所有距离、视角和光影组合都能换网格。
+范围限于正常主画面的近距离 TaCZ 同骨架受光裁切网格。需要启用 `MeshGpuBaking`、`MeshGpuWorld` 和 Flywheel 适配。TaCZ 沿用主手判定，此处实测右主手。镜内二次渲染、半透明、展示框及 GPU 路径拒绝的提交仍走宿主回退。[Iris 的独立网格](#iris-下的独立网格)另有专项验收。
 
 ### 离开跟踪范围、返回与重连
 

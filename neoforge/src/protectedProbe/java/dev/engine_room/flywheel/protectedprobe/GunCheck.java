@@ -1,9 +1,13 @@
 package dev.engine_room.flywheel.protectedprobe;
 
+import static org.lwjgl.opengl.GL33C.*;
+
 import java.util.ArrayList;
 import java.util.List;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.opengl.GlTexture;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.textures.GpuTexture;
 import com.tacz.guns.api.item.IGun;
@@ -34,6 +38,9 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	private static Identifier remoteKey;
 
 	private static int lastSamples, groundSamples, remoteSamples;
+	private static GpuBuffer shaderVbo;
+	private static int shaderRanges, shaderVertices, shaderSamples, shaderUploads, query;
+	private static int shaderProgram, pendingStride;
 
 	public static boolean measureWorld() {
 		return Probe.OBSERVERS;
@@ -52,6 +59,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 			ground = remote = plain = worldUploads = 0;
 			remoteKey = null;
 			lastSamples = groundSamples = remoteSamples = 0;
+			shaderRanges = shaderVertices = shaderSamples = 0;
 			batched = false;
 		});
 	}
@@ -113,18 +121,96 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		}
 	}
 
-	static boolean shaderHost() {
-		if (batched || handTotal != ORIGINAL || remote != ORIGINAL || worldUploads != 0 || ItemSkins.model(Probe.TARGET) == null) {
+	@Override
+	public void shaderUploaded(Identifier key, boolean world, GpuBuffer buffer, int count, int stride) {
+		if (!Probe.SHADERS || !Probe.TARGET.equals(key) || world != Probe.WORKBENCH || count != MARE
+				|| stride <= DefaultVertexFormat.ENTITY.getVertexSize() || buffer.size() != (long) count * stride
+				|| buffer.isClosed() || ++shaderUploads != 1)
+			throw new AssertionError("Unexpected shader upload " + key + " world=" + world + " stride=" + stride);
+		shaderVbo = buffer;
+		pendingStride = stride;
+	}
+
+	@Override
+	public void beforeShaderRange(PolyMeshGpuRenderer.DrawEntry entry, int firstVertex) {
+		var model = ItemSkins.model(Probe.TARGET);
+		if (model == null || !Probe.TARGET.equals(entry.display()) || !model.texture.equals(entry.texture())
+				|| (entry.world() != null) != Probe.WORKBENCH || entry.bone().vertexBuffer != shaderVbo
+				|| shaderVbo.isClosed() || firstVertex != shaderVertices || query != 0)
+			throw new AssertionError("Wrong shader range " + firstVertex + " " + status());
+		// Keep the receiver's upload stack completely free of I/O, including probe logs.
+		if (pendingStride != 0) {
+			com.mojang.logging.LogUtils.getLogger().info("IRIS_UPLOAD world={} vertices={} stride={}",
+					entry.world() != null, MARE, pendingStride);
+			pendingStride = 0;
+		}
+		query = glGenQueries();
+		glBeginQuery(GL_SAMPLES_PASSED, query);
+	}
+
+	@Override
+	public void afterShaderRange(PolyMeshGpuRenderer.DrawEntry entry, boolean completed) {
+		glEndQuery(GL_SAMPLES_PASSED);
+		try {
+			shaderSamples += glGetQueryObjecti(query, GL_QUERY_RESULT);
+		} finally {
+			glDeleteQueries(query);
+			query = 0;
+		}
+		if (!completed) return; // Do not mask a failed draw with a stale texture assertion.
+		shaderRanges++;
+		shaderVertices += entry.bone().indexCount / 6 * 4;
+		var texture = Minecraft.getInstance().getTextureManager().getTexture(entry.texture()).getTexture();
+		int active = glGetInteger(GL_ACTIVE_TEXTURE);
+		try {
+			glActiveTexture(GL_TEXTURE0);
+			int program = glGetInteger(GL_CURRENT_PROGRAM);
+			if (!(texture instanceof GlTexture gl) || gl.isClosed()) throw new AssertionError("Missing session palette");
+			int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
+			if (bound != gl.glId() || program == 0)
+				throw new AssertionError("Iris albedo expected=" + gl.glId() + " bound=" + bound + " program=" + program);
+			if (shaderProgram != program) {
+				int normal = glGetUniformLocation(program, "iris_NormalMat");
+				int inverse = glGetUniformLocation(program, "iris_ModelViewMatInverse");
+				if (normal < 0 && inverse < 0) throw new AssertionError("Missing Iris transform uniforms in program " + program);
+				shaderProgram = program;
+				com.mojang.logging.LogUtils.getLogger().info("IRIS_PROGRAM world={} id={} normal={} inverse={}",
+						entry.world() != null, program, normal, inverse);
+			}
+		} finally {
+			glActiveTexture(active);
+		}
+	}
+
+	private static boolean shaderMesh() {
+		return shaderRanges == 3 && shaderVertices == MARE && shaderSamples > 0 && shaderUploads == 1
+				&& shaderVbo != null && !shaderVbo.isClosed() && ItemSkins.model(Probe.TARGET) != null;
+	}
+
+	static boolean irisHand() {
+		var player = Minecraft.getInstance().player;
+		return !batched && draws == 3 && handTotal == MARE && shaderMesh() && player != null
+				&& Probe.TARGET.equals(ItemSkins.modelKey(player.getMainHandItem())) && vbo != null && vbo.isClosed();
+	}
+
+	static boolean returnHand() {
+		return shaderVbo != null && shaderVbo.isClosed() && shaderRanges == 0 && mareUploads == 2 && matches(true, true);
+	}
+
+	static boolean shaderWorld() {
+		if (batched || handTotal != ORIGINAL || remote != MARE || worldUploads != 0 || !shaderMesh()) {
 			com.mojang.logging.LogUtils.getLogger().info("WORKBENCH_SHADER_WAIT handTotal={} {}", handTotal, status());
 			return false;
 		}
 		if (totalWorldUploads != 1) throw new AssertionError("Unexpected shader-on world upload " + totalWorldUploads);
 		if (!PartCheck.shaderLayers()) throw new AssertionError("Iris hand or world layers " + PartCheck.layers());
-		com.mojang.logging.LogUtils.getLogger().info("WORKBENCH_SHADER_HOST hand={} world={} grant=true {}", handTotal, remote, PartCheck.layers());
+		com.mojang.logging.LogUtils.getLogger().info("WORKBENCH_SHADER_MESH hand={} world={} grant=true ranges={} samples={} {}",
+				handTotal, remote, shaderRanges, shaderSamples, PartCheck.layers());
 		return true;
 	}
 
 	static boolean shaderReturn() {
+		if (shaderVbo == null || !shaderVbo.isClosed() || shaderRanges != 0) return false;
 		if (!batched || draws != 1 || vertices != ORIGINAL || remote != MARE || remoteSamples <= 0
 				|| worldUploads != 0 || ItemSkins.model(Probe.TARGET) == null) return false;
 		verifyRebuild(2);
@@ -244,12 +330,13 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	}
 
 	static void neverMounted() {
-		if (mareUploads != 0 || totalWorldUploads != 0) throw new AssertionError("Unauthorized display mesh uploaded");
+		if (mareUploads != 0 || totalWorldUploads != 0 || shaderUploads != 0) throw new AssertionError("Unauthorized display mesh uploaded");
 		if (Probe.CLUSTER) clusterReleased();
 		else released();
 	}
 
 	static void released() {
+		if (shaderVbo != null && !shaderVbo.isClosed()) throw new AssertionError("Session shader VBO still open");
 		if (ItemSkins.model(Probe.TARGET) != null || ItemSkins.revision(Probe.TARGET) != 0)
 			throw new AssertionError("TaCZ skin binding still installed");
 		if (vbo != null && !vbo.isClosed()) throw new AssertionError("Session hand VBO still open");
@@ -269,6 +356,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 				+ ",mareUploads=" + mareUploads + ",revision=" + ItemSkins.revision(Probe.TARGET)
 				+ ",ground=" + ground + ",remote=" + remote + ",plain=" + plain + ",worldUploads=" + totalWorldUploads
 				+ ",groundSamples=" + groundSamples + ",remoteSamples=" + remoteSamples
+				+ ",iris=" + shaderRanges + "/" + shaderVertices + "/" + shaderSamples + "/" + shaderUploads
 				+ (Probe.CLUSTER ? ",remoteKey=" + remoteKey + ClusterDraw.status()
 						: ",vbo=" + (vbo == null ? "none" : vbo.isClosed() ? "closed" : "open")) + "]";
 	}

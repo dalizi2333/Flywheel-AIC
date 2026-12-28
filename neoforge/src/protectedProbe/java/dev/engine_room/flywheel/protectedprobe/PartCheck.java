@@ -78,6 +78,10 @@ public final class PartCheck {
 		return HAND.matches(8, 1) && WORLD.matches(15, 1) && HAND.glassSamples > 0;
 	}
 
+	static boolean irisHandLayers() {
+		return HAND.matches(15, 1) && HAND.glassSamples > 0;
+	}
+
 	static int worldGlassSamples() {
 		return WORLD.glassSamples;
 	}

@@ -25,6 +25,7 @@ public final class ProtectedClient {
 	private long started, lastLog;
 	private boolean acknowledged, finished, walking;
 	private double homeZ;
+	private IrisHandCheck irisHand;
 
 	public ProtectedClient() {
 		if (WORKBENCH) WorkbenchCheck.install();
@@ -169,6 +170,10 @@ public final class ProtectedClient {
 		int refs = first ? expectedReferences() : 0;
 		if (Receipt.models() > models || Receipt.clears() > clears || Receipt.references() > refs)
 			throw new AssertionError("Unexpected payload at " + role + " phase " + phase);
+		if (irisHand != null && irisHand.running()) {
+			irisHand.tick();
+			return;
+		}
 		// A menu can hide normal hand and world draws. Check those before opening and after closing.
 		if (WORKBENCH && first && phase == 1 && WorkbenchCheck.running()) {
 			WorkbenchCheck.tick(mc);
@@ -192,6 +197,12 @@ public final class ProtectedClient {
 			return;
 		}
 		if (WORKBENCH && first && phase == 1 && !WorkbenchCheck.matches(mc)) {
+			frames = 0;
+			return;
+		}
+		// Hold the marked gun until both pipelines have drawn the very same grant.
+		if (SHADERS && PARTS && OBSERVERS && !COMBINED && first && phase == 1 && irisHand == null) {
+			irisHand = new IrisHandCheck();
 			frames = 0;
 			return;
 		}

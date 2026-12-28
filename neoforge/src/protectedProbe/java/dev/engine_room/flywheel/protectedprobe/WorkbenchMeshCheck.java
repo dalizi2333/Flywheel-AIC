@@ -13,7 +13,7 @@ import net.minecraft.client.Minecraft;
 /** Match actual indexed draws to the panel, then follow the VBO through re-open and revocation. */
 public final class WorkbenchMeshCheck {
 	private static boolean expected;
-	private static int draws, samples, total;
+	private static int draws, samples, total, buffers;
 	private static GpuBuffer vbo;
 
 	private WorkbenchMeshCheck() {}
@@ -45,8 +45,13 @@ public final class WorkbenchMeshCheck {
 		} finally {
 			glActiveTexture(active);
 		}
+		if (Probe.SHADERS && total == 4) {
+			if (vbo == null || !vbo.isClosed()) throw new AssertionError("Old workbench layout retained after shader toggle");
+			vbo = null;
+		}
 		if (vbo != null && mesh.vertexBuffer() != vbo || mesh.vertexBuffer().isClosed())
 			throw new AssertionError("Changed or retired preview VBO");
+		if (vbo == null) buffers++;
 		vbo = mesh.vertexBuffer();
 		samples = passed;
 		total++;
@@ -62,16 +67,17 @@ public final class WorkbenchMeshCheck {
 	}
 
 	static void reloaded() {
-		if (total != 4 || vbo == null || !vbo.isClosed() || ItemSkins.model(Probe.TARGET) == null)
+		if (total != (Probe.SHADERS ? 6 : 4) || vbo == null || !vbo.isClosed() || ItemSkins.model(Probe.TARGET) == null)
 			throw new AssertionError("Expected reload to release the VBO and retain the authorized model");
 		vbo = null;
 		LogUtils.getLogger().info("WORKBENCH_RELOAD_PASS oldBufferClosed=true grantRetained=true");
 	}
 
 	static void revoked() {
-		if (total != 6 || vbo == null || !vbo.isClosed() || ItemSkins.model(Probe.TARGET) != null)
+		if (total != (Probe.SHADERS ? 8 : 6) || buffers != (Probe.SHADERS ? 3 : 2)
+				|| vbo == null || !vbo.isClosed() || ItemSkins.model(Probe.TARGET) != null)
 			throw new AssertionError("Workbench VBO not released on server revoke");
-		LogUtils.getLogger().info("WORKBENCH_VBO_PASS draws={} vertices={} buffers=2 revoked=true", total, GunCheck.MARE);
+		LogUtils.getLogger().info("WORKBENCH_VBO_PASS draws={} vertices={} buffers={} revoked=true", total, GunCheck.MARE, buffers);
 		vbo = null;
 	}
 }
