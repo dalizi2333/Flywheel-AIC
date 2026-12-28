@@ -37,6 +37,10 @@ public final class AvatarCheck {
 	}
 
 	public static void vanilla(int id) {
+		if (Probe.SPLIT) {
+			vanilla |= SplitAvatarCheck.vanillaBit(id);
+			return;
+		}
 		if (Probe.SHARED) {
 			SharedAvatarCheck.vanilla(id);
 			return;
@@ -65,6 +69,7 @@ public final class AvatarCheck {
 			if (success) {
 				int passed = glGetQueryObjecti(query, GL_QUERY_RESULT);
 				if (Probe.SHARED) SharedAvatarCheck.drawn(mesh, bones, gpuPalette, passed);
+				if (Probe.SPLIT) SplitAvatarCheck.drawn(mesh, bones, gpuPalette);
 				samples += passed;
 				draws++;
 			}
@@ -120,12 +125,21 @@ public final class AvatarCheck {
 		return ((GlBuffer) field(field(part, "mesh"), "vertices")).handle();
 	}
 
-	static boolean remoteMatches(boolean first, int phase) {
-		if (!ModList.get().isLoaded("ysm") || !ModList.get().isLoaded("tacz"))
-			throw new AssertionError("Expected both YSM and TaCZ");
+	static void checkLocal() {
 		if (avatar() != null || (boolean) state("sessionModelActive") || (long) state("sessionRevision") != 0
 				|| !"".equals(state("currentSkin")) || (boolean) state("sessionBodyDrawn"))
 			throw new AssertionError("Remote model leaked to the local player");
+	}
+
+	static boolean splitFrame(int required, int forbidden, boolean expected) {
+		return (vanilla & required) == required && (vanilla & forbidden) == 0
+				&& (expected ? draws == 1 && samples > 0 : draws == 0);
+	}
+
+	static boolean remoteMatches(boolean first, int phase) {
+		if (!ModList.get().isLoaded("ysm") || !ModList.get().isLoaded("tacz"))
+			throw new AssertionError("Expected both YSM and TaCZ");
+		checkLocal();
 		if (!first || !Combined.BODY.active(phase)) {
 			// Losing tracking can hide the old entry before its next render-thread prune.
 			if ((boolean) remote("remoteModelActive") || (boolean) remote("remoteBodyDrawn") || revision != closedRevision)
@@ -136,7 +150,10 @@ public final class AvatarCheck {
 		if (!(boolean) remote("remoteModelActive") || !(boolean) remote("remoteBodyDrawn")
 				|| (long) remote("remoteRevision") != Receipt.avatarRevision() || vanilla != 0 || draws != 1 || samples <= 0)
 			return false;
-		var model = remote("remoteModel");
+		return remoteLive(remote("remoteModel"));
+	}
+
+	static boolean remoteLive(Object model) {
 		if (model == null || field(model, "leftArm") != null || field(model, "rightArm") != null)
 			throw new AssertionError("Expected a remote body without first-person arms");
 		if (texture == 0) {
@@ -243,6 +260,7 @@ public final class AvatarCheck {
 			return;
 		}
 		if (!Probe.AVATAR && !Probe.COMBINED) return;
+		if (Probe.SPLIT) SplitAvatarCheck.closed(model);
 		int id = (int) field(model, "texture");
 		boolean alive = glIsTexture(id);
 		var liveBuffers = buffers.stream().filter(handle -> glIsBuffer(handle)).toList();
@@ -274,7 +292,8 @@ public final class AvatarCheck {
 	}
 
 	static String status() {
-		var current = Probe.COMBINED ? remote("remoteRevision") : state("sessionRevision");
+		var current = Probe.SPLIT ? remote("remoteRevision", SplitViews.C_ID)
+				: Probe.COMBINED ? remote("remoteRevision") : state("sessionRevision");
 		return "Avatar[revision=" + current + ",closed=" + closedRevision + ",vanilla=" + vanilla + ",draws=" + draws
 				+ ",samples=" + samples + ",buffers=" + buffers.size() + "]";
 	}

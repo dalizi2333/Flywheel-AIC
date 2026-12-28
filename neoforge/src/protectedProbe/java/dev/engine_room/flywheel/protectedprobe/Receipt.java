@@ -22,6 +22,11 @@ public final class Receipt {
 	private static long fullBytes, referenceBytes;
 	private static volatile long avatarRevision;
 	private static boolean missed;
+	private static volatile String clientRole;
+
+	static void observeAs(String role) {
+		clientRole = role;
+	}
 	private static final Map<String, Ledger> sent = new HashMap<>();
 	private static final Ledger incoming = new Ledger();
 	private static final Ledger empty = new Ledger();
@@ -30,7 +35,7 @@ public final class Receipt {
 		private final Map<Identifier, Counts> targets = new HashMap<>();
 		private volatile Counts total = EMPTY;
 
-		void add(CustomPacketPayload payload) {
+		void add(CustomPacketPayload payload, String role) {
 			var key = switch (payload) {
 			case SkinAvatarUpdate avatar -> avatar.target();
 			case SkinRemoteAvatarUpdate remote -> remote.target();
@@ -39,7 +44,7 @@ public final class Receipt {
 			default -> ((SkinUpdate) payload).target();
 			};
 			var before = targets.getOrDefault(key, EMPTY);
-			var after = before.add(payload);
+			var after = before.add(payload, role);
 			targets.put(key, after);
 			total = new Counts(total.models + after.models - before.models, total.references + after.references - before.references,
 					total.clears + after.clears - before.clears,
@@ -55,16 +60,16 @@ public final class Receipt {
 	private Receipt() {}
 
 	private record Counts(int models, int references, int clears, long bytes, String digest, boolean valid) {
-		Counts add(CustomPacketPayload payload) {
+		Counts add(CustomPacketPayload payload, String role) {
 			if (payload instanceof SkinRemoteAvatarUpdate remote) {
 				return new Counts(models + 1, references, clears, bytes + remote.asset().encodedSize(),
-						remote.asset().digest(), valid && (Probe.COMBINED || Probe.SHARED) && remote.asset().isAvatar()
+						remote.asset().digest(), valid && (Probe.COMBINED || Probe.SHARED || Probe.SPLIT) && remote.asset().isAvatar()
 								&& expected(remote.adapter().toString(), remote.target())
-								&& Probe.hash(remote.target()).equals(remote.asset().digest()));
+								&& (Probe.SPLIT ? SplitViews.digest(role) : Probe.hash(remote.target())).equals(remote.asset().digest()));
 			}
 			if (payload instanceof SkinAvatarUpdate avatar) {
 				return new Counts(models + 1, references, clears, bytes + avatar.asset().encodedSize(),
-						avatar.asset().digest(), valid && Probe.AVATAR && !Probe.SHARED && avatar.asset().isAvatar()
+						avatar.asset().digest(), valid && Probe.AVATAR && !Probe.SHARED && !Probe.SPLIT && avatar.asset().isAvatar()
 								&& expected(avatar.adapter().toString(), avatar.target()));
 			}
 			if (payload instanceof SkinModelReference ref) {
@@ -91,6 +96,7 @@ public final class Receipt {
 		}
 
 		private static boolean expected(String adapter, Identifier target) {
+			if (Probe.SPLIT) return adapter.equals("ysm:avatar") && SplitViews.TARGET.equals(target);
 			if (Probe.SHARED) return adapter.equals("ysm:avatar") && SharedAvatars.KEYS.contains(target);
 			if (Probe.AVATAR) return adapter.equals("ysm:avatar") && Probe.TARGET.equals(target);
 			if (Probe.COMBINED && adapter.equals("ysm:avatar")) return Combined.BODY.key().equals(target);
@@ -132,7 +138,7 @@ public final class Receipt {
 		if (payload instanceof SkinRemoteAvatarUpdate remote) avatarRevision = remote.revision();
 		if (payload instanceof SkinModelReference) referenceBytes += size;
 		else fullBytes += size;
-		incoming.add(payload);
+		incoming.add(payload, clientRole);
 	}
 
 	static synchronized String codecStats() {
@@ -140,7 +146,7 @@ public final class Receipt {
 	}
 
 	public static synchronized void decoded(CustomPacketPayload payload) {
-		incoming.add(payload);
+		incoming.add(payload, clientRole);
 	}
 
 	public static int models() { return incoming.total.checked().models; }
@@ -159,7 +165,7 @@ public final class Receipt {
 	static synchronized String digest(Identifier key) { return incoming.get(key).digest; }
 
 	public static synchronized void sent(String name, CustomPacketPayload payload) {
-		sent.computeIfAbsent(name, ignored -> new Ledger()).add(payload);
+		sent.computeIfAbsent(name, ignored -> new Ledger()).add(payload, name);
 	}
 
 	private static synchronized Counts outgoing(String name) {

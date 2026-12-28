@@ -6,6 +6,11 @@ import java.util.Set;
 import jdk.jfr.consumer.RecordingFile;
 
 class WriteAudit {
+	private static int rejoinB(Path run) {
+		if (Files.isRegularFile(run.resolve("split-views"))) return 7;
+		return Files.isRegularFile(run.resolve("shared-avatars")) ? 11 : 0;
+	}
+
 	public static void main(String[] args) throws Exception {
 		if (args.length < 2 || args.length > 4) throw new IllegalArgumentException("Expected all clients plus any rejoins");
 		Path run = Path.of(args[0]).toAbsolutePath().getParent().getParent();
@@ -13,7 +18,8 @@ class WriteAudit {
 		boolean instances = Files.isRegularFile(run.resolve("instance")) || Files.isRegularFile(run.resolve("burst"))
 				|| Files.isRegularFile(run.resolve("avatar"));
 		var pending = new HashSet<>(Set.of("ViewerA.jfr", "ViewerB.jfr"));
-		if (Files.isRegularFile(run.resolve("shared-avatars"))) pending.addAll(Set.of("ViewerC.jfr", "Rejoin11.jfr"));
+		int rejoin = rejoinB(run);
+		if (rejoin != 0) pending.addAll(Set.of("ViewerC.jfr", "Rejoin" + rejoin + ".jfr"));
 		if (tracking) pending.add("Rejoin12.jfr");
 		if (Files.isRegularFile(run.resolve("reuse"))) pending.add("Rejoin8.jfr");
 		if (!instances) pending.addAll(Set.of("Rejoin3.jfr", "Rejoin5.jfr"));
@@ -29,22 +35,26 @@ class WriteAudit {
 	static Set<String> instanceReceipts(Path file) {
 		String role = file.getFileName().toString().replace(".jfr", "");
 		Path run = file.getParent().getParent();
-		boolean shared = Files.isRegularFile(run.resolve("shared-avatars"));
+		int rejoin = rejoinB(run);
 		boolean tracking = Files.isRegularFile(run.resolve("tracking"));
 		if (tracking && role.equals("Rejoin12")) return Set.of("ViewerA.receipt12");
 		boolean reuse = Files.isRegularFile(run.resolve("reuse"));
 		if (reuse && role.equals("Rejoin8")) return Set.of("ViewerA.receipt8");
-		if (shared && role.equals("Rejoin11")) return Set.of("ViewerB.receipt11", "ViewerB.receipt12", "ViewerB.receipt13");
-		if (!role.equals("ViewerA") && !role.equals("ViewerB") && !(shared && role.equals("ViewerC")))
+		int first = 0;
+		if (rejoin != 0 && role.equals("Rejoin" + rejoin)) {
+			role = "ViewerB";
+			first = rejoin;
+		}
+		if (!role.equals("ViewerA") && !role.equals("ViewerB") && !(rejoin != 0 && role.equals("ViewerC")))
 			throw new AssertionError("Unknown client");
 		var expected = new HashSet<String>();
 		int last = Files.isRegularFile(run.resolve("observers")) ? 9 : 5;
 		if (Files.isRegularFile(run.resolve("avatar"))) last = 3;
-		if (shared) last = role.equals("ViewerB") ? 9 : 13;
+		if (rejoin != 0) last = role.equals("ViewerB") && first == 0 ? rejoin - 2 : rejoin + 2;
 		if (tracking) last = role.equals("ViewerA") ? 11 : 12;
 		if (reuse) last = role.equals("ViewerA") ? 7 : 8;
 		if (Files.isRegularFile(run.resolve("cluster")) || Files.isRegularFile(run.resolve("combined"))) last = 7;
-		for (int phase = 0; phase <= last; phase++) expected.add(role + ".receipt" + phase);
+		for (int phase = first; phase <= last; phase++) expected.add(role + ".receipt" + phase);
 		return expected;
 	}
 

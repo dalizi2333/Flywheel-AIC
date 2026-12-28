@@ -10,6 +10,7 @@ param(
     [string] $PgBin,
     [switch] $Combined,
     [switch] $SharedAvatars,
+    [switch] $SplitViews,
     [switch] $Instances,
     [switch] $Observers,
     [switch] $Tracking,
@@ -22,13 +23,19 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $avatar = $YsmJar -and !$Combined
-if ($SharedAvatars -and !$avatar) { throw '-SharedAvatars requires the YSM-only fixture with -YsmJar' }
+if ($SplitViews -and $SharedAvatars) { throw 'Select either -SplitViews or -SharedAvatars' }
+$threeViewers = $SharedAvatars -or $SplitViews
+if ($threeViewers -and !$avatar) { throw 'Three-viewer tests require the YSM-only fixture with -YsmJar' }
+if ($SplitViews -and !$AvatarAsset) { throw '-SplitViews requires -AvatarAsset for ViewerB' }
+$offlineB = if ($SplitViews) { 6 } else { 10 }
+$rejoinB = $offlineB + 1
 if ($Combined) {
     if (!$YsmJar -or !$AvatarAsset -or !$HostPack) { throw '-Combined requires -YsmJar, -AvatarAsset and -HostPack' }
     if ($Tracking -or $Cluster -or $Realms -or $Burst -or $Retry -or $Reuse) { throw '-Combined runs independently' }
-    $AvatarAsset = (Resolve-Path -LiteralPath $AvatarAsset).Path
     $Instances = $Observers = $true
-} elseif ($AvatarAsset) { throw 'Use -AvatarAsset only with -Combined' }
+}
+if ($Combined -or $SplitViews) { $AvatarAsset = (Resolve-Path -LiteralPath $AvatarAsset).Path }
+elseif ($AvatarAsset) { throw 'Use -AvatarAsset only with -Combined or -SplitViews' }
 if ($YsmJar) { $YsmJar = (Resolve-Path -LiteralPath $YsmJar).Path }
 if ($avatar) {
     if ($HostPack -or $Instances -or $Observers -or $Tracking -or $Cluster -or $Realms -or $Burst -or $Retry -or $Reuse) {
@@ -54,8 +61,8 @@ if (!$Burst) {
     $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
 }
 $Asset = (Resolve-Path -LiteralPath $Asset).Path
-if ($SharedAvatars -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $Asset -AsByteStream -TotalCount 4)) -cne 'FWY1') {
-    throw '-SharedAvatars requires a FWY1 asset'
+if ($threeViewers -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $Asset -AsByteStream -TotalCount 4)) -cne 'FWY1') {
+    throw 'Three-viewer tests require a FWY1 avatar'
 }
 if ($env:FW_PG_PASSWORD) { throw 'Run the isolated probe without database credentials' }
 if (!$avatar) {
@@ -64,7 +71,7 @@ if (!$avatar) {
 }
 $GradleArgs += "-PprotectedTaczJar=$TaCZJar"
 if (!$Burst) { $GradleArgs += '-PwithPostgres' }
-. "$PSScriptRoot/../s2c/prepare.ps1" -ThirdViewer:$SharedAvatars
+. "$PSScriptRoot/../s2c/prepare.ps1" -ThirdViewer:$threeViewers
 
 $serverDir = "$base/Server"
 $clients = @($viewers | ForEach-Object { "$base/$_" })
@@ -79,18 +86,18 @@ if ($Cluster) {
     . "$PSScriptRoot/cluster.ps1"
     $servers += $secondDir
 }
-if ($Combined) {
-    $serverAvatar = "$serverDir/mare-io.fwavatar"
+if ($Combined -or $SplitViews) {
+    $serverAvatar = if ($SplitViews) { "$serverDir/second.fwavatar" } else { "$serverDir/mare-io.fwavatar" }
     Copy-Item -LiteralPath $AvatarAsset -Destination $serverAvatar
-    if ([Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAsset -AsByteStream -TotalCount 4)) -cne 'FWS1' -or
-        [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAvatar -AsByteStream -TotalCount 4)) -cne 'FWY1') {
-        throw 'Expected FWS1 for -Asset and FWY1 for -AvatarAsset'
+    if ($Combined -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAsset -AsByteStream -TotalCount 4)) -cne 'FWS1') {
+        throw 'Expected FWS1 for -Combined -Asset'
     }
     $avatarDigest = (Get-FileHash -LiteralPath $serverAvatar).Hash.ToLowerInvariant()
     $avatarLength = (Get-Item -LiteralPath $serverAvatar).Length
     $digest | Set-Content -Encoding ascii "$base/hash-x"
     $avatarDigest | Set-Content -Encoding ascii "$base/hash-y"
-    $null = New-Item -ItemType File "$base/combined"
+    $marker = if ($SplitViews) { 'split-views' } else { 'combined' }
+    $null = New-Item -ItemType File "$base/$marker"
 }
 if ($avatar) { $null = New-Item -ItemType File "$base/avatar" }
 if ($SharedAvatars) {
@@ -117,7 +124,7 @@ foreach ($dir in $clients) {
 }
 function Test-ProtectedClientFiles([switch] $SelfTest) {
     $extraChecks = @{}
-    if ($Combined) {
+    if ($Combined -or $SplitViews) {
         # Run the second fixture's controls independently, then scan both signatures in a single pass.
         if ($SelfTest) { & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAvatar -SelfTest }
         $extraChecks.AvatarAsset = $serverAvatar
@@ -161,9 +168,9 @@ if ($Burst) {
     } elseif ($avatar) {
         $vars.FW_ADAPTER = 'ysm:avatar'
         $vars.FW_TARGET = 'ysm:active'
-        if ($SharedAvatars) {
+        if ($threeViewers) {
             $vars.FW_AVATAR_OBSERVERS = 'true'
-            13
+            $rejoinB + 2
         } else { 3 }
     } elseif ($Reuse) { 8 } elseif ($Cluster) { 7 } elseif ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
     if ($Instances) {
@@ -223,22 +230,22 @@ try {
     $procs += $viewerA
     $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
     $procs += $viewerB
-    if ($SharedAvatars) {
+    if ($threeViewers) {
         $viewerC = Start-ViewerProbeProcess ViewerC -Isolate
         $procs += $viewerC
     }
     foreach ($phase in 0..$lastPhase) {
         $participants = $viewers
-        if ($SharedAvatars -and $phase -eq 10) {
-            Wait-ProbeFiles @('ViewerB.restart10','detached10') -Restart ViewerB
+        if ($threeViewers -and $phase -eq $offlineB) {
+            Wait-ProbeFiles @("ViewerB.restart$phase","detached$phase") -Restart ViewerB
             Confirm-ProbeExit $viewerB
             $viewerB = $null
             $participants = @('ViewerA','ViewerC')
-            if ((Test-Path "$base/ViewerB.pass") -or (Test-Path "$base/ViewerB.ack10") -or (Test-Path "$base/ViewerB.receipt10")) {
+            if ((Test-Path "$base/ViewerB.pass") -or (Test-Path "$base/ViewerB.ack$phase") -or (Test-Path "$base/ViewerB.receipt$phase")) {
                 throw 'Unexpected ViewerB completion or receipt during the offline phase'
             }
-        } elseif ($SharedAvatars -and $phase -eq 11) {
-            $viewerB = Start-ViewerProbeProcess ViewerB Rejoin11 -Isolate
+        } elseif ($threeViewers -and $phase -eq $rejoinB) {
+            $viewerB = Start-ViewerProbeProcess ViewerB "Rejoin$phase" -Isolate
             $procs += $viewerB
         }
         if ((!$avatar -and !$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12) -or ($Reuse -and $phase -eq 8)) {
@@ -257,7 +264,9 @@ try {
         Wait-ProbeFiles @($participants | ForEach-Object { "$_.ack$phase" })
         foreach ($role in $participants) {
             # Receipts are cumulative within each JVM. The final reuse phase has a fresh A.
-            $count = if ($role -ne 'ViewerA') { 0 }
+            $count = if ($SplitViews -and $role -eq 'ViewerB') { @(0,1,1,1,1,2,$null,1,1,2)[$phase] }
+                elseif ($role -ne 'ViewerA') { 0 }
+                elseif ($SplitViews) { @(0,1,1,2,2,2,2,2,2,3)[$phase] }
                 elseif ($SharedAvatars) { @(0,1,1,1,1,1,1,2,2,2,2,2,2,3)[$phase] }
                 elseif ($Combined) { @(0,1,1,2,2,2,2,3)[$phase] }
                 elseif ($avatar) { @(0,1,1,2)[$phase] }
@@ -270,6 +279,13 @@ try {
                 else { 1 }
             if ($Retry -and $count) { $count++ }
             $expected = if ($count) { "$($count * $length) $digest" } else { '0 none' }
+            if ($SplitViews) {
+                $clears = if ($role -eq 'ViewerA') { @(0,0,1,1,1,1,1,1,2,2)[$phase] }
+                    elseif ($role -eq 'ViewerB') { @(0,0,0,0,1,1,$null,0,1,1)[$phase] }
+                    else { 0 }
+                if ($role -eq 'ViewerB' -and $count) { $expected = "$($count * $avatarLength) $avatarDigest" }
+                $expected += " $clears"
+            }
             if ($SharedAvatars) {
                 $refs = if ($role -eq 'ViewerA') { @(0,0,1,1,2,2,2,3,3,4,4,5,5,6)[$phase] } else { 0 }
                 $clears = if ($role -eq 'ViewerA') { @(0,0,0,1,1,2,3,3,4,4,5,5,7,7)[$phase] } else { 0 }
@@ -292,23 +308,23 @@ try {
         $null = New-Item "$base/next$phase" -ItemType File
     }
     Wait-ProbeFiles 'server.pass'
-    if ($Combined -or $SharedAvatars) { Wait-ProbeFiles @($viewers | ForEach-Object { "$_.pass" }) }
+    if ($Combined -or $threeViewers) { Wait-ProbeFiles @($viewers | ForEach-Object { "$_.pass" }) }
     if ($Cluster) { Wait-ProbeFiles 'second.pass' }
     foreach ($proc in $procs) { Confirm-ProbeExit $proc }
     Test-ProtectedClientFiles
     $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
     $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
-    if ($SharedAvatars) { $recordings += @("$base/ViewerC/ViewerC.jfr", "$base/ViewerB/Rejoin11.jfr") }
+    if ($threeViewers) { $recordings += @("$base/ViewerC/ViewerC.jfr", "$base/ViewerB/Rejoin$rejoinB.jfr") }
     if (!$avatar -and !$Burst -and !$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
     if ($Tracking) { $recordings += "$base/ViewerA/Rejoin12.jfr" }
     if ($Reuse) { $recordings += "$base/ViewerA/Rejoin8.jfr" }
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     $logs = @("$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log")
-    if ($SharedAvatars) { $logs += @("$base/ViewerC/ViewerC.log","$base/ViewerB/Rejoin11.log") }
+    if ($threeViewers) { $logs += @("$base/ViewerC/ViewerC.log","$base/ViewerB/Rejoin$rejoinB.log") }
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|COMBINED_|SHARED_' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|COMBINED_|SHARED_|SPLIT_' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }

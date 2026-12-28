@@ -40,6 +40,7 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 public final class ProtectedServer {
 	private static final UUID SUBJECT_A = id(A), SUBJECT_B = id(B);
 	private static long pages, pagesA, pagesB;
+	private static AvatarProbeServer avatars;
 	private static String allowed;
 	private static boolean invalid;
 	private ServerPlayer first, second;
@@ -52,8 +53,9 @@ public final class ProtectedServer {
 	private long deniedOnly;
 
 	public ProtectedServer() {
-		if (SHARED) {
-			new SharedAvatarServer();
+		if (SHARED || SPLIT) {
+			avatars = SPLIT ? new SplitViewServer() : new SharedAvatarServer();
+			avatars.install();
 			return;
 		}
 		if (CLUSTER) {
@@ -114,8 +116,8 @@ public final class ProtectedServer {
 	}
 
 	public static synchronized void resolved(Map<SkinRegistry.Target, SkinRegistry.Resolved> rows) {
-		if (SHARED) {
-			SharedAvatarServer.resolved(rows);
+		if (avatars != null) {
+			avatars.resolved(rows);
 			return;
 		}
 		if (COMBINED) {

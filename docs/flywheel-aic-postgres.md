@@ -204,6 +204,55 @@ YSM 的串行烘焙队列含在途最多 128 项，每帧至多安装一个远�
 - 两人同屏时使用同一纹理与同一顶点缓冲。两个 GPU 骨骼缓冲的头部旋转分量分别约为 −0.26 和 +0.26，对换俯仰后符号对调。YSM 统计的静态资源为 93,680 字节，每份姿态预留 5,712 字节，单人 99,392 字节，双人 105,104 字节。这里仍逐人求解、逐人绘制，未测同屏人群帧耗时。
 - 最后 A 带两个有效绑定断开。全程累计释放 9 份姿态和 3 组静态资源。Flywheel 会话和 YSM 远端模型的驻留计数均归零。41 份分阶段回执、48 次目录检查及 4 份客户端 JFR 写入审计通过。范围仅覆盖这些测试进程和目录。
 
+### 不同观察者看到同一玩家的不同外观
+
+假设 A 应看到马娘，B 应看到机器人，两人看的都是 C。在[角色观察模式](#观察其他玩家与同服物品)下只设置一个目标 `ysm:player/<C 的 UUID>`，分别以 A 和 B 为接收者写绑定。C 自己的 `ysm:active` 保持不变。
+
+以下命令沿用上文的 `$admin`、`$a`、`$b`，请换成实际的三个 UUID。分别用 `show` 核对当前版本，示例中的 0 只适用于新绑定。
+
+```powershell
+$c = '448b1f8c-2cd9-42d3-a860-22a58011d9a6'
+$env:FW_ADAPTER = 'ysm:avatar'
+$env:FW_TARGET = "ysm:player/$c"
+java -cp $admin tools/asset-service/Manage.java show $a
+java -cp $admin tools/asset-service/Manage.java show $b
+java -cp $admin tools/asset-service/Manage.java equip $a 0 build/fixture/mare-io.fwavatar
+java -cp $admin tools/asset-service/Manage.java equip $b 0 build/fixture/robot.fwavatar
+```
+
+**复测**使用相同的 Mare-io 文件与[方块机器人生成器](../neoforge/src/verification/protected/RobotFixture.java)。机器人使用 128×64 贴图和 8 根身体骨骼。使用 JDK 25、Gson 2.13.2 和上面的 Flywheel JAR。三个客户端都不预装模型，TaCZ 只用于编译其他探针。
+
+```powershell
+$cp = "$fw;tools/gson-2.13.2.jar"
+javac -cp $cp -d build/robot-classes tools/asset-service/PackAvatar.java neoforge/src/verification/protected/RobotFixture.java
+java -cp "build/robot-classes;$cp" RobotFixture build/fixture/robot.fwavatar
+./neoforge/src/verification/protected/avatar.ps1 -SplitViews `
+    -Asset build/fixture/mare-io.fwavatar `
+    -AvatarAsset build/fixture/robot.fwavatar `
+    -TaCZJar '../TaCZ_Renovated/build/libs/tacz-1.1.8+neoforge.26.1.2.R3-hotfix4.jar' `
+    -YsmJar '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar' `
+    -PgBin 'C:/Program Files/PostgreSQL/17/bin'
+```
+
+[本机专服探针](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/SplitViewServer.java)直接改动隔离库中的绑定或授权，以便构造有绑定但无权的情况。`Manage.java equip` 会同时授予访问权，不能用它模拟错配。实测结果如下。
+
+| 阶段 | 操作 | A 看到的 C | B 看到的 C |
+| ---: | --- | --- | --- |
+| 0 | 仅建立绑定 | 原版 | 原版 |
+| 1 | A 只授权马娘，B 只授权机器人 | 马娘 | 机器人 |
+| 2 | A 的绑定也指向机器人，授权不变 | 原版 | 机器人 |
+| 3 | 恢复 A 的绑定 | 马娘 | 机器人 |
+| 4 | 仅撤掉 B 的授权，保留绑定 | 马娘 | 原版 |
+| 5 | 恢复 B 的授权 | 马娘 | 机器人 |
+| 6 | B 退出 | 马娘 | 离线 |
+| 7 | B 以同一 UUID 从新进程重连 | 马娘 | 机器人 |
+| 8 | 对调两人的绑定，授权不变 | 原版 | 原版 |
+| 9 | 恢复两人的绑定 | 马娘 | 机器人 |
+
+[收发记录](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/Receipt.java)核对服务端发送及客户端解码时的目标和摘要。[渲染探针](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/SplitAvatarCheck.java)检查 C 的模型与纹理绑定、实际提交的网格和通过深度测试的样本。马娘身体为 1,596 个不透明顶点和 96 个半透明顶点，机器人为 864 个不透明顶点。B 撤权、退出及重连期间 A 的模型和姿态缓冲持续有效。
+
+全程 A 收到 3 份马娘，合计 116,115 字节。B 跨两次登录收到 4 份机器人，合计 140,872 字节。两人各收到 2 次清除，均未收到对方的模型或引用。C 未收到模型、引用或清除，本机无角色替换。29 份回执、36 次双模型目录检查与 4 份客户端 JFR 写入审计通过，范围限本机标准客户端及指定目录。
+
 ## 同款枪的逐实例授权
 
 游戏服设置 `FW_ADAPTER=tacz:display`、`FW_TARGET=fwprobe:gear` 和 `FW_ITEM_INSTANCES=true`。接入模组只在服务端首次发放单件、不可堆叠的枪时写标记，换槽、丢弃、拾取和重连时沿用同一个 ID。

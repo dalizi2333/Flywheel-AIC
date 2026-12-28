@@ -7,6 +7,8 @@ param(
     [Parameter(Mandatory)][string] $YsmJar,
     [Parameter(Mandatory)][string] $PgBin,
     [switch] $SharedAvatars,
+    [switch] $SplitViews,
+    [string] $AvatarAsset,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'

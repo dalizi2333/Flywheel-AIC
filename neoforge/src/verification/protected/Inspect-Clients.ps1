@@ -46,7 +46,7 @@ public sealed class ClientScan {
         if (magic == "FWY1") {
             const int geometry = 8 + 4*128*64;
             if (asset.Length < geometry + 96 || asset[4]!=0 || asset[5]!=128 || asset[6]!=0 || asset[7]!=64)
-                throw new InvalidDataException("Expected the 128x64 Mare-io avatar");
+                throw new InvalidDataException("Expected a 128x64 avatar fixture");
             Texture(asset,8,128,"palette",64);
             // Avoid signatures of zero padding, which also matches unrelated archives.
             for (int i=geometry; i+96<=asset.Length; i+=512) {
@@ -118,6 +118,13 @@ public sealed class ClientScan {
         var other = new ClientScan(avatar,image);
         signatures.AddRange(other.signatures);
         imageRows.AddRange(other.imageRows);
+    }
+
+    public static void RequireDistinctAvatars(byte[] first, byte[] second) {
+        const int pixels = 4*128*64, skeleton = 8 + pixels + 8;
+        if (first.AsSpan(8,pixels).SequenceEqual(second.AsSpan(8,pixels))
+            || first.AsSpan(skeleton).SequenceEqual(second.AsSpan(skeleton)))
+            throw new InvalidDataException("Split views require distinct avatar textures and geometry");
     }
 
     public void Match(byte[] data, int count, string path, bool decoded=false) {
@@ -223,12 +230,13 @@ if ($Variant) {
 # Use one file read, archive expansion and image decode for both sets of signatures.
 if ($AvatarAsset) {
     $extra = Get-Item -LiteralPath $AvatarAsset -Force
-    if ($avatar -or $Variant -or $extra.PSIsContainer -or $extra.Length -gt 180224) {
-        throw 'Expected a single FWS1 and an additional FWY1'
+    if ($Variant -or $extra.PSIsContainer -or $extra.Length -lt 4 -or $extra.Length -gt 180224) {
+        throw 'Expected one primary fixture and an additional FWY1'
     }
     $extraData = [IO.File]::ReadAllBytes($extra.FullName)
     if ([Text.Encoding]::ASCII.GetString($extraData,0,4) -cne 'FWY1') { throw 'Expected FWY1 for -AvatarAsset' }
     $scan.IncludeAvatar($extraData)
+    if ($avatar) { [Flywheel.Protected.ClientScan]::RequireDistinctAvatars($data,$extraData) }
 }
 
 # Share a fresh table only across the phases of a single run. Never cache the bytes or
@@ -290,8 +298,9 @@ if ($SelfTest) {
     } finally { $image.Dispose() }
     Assert-ResidueDetected $sample "$tag BGRA"
     if ($AvatarAsset) {
-        Assert-ResidueDetected ([IO.MemoryStream]::new($extraData)) 'FWY1 header'
-        Write-Output 'PROTECTED_COMBINED_SELF_TEST_PASS'
+        Assert-ResidueDetected ([IO.MemoryStream]::new($extraData,0,96,$false)) 'FWY1 header'
+        if ($avatar) { Write-Output 'SPLIT_INSPECTION_SELF_TEST_PASS' }
+        else { Write-Output 'PROTECTED_COMBINED_SELF_TEST_PASS' }
     }
     $scan.Scan([IO.MemoryStream]::new([byte[]]::new(2048)),'empty-cache')
     Write-Output 'PROTECTED_INSPECTION_SELF_TEST_PASS positives=4 negatives=1'
@@ -333,6 +342,6 @@ foreach ($dir in $Clients) {
         }
     }
     $cacheStats = if ($null -ne $VerifiedFiles) { " sha256Reused=$reused" }
-    $fixtures = if ($AvatarAsset) { 'FWS1+FWY1' } else { $magic }
+    $fixtures = if ($AvatarAsset) { "$magic+FWY1" } else { $magic }
     Write-Output "PROTECTED_CLIENT_DISK_PASS $($root.Name) files=$($scan.Files + $reused) entries=$($scan.Entries) images=$($scan.Images) scannedBytes=$($scan.Bytes)$cacheStats fixture=$fixtures"
 }
