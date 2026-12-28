@@ -27,6 +27,7 @@ public final class ProtectedClient {
 	private double homeZ;
 
 	public ProtectedClient() {
+		if (WORKBENCH) WorkbenchCheck.install();
 		if (AVATAR || COMBINED) AvatarCheck.install();
 		if (HOT) {
 			new HotSwapClient();
@@ -68,7 +69,7 @@ public final class ProtectedClient {
 		if (SPLIT) return SplitViews.traffic(role, phase, false).models();
 		if (SHARED) return SharedAvatars.traffic(phase).full();
 		if (COMBINED) return Combined.GUN.models()[phase] + Combined.BODY.models()[phase];
-		if (phase == REJOIN || REUSE && phase == LAST) return 1;
+		if (phase == REJOIN || (REUSE || MIXED) && phase == LAST) return 1;
 		if (TRANSFER || BURST || AVATAR) return deliveries(phase);
 		return phase == 0 || phase == REVOKED_LOGIN ? 0 : 1;
 	}
@@ -77,7 +78,7 @@ public final class ProtectedClient {
 		if (SPLIT) return SplitViews.traffic(role, phase, false).clears();
 		if (SHARED) return SharedAvatars.traffic(phase).clears();
 		if (COMBINED) return Combined.GUN.clears()[phase] + Combined.BODY.clears()[phase];
-		if (phase == REJOIN || REUSE && phase == LAST) return 0;
+		if (phase == REJOIN || (REUSE || MIXED) && phase == LAST) return 0;
 		if (TRANSFER || BURST || AVATAR) return CLEARS[phase];
 		return expectedModels() > 0 && !active(phase) ? 1 : 0;
 	}
@@ -99,6 +100,7 @@ public final class ProtectedClient {
 			if (REUSE && A.equals(role) && has("detached" + LAST)) phase = LAST;
 			if (!TRANSFER && A.equals(role)) phase = has("detached" + GRANTED_LOGIN) ? GRANTED_LOGIN :
 					has("detached" + REVOKED_LOGIN) ? REVOKED_LOGIN : 0;
+			if (MIXED && A.equals(role) && has("detached" + LAST)) phase = LAST;
 		}
 		boolean first = A.equals(role);
 		boolean recipient = first || SPLIT && B.equals(role);
@@ -184,6 +186,10 @@ public final class ProtectedClient {
 			}
 			return;
 		}
+		if (WORKBENCH && first && phase == 1 && !WorkbenchCheck.matches(mc)) {
+			frames = 0;
+			return;
+		}
 		if (frames++ == 0) {
 			started = now;
 			// Only A receives revisions 2 (rejected) and 3 (installed). Neither of these receipts may trigger another grant.
@@ -195,6 +201,7 @@ public final class ProtectedClient {
 		}
 		// Hold stable frames long enough for the server to check a fresh registry page.
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(RETRY && phase == 5 ? 6 : 2)) return;
+		if (SELECTOR && first && phase == 1 && !SelectorCheck.awaitRevoke(mc)) return;
 		if (!AVATAR && !MANY && !installed) GunCheck.released();
 		if (SPLIT) SharedResidency.verify(installed ? 1 : 0);
 		if (SHARED) {

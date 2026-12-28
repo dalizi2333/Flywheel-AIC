@@ -61,7 +61,8 @@ TaCZ 只在完整匹配已烘焙的部件名和现有材质条件时，按本地
 - 每图最大 256 × 256，原始像素最多 256 KiB，一包最多两图。服务端应在外观发生变化时发送，避免每帧重复发送。模型可按摘要复用，纯材质更新仍按目标传输。游戏会话层没有增量补丁、应用层压缩、签名或跨连接磁盘缓存。接收端不写资源包，不触发整包重载。
 - [SkinTextures](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/SkinTextures.java) 复用同一模型的调色板和图标，更新时先准备新图，旧图在最后一个引用释放时关闭并归还命名槽位。GUI 身份按目标和安装独立更新，原版管理图集槽的物理回收。手部缓存按局部几何复用，不因纯颜色替换重烘。光照档、材质格式和资源重载仍可使网格失效。
 - [HandTarget](../common/src/api/java/dev/engine_room/flywheel/api/skin/HandTarget.java) 借用当前主目标、深度和尺寸，遇目标重定向时拒绝。YSM 使用宿主挥动矩阵，在成功画完指定侧手臂后才取消事件。TaCZ 在手部 flush 前核对纹理、顺序、可见性及目标，按完整组绘制或由 TML 分段。两边保留原有动画所有权。
-- [PreviewSurface](../common/src/api/java/dev/engine_room/flywheel/api/skin/PreviewSurface.java) 为单张活动卡片持有颜色与深度目标。GUI 合成时直接采样纹理。两张 256 × 320 卡片按 RGBA8 和 32 位深度估算约 1.25 MiB，不含透明临时缓冲、驱动及姿态存储。[PreviewTimeline](../common/src/api/java/dev/engine_room/flywheel/api/skin/PreviewTimeline.java) 提供入场、悬停、焦点插值与独立时钟，交互上限 30 Hz，空闲上限 12 Hz。未到采样时刻只复用颜色结果。页面关闭释放独立姿态与离屏目标。
+- [PreviewSurface](../common/src/api/java/dev/engine_room/flywheel/api/skin/PreviewSurface.java) 为单张活动卡片持有颜色与深度目标。GUI 合成时直接采样纹理。两张 256 × 320 卡片按 RGBA8 和 32 位深度估算约 1.25 MiB，不含透明临时缓冲、驱动及姿态存储。[PreviewTimeline](../common/src/api/java/dev/engine_room/flywheel/api/skin/PreviewTimeline.java) 提供入场、悬停、焦点插值与独立时钟，交互上限 30 Hz，空闲上限 12 Hz。未到采样时刻只复用颜色结果。
+- GUI 提取先于帧首的换肤处理。卡片调用 `blit` 后，当前帧的绘制列表仍持有颜色视图。此时撤权会立即清空卡片颜色和深度，关闭独立姿态，并在 `GameRenderer.render` 返回时释放已借出的目标。没有待绘制命令时直接销毁。这个等待仅保护空白的离屏目标，不延长模型或材质的授权时间。
 - 这条链路没有新增 YSM Native 往返、常驻 mmap 或逐顶点 JNI。TML 直接提供最终部件矩阵，YSM 每张更新的卡片独立调用姿态求解和绘制。同一卡片的物理历史只在采样时推进。不同卡片尚未批量调度。生产路径不读回 GPU 姿态或图像，测试端会回读校验。OpenGL 调用仍有驱动及语言边界成本。
 
 ## 共享 PostgreSQL 资产库

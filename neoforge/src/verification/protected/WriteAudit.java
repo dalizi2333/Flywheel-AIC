@@ -22,6 +22,7 @@ class WriteAudit {
 		if (Files.isRegularFile(run.resolve("hot-swap"))) pending.add("ViewerC.jfr");
 		if (rejoin != 0) pending.addAll(Set.of("ViewerC.jfr", "Rejoin" + rejoin + ".jfr"));
 		if (tracking) pending.add("Rejoin12.jfr");
+		if (Files.isRegularFile(run.resolve("mixed-avatar"))) pending.add("Rejoin4.jfr");
 		if (Files.isRegularFile(run.resolve("reuse"))) pending.add("Rejoin8.jfr");
 		if (!instances) pending.addAll(Set.of("Rejoin3.jfr", "Rejoin5.jfr"));
 		for (String arg : args) {
@@ -40,6 +41,8 @@ class WriteAudit {
 		boolean hotSwap = Files.isRegularFile(run.resolve("hot-swap"));
 		boolean tracking = Files.isRegularFile(run.resolve("tracking"));
 		if (tracking && role.equals("Rejoin12")) return Set.of("ViewerA.receipt12");
+		boolean mixed = Files.isRegularFile(run.resolve("mixed-avatar"));
+		if (mixed && role.equals("Rejoin4")) return Set.of("ViewerA.receipt4");
 		boolean reuse = Files.isRegularFile(run.resolve("reuse"));
 		if (reuse && role.equals("Rejoin8")) return Set.of("ViewerA.receipt8");
 		int first = 0;
@@ -52,6 +55,7 @@ class WriteAudit {
 		var expected = new HashSet<String>();
 		int last = Files.isRegularFile(run.resolve("observers")) ? 9 : 5;
 		if (Files.isRegularFile(run.resolve("avatar"))) last = hotSwap ? 13 : 3;
+		if (mixed && role.equals("ViewerB")) last = 4;
 		if (rejoin != 0) last = role.equals("ViewerB") && first == 0 ? rejoin - 2 : rejoin + 2;
 		if (tracking) last = role.equals("ViewerA") ? 11 : 12;
 		if (reuse) last = role.equals("ViewerA") ? 7 : 8;

@@ -95,7 +95,7 @@ FWY2 沿用 FWY1 的几何段，将魔数末字节改为 ASCII 2。手臂段后�
 
 共享数据库须先升级所有读取资产的服务端，再发布 FWY2。旧版服务端无法解码新版记录。配套的 YSM 接收器会额外声明当前连接能处理 FWY2。内置服务只向声明过能力且通过原有授权、跟踪检查的观察者发送高级角色。旧连接遇到 FWY2 时清除旧绑定，显示宿主外观。服务端不会自动剥离材质生成另一个未授权摘要。自定义宿主直接调用发送接口也会检查能力，授权和跟踪仍由宿主负责。
 
-本机以同一套 128×64、68 个方块、348 个面的马娘源文件对照。FWY1 为 38,753 字节，FWY2 带三节尾巴、两条耳朵轨道和双附图，共 104,452 字节。隐藏 GL 窗口通过材质像素、预览触发和姿态回读。联机复测仍须覆盖只有 FWY1 的客户端、拒收、撤权、重连和实际选择器画面。
+本机以同一套 128×64、68 个方块、348 个面的马娘源文件对照。FWY1 为 38,753 字节，FWY2 带三节尾巴、两条耳朵轨道和双附图，共 104,452 字节。隐藏 GL 窗口通过材质像素、预览触发和姿态回读。游戏内的拒收、撤权与重连见[混合版本与预览复测](#混合版本与预览复测)。
 
 ### 传输与资源释放
 
@@ -166,6 +166,33 @@ java -cp $admin tools/asset-service/Manage.java unbind $a 1
 撤权和带模型退出均在 `ModelPack.close()` 返回时确认原纹理、身体和双臂的顶点缓冲已删除，随后复核会话状态。退出画面曾复用已删除的纹理和缓冲编号，因此不能只在退出画面出现后检查编号。
 
 两端共通过 12 次目录扫描及 2 份 JFR 文件写入审计。测试包括原始包、几何片段和基础纹理特征。结果只覆盖本机测试目录和能被 JFR 观测的写入，无法阻止修改过的客户端另存数据。其他玩家的替换另见[同服联合验收](#同服联合验收)。
+
+### 混合版本与预览复测
+
+两轮均用本机 Minecraft 26.1.2、NeoForge 26.1.2.126、独立专服、临时 PostgreSQL 和两套空客户端目录。准备上文的高级角色包、枪包与公开宿主。选择器探针要求 Mare-io 的 Head、LeftEar、RightEar 和上例的两条轨道。下列路径均可替换，旧版 YSM 取自仅支持 FWY1 的 `d9183538`。
+
+```powershell
+$mods = @{
+    TaCZJar = '../TaCZ_Renovated/build/libs/tacz-1.1.8+neoforge.26.1.2.R3-hotfix4.jar'
+    YsmJar = '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar'
+    PgBin = 'C:/Program Files/PostgreSQL/17/bin'
+}
+$body = 'build/fixture/advanced.fwavatar'
+./neoforge/src/verification/protected/avatar.ps1 @mods -Asset $body -Selector `
+    -LegacyYsmJar 'build/fixture/legacy-ysm.jar'
+./neoforge/src/verification/protected/run.ps1 @mods -Combined -Workbench `
+    -Asset build/fixture/mare-io.fwskin -AvatarAsset $body -HostPack build/fixture/tacz/fwprobe
+```
+
+**只更换 B 的 YSM 版本。** 两端都用当前 Flywheel。B 在库中始终有权查看，连接未声明高级角色能力。五阶段逐次核对授权记录、能力、服务端发送和客户端接收，B 始终显示原版，模型、引用、清除和资产字节均为零。A 从无授权开始，依次经历授权、选择器打开时撤权、再授权和重启客户端重连。服务器向 A 发了 3 个完整包，共 313,356 字节和 1 次清除。资源重载没有额外收包，新进程收到完整包。
+
+**预览和撤权。** [选择器探针](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/SelectorCheck.java)验证入场缩放和三张纹理的实际绑定，读回 GPU 骨骼矩阵，消去头部变换后分别检查左耳预览和右耳待机动作。关闭后依次绘制手臂和第三人称身体，再次打开时由服务端撤权。GUI 已提取的纹理视图若立即销毁会导致提交时崩溃。现在撤权立即清空离屏内容，逐像素检查 256×320 的 RGBA 全零，再确认当帧渲染结束时颜色与深度纹理均释放。测试未保存画面。
+
+**工作台与角色同服。** 两端都用新版 YSM 和 TaCZ。8 阶段覆盖枪和角色分别撤权、恢复，以及持枪者离开跟踪范围后返回。A 共收 6 个完整包、502,314 字节和 4 次清除，B 无授权，收包为零。A 看 B 手中为 5,784 顶点的马娘枪，B 看自己为 264 顶点的宿主枪。
+
+[工作台探针](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/WorkbenchCheck.java)在 HUD 中调用真实配方预览面板和画中画渲染器，未打开完整工作台容器。9 步覆盖切换材质、提取后换绑和撤权、同款其他实例及独立网格回退。每步 264 顶点，界面缩放 2 时通过深度测试的样本为 11,198 至 12,163。三种纯色材质由客户端探针用独立测试键注入，全部释放。独立网格来自服务端授权，工作台仍显示宿主几何及材质。
+
+两轮分别通过 16、20 次客户端目录扫描和 3、2 份 JFR 写入审计。扫描包括 FWY2 几何、基础纹理、法线和高光图的特征。结论限于测试目录和可观测的写入，不能排除修改过的客户端自行保存资产。
 
 ### 同服联合验收
 

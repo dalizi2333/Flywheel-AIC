@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.api.skin;
 
+import java.util.ArrayList;
+
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -7,10 +9,11 @@ import com.mojang.blaze3d.textures.FilterMode;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
-/** Persistent color/depth pair for one visible preview. Client thread only, close after the last GUI submission. */
+/** One preview card, owned by the render thread. A GUI extraction borrows the view until rendering ends. */
 public final class PreviewSurface implements AutoCloseable {
+	private static final ArrayList<PreviewSurface> submitted = new ArrayList<>();
 	private final TextureTarget target;
-	private boolean closed;
+	private boolean closed, borrowed;
 
 	public PreviewSurface(int width, int height) {
 		if (width < 1 || height < 1 || width > 1024 || height > 1024) throw new IllegalArgumentException();
@@ -29,11 +32,29 @@ public final class PreviewSurface implements AutoCloseable {
 		if (closed) throw new IllegalStateException();
 		gui.blit(target.getColorTextureView(), RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR),
 				x, y, x + width, y + height, 0, 1, 1, 0);
+		if (!borrowed) {
+			submitted.add(this);
+			borrowed = true;
+		}
+	}
+
+	/** Flywheel frame hook. The GUI has consumed every texture view extracted for this frame. */
+	public static void finishFrame() {
+		for (int i = 0; i < submitted.size(); i++) {
+			var surface = submitted.get(i);
+			surface.borrowed = false;
+			if (surface.closed) surface.target.destroyBuffers();
+		}
+		submitted.clear();
 	}
 
 	@Override
 	public void close() {
-		if (!closed) target.destroyBuffers();
+		if (closed) return;
+		// Revocation can land between GUI extraction and draw. Hide the content immediately,
+		// but a queued blit must still be able to sample the (now transparent) color view.
+		if (borrowed) begin(0);
+		else target.destroyBuffers();
 		closed = true;
 	}
 }

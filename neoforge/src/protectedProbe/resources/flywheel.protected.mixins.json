@@ -11,7 +11,9 @@
   "server": ["LookupMixin"],
   "client": [
     "WorldSamplesMixin", "InboxMixin", "AvatarSamplesMixin", "AvatarVanillaMixin", "AvatarCloseMixin",
-    "BakeGateMixin", "BakeDiscardMixin", "BakeTakeMixin"
+    "BakeGateMixin", "BakeDiscardMixin", "BakeTakeMixin",
+    "SelectorCardMixin", "SelectorMaterialMixin",
+    "WorkbenchPipMixin", "WorkbenchSubmitMixin"
   ],
   "injectors": {
     "defaultRequire": 1

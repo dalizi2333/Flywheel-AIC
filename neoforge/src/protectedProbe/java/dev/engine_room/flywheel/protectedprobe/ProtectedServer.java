@@ -15,6 +15,7 @@ import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 import dev.engine_room.flywheel.api.skin.SkinAsset;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
+import dev.engine_room.flywheel.api.skin.SkinAvatarEffectsReady;
 import dev.engine_room.flywheel.api.skin.SkinDatabase;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
@@ -43,6 +44,7 @@ public final class ProtectedServer {
 	private static AvatarProbeServer avatars;
 	private static String allowed;
 	private static boolean invalid;
+	private static boolean legacyResolved;
 	private ServerPlayer first, second;
 	private long baseline, baselineA, baselineB;
 	private int phase = -1, size, avatarSize;
@@ -138,7 +140,13 @@ public final class ProtectedServer {
 			var row = entry.getValue();
 			if (SUBJECT_B.equals(row.subject())) {
 				foundB = true;
-				invalid |= row.digest() != null || row.asset() != null || row.revision() != 1;
+				if (MIXED) {
+					invalid |= !HASH_X.equals(row.digest()) || row.revision() != 1;
+					if (row.asset() != null) {
+						invalid |= row.asset().effects() == null || !HASH_X.equals(row.asset().digest());
+						legacyResolved = true;
+					}
+				} else invalid |= row.digest() != null || row.asset() != null || row.revision() != 1;
 			} else if (SUBJECT_A.equals(row.subject())) {
 				foundA = true;
 				allowed = row.digest();
@@ -168,6 +176,8 @@ public final class ProtectedServer {
 			avatarSize = seedBinding(Path.of("mare-io.fwavatar"), true);
 		}
 		size = seedBinding(Path.of("mare-io.fwskin"), false);
+		// Explicitly authorize the legacy receiver. Permission alone must not cause an FWY2 send.
+		if (MIXED) authorize(true, digest, SUBJECT_B);
 	}
 
 	private int seedBinding(Path file, boolean remote) throws Exception {
@@ -215,11 +225,15 @@ public final class ProtectedServer {
 	}
 
 	private void authorize(boolean grant, String hash) throws Exception {
+		authorize(grant, hash, SUBJECT_A);
+	}
+
+	private void authorize(boolean grant, String hash, UUID viewer) throws Exception {
 		try (var db = SkinDatabase.connect();
 				var change = db.prepareStatement(grant ? "INSERT INTO fw_entitlement VALUES (?,?,?)" :
 						"DELETE FROM fw_entitlement WHERE realm=? AND subject=? AND digest=?")) {
 			change.setString(1, SkinDatabase.realm());
-			change.setObject(2, id(A));
+			change.setObject(2, viewer);
 			change.setString(3, hash);
 			if (change.executeUpdate() != 1) throw new AssertionError("Invalid grant transition");
 		}
@@ -364,6 +378,12 @@ public final class ProtectedServer {
 	private void verifyLookups() {
 		synchronized (ProtectedServer.class) {
 			if (invalid) throw new AssertionError("Wrong binding or grant to B");
+			if (MIXED) {
+				if (!legacyResolved || !SkinAvatarEffectsReady.receivedFrom(first) || SkinAvatarEffectsReady.receivedFrom(second))
+					throw new AssertionError("Expected two registry lookups, only A with FWY2 renderer support");
+				LogUtils.getLogger().info("MIXED_AVATAR phase={} authorizedB=true effectsA=true effectsB=false sentB={}",
+						phase, Receipt.sentBytes(B));
+			}
 			if (TRANSFER) {
 				if (phase == AWAY && (!left || pagesB - pages <= deniedOnly))
 					throw new AssertionError("Missing tracking stop or denied B-only lookup");

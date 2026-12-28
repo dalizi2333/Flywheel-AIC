@@ -14,6 +14,7 @@ import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 
+import dev.engine_room.flywheel.api.skin.PreviewSurface;
 import dev.engine_room.flywheel.backend.item.GpuItemRenderer;
 import dev.engine_room.flywheel.impl.event.RenderContextImpl;
 import net.minecraft.client.DeltaTracker;
@@ -24,6 +25,11 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 
 @Mixin(GameRenderer.class)
 public class GameRendererMixin {
+	@Inject(method = "render", at = @At("RETURN"))
+	private void flywheel$finishPreviews(CallbackInfo ci) {
+		PreviewSurface.finishFrame();
+	}
+
 	@Inject(method = "renderLevel", at = @At("HEAD"))
 	private void flywheel$beginItemFrame(DeltaTracker deltaTracker, CallbackInfo ci) {
 		GpuItemRenderer.beginHandFrame();

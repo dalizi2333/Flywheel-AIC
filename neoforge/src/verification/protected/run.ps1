@@ -6,6 +6,9 @@ param(
     [Parameter(Mandatory)][string] $TaCZJar,
     [string] $HostPack,
     [string] $YsmJar,
+    [string] $LegacyYsmJar,
+    [switch] $Selector,
+    [switch] $Workbench,
     [string] $AvatarAsset,
     [string] $PgBin,
     [switch] $Combined,
@@ -27,6 +30,14 @@ $avatar = $YsmJar -and !$Combined
 $restartB = $SharedAvatars -or $SplitViews
 $twoAvatars = $SplitViews -or $HotSwap
 $threeViewers = $restartB -or $HotSwap
+if ($Workbench -and !$Combined) { throw '-Workbench requires -Combined' }
+if (($LegacyYsmJar -or $Selector) -and (!$avatar -or $threeViewers)) {
+    throw '-LegacyYsmJar and -Selector require the two-client avatar fixture'
+}
+if ($LegacyYsmJar) {
+    $LegacyYsmJar = (Resolve-Path -LiteralPath $LegacyYsmJar).Path
+    if ((Get-FileHash $YsmJar).Hash -eq (Get-FileHash $LegacyYsmJar).Hash) { throw 'Expected a distinct legacy YSM jar' }
+}
 if (($restartB -and $HotSwap) -or ($SharedAvatars -and $SplitViews)) { throw 'Select only one of -SharedAvatars, -SplitViews and -HotSwap' }
 if ($threeViewers -and !$avatar) { throw 'Three-viewer tests require the YSM-only fixture with -YsmJar' }
 if ($twoAvatars -and !$AvatarAsset) { throw 'Two-avatar tests require -AvatarAsset for the second FWY1' }
@@ -64,6 +75,9 @@ if (!$Burst) {
     $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
 }
 $Asset = (Resolve-Path -LiteralPath $Asset).Path
+if (($LegacyYsmJar -or $Selector) -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $Asset -AsByteStream -TotalCount 4)) -cne 'FWY2') {
+    throw 'Mixed and selector checks require the advanced FWY2 fixture'
+}
 if ($threeViewers -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $Asset -AsByteStream -TotalCount 4)) -cne 'FWY1') {
     throw 'Three-viewer tests require a FWY1 avatar'
 }
@@ -105,6 +119,12 @@ if ($Combined -or $twoAvatars) {
     if ($HotSwap) { $port | Set-Content -Encoding ascii "$base/primary.port" }
 }
 if ($avatar) { $null = New-Item -ItemType File "$base/avatar" }
+if ($LegacyYsmJar) {
+    $null = New-Item -ItemType File "$base/mixed-avatar"
+    $digest | Set-Content -Encoding ascii "$base/hash-x"
+}
+if ($Selector) { $null = New-Item -ItemType File "$base/selector" }
+if ($Workbench) { $null = New-Item -ItemType File "$base/workbench" }
 if ($SharedAvatars) {
     $null = New-Item -ItemType File "$base/shared-avatars"
     $digest | Set-Content -Encoding ascii "$base/hash-x"
@@ -112,7 +132,8 @@ if ($SharedAvatars) {
 if ($YsmJar) {
     foreach ($dir in $clients) {
         $null = New-Item "$dir/mods" -ItemType Directory -Force
-        Copy-Item -LiteralPath $YsmJar -Destination "$dir/mods"
+        $jar = if ($LegacyYsmJar -and (Split-Path $dir -Leaf) -eq 'ViewerB') { $LegacyYsmJar } else { $YsmJar }
+        Copy-Item -LiteralPath $jar -Destination "$dir/mods"
     }
 }
 if (!$avatar) {
@@ -176,7 +197,7 @@ if ($Burst) {
         if ($threeViewers) {
             $vars.FW_AVATAR_OBSERVERS = 'true'
             if ($HotSwap) { 13 } else { $rejoinB + 2 }
-        } else { 3 }
+        } elseif ($LegacyYsmJar) { 4 } else { 3 }
     } elseif ($Reuse) { 8 } elseif ($Cluster) { 7 } elseif ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
     if ($Instances) {
         [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
@@ -253,7 +274,7 @@ try {
             $viewerB = Start-ViewerProbeProcess ViewerB "Rejoin$phase" -Isolate
             $procs += $viewerB
         }
-        if ((!$avatar -and !$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12) -or ($Reuse -and $phase -eq 8)) {
+        if ((!$avatar -and !$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12) -or ($Reuse -and $phase -eq 8) -or ($LegacyYsmJar -and $phase -eq 4)) {
             Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart ViewerA
             Confirm-ProbeExit $viewerA
             Test-ProtectedClientFiles
@@ -275,7 +296,7 @@ try {
                 elseif ($SplitViews) { @(0,1,1,2,2,2,2,2,2,3)[$phase] }
                 elseif ($SharedAvatars) { @(0,1,1,1,1,1,1,2,2,2,2,2,2,3)[$phase] }
                 elseif ($Combined) { @(0,1,1,2,2,2,2,3)[$phase] }
-                elseif ($avatar) { @(0,1,1,2)[$phase] }
+                elseif ($avatar) { @(0,1,1,2,1)[$phase] }
                 elseif ($Reuse) { @(0,1,1,1,1,1,2,3,1)[$phase] }
                 elseif ($Burst) { @(0,24,24,24,48,72)[$phase] }
                 elseif ($phase -eq 0 -or (!$Instances -and $phase -eq 3)) { 0 }
@@ -327,6 +348,7 @@ try {
     Test-ProtectedClientFiles
     $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
     $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
+    if ($LegacyYsmJar) { $recordings += "$base/ViewerA/Rejoin4.jfr" }
     if ($threeViewers) { $recordings += "$base/ViewerC/ViewerC.jfr" }
     if ($restartB) { $recordings += "$base/ViewerB/Rejoin$rejoinB.jfr" }
     if (!$avatar -and !$Burst -and !$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
@@ -334,12 +356,31 @@ try {
     if ($Reuse) { $recordings += "$base/ViewerA/Rejoin8.jfr" }
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
+    $required = @()
+    if ($Workbench) { $required += 'WORKBENCH_PASS observer=A steps=9' }
+    if ($Selector) {
+        $required += 'FWY2_SELECTOR_PASS','FWY2_RETURN_PASS','FWY2_SURFACE_PASS transparent=true releasedSameFrame=true',
+            'FWY2_REVOKE_PASS','FWY2_RELEASE_PASS'
+    }
+    foreach ($evidence in $required) {
+        if (!(Select-String -LiteralPath "$base/ViewerA/ViewerA.log" -SimpleMatch $evidence -Quiet)) {
+            throw "Missing render check: $evidence"
+        }
+    }
+    if ($LegacyYsmJar) {
+        foreach ($stage in 0..4) {
+            $evidence = "MIXED_AVATAR phase=$stage authorizedB=true effectsA=true effectsB=false sentB=0"
+            if (!(Select-String -LiteralPath "$serverDir/Server.log" -SimpleMatch $evidence -Quiet)) {
+                throw "Missing capabilities check at phase $stage"
+            }
+        }
+    }
     $logs = @("$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log")
     if ($threeViewers) { $logs += "$base/ViewerC/ViewerC.log" }
     if ($restartB) { $logs += "$base/ViewerB/Rejoin$rejoinB.log" }
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }

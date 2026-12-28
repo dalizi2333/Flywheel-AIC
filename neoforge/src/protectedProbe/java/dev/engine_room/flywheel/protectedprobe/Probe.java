@@ -19,6 +19,10 @@ final class Probe {
 	static final Path DIR = Path.of(System.getProperty("flywheel.s2c.dir"));
 	static final boolean TRANSFER = has("instance");
 	static final boolean AVATAR = has("avatar");
+	static final boolean MIXED = has("mixed-avatar");
+	// The rejoining process repeats the regular selector check, without another live revoke.
+	static final boolean SELECTOR = has("selector") && !(MIXED && has("detached4"));
+	static final boolean WORKBENCH = has("workbench");
 	static final boolean SHARED = has("shared-avatars");
 	static final boolean SPLIT = has("split-views");
 	static final boolean HOT = has("hot-swap");
@@ -39,7 +43,7 @@ final class Probe {
 	static final UUID ITEM = TRANSFER ? UUID.fromString(read("instance")) : null;
 	static final UUID SECOND = CLUSTER ? UUID.fromString(read("other")) : null;
 	static final Identifier OTHER = CLUSTER ? ItemSkinInstance.key(SECOND) : null;
-	static final String HASH_X = CLUSTER || MANY || COMBINED || THREE ? read("hash-x") : "";
+	static final String HASH_X = CLUSTER || MANY || COMBINED || THREE || MIXED ? read("hash-x") : "";
 	static final String HASH_Y = CLUSTER || COMBINED || SPLIT || HOT ? read("hash-y") : "";
 	// Cluster grants to A. X in A's hand, Y in B's hand. Switch servers after phases 2 and 5.
 	static final int[] MASK = REALMS ? new int[]{3, 2, 3, 0, 1, 0, 3, 2} : new int[]{3, 2, 3, 1, 3, 2, 2, 3};
@@ -47,11 +51,11 @@ final class Probe {
 			TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
 	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5;
 	static final int AWAY = 10, RETURN = 11, REJOIN = 12;
-	static final int LAST = HOT ? HotSwap.END : SPLIT ? SplitViews.END : SHARED ? SharedAvatars.END : COMBINED ? Combined.RETURN : AVATAR ? 3 : REUSE ? 8 : BURST ? 5 : CLUSTER ? MASK.length - 1 : TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
+	static final int LAST = HOT ? HotSwap.END : SPLIT ? SplitViews.END : SHARED ? SharedAvatars.END : COMBINED ? Combined.RETURN : MIXED ? 4 : AVATAR ? 3 : REUSE ? 8 : BURST ? 5 : CLUSTER ? MASK.length - 1 : TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
 	// Cumulative server traffic to A. Stow, revoke and untrack clear the session.
 	// Disconnect releases locally. A fresh grant, tracking start or login installs once.
 	static final int[] REFERENCES = {0, 23, 23, 24, 24, 24, 24, 25, 26};
-	static final int[] MODELS = AVATAR ? new int[]{0, 1, 1, 2} : REUSE ? new int[]{0, 1, 1, 1, 1, 1, 2, 3, 4}
+	static final int[] MODELS = AVATAR ? new int[]{0, 1, 1, 2, 3} : REUSE ? new int[]{0, 1, 1, 1, 1, 1, 2, 3, 4}
 			: BURST ? new int[]{0, 24, 24, 24, 48, 72}
 			: OBSERVERS ? new int[]{0, 1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 5}
 			: TRANSFER ? new int[]{0, 1, 1, 1, 1, 1} : new int[]{0, 1, 1, 1, 2, 3, 3};
@@ -65,6 +69,7 @@ final class Probe {
 	}
 
 	static boolean restartAt(int next) {
+		if (MIXED) return next == LAST;
 		if (REUSE) return next == LAST;
 		if (BURST || AVATAR) return false;
 		return TRACKING && next == REJOIN || !TRANSFER && (next == REVOKED_LOGIN || next == GRANTED_LOGIN);
@@ -72,7 +77,7 @@ final class Probe {
 
 	static boolean active(int phase) {
 		if (COMBINED) return Combined.GUN.active(phase);
-		if (AVATAR) return phase == 1 || phase == 3;
+		if (AVATAR) return phase == 1 || phase == 3 || MIXED && phase == LAST;
 		if (REUSE) return phase != 0 && phase != 5;
 		if (BURST) return phase == 1 || phase == 2 || phase == 5;
 		return TRANSFER ? MODELS[phase] > CLEARS[phase] : phase == 1 || phase == 4 || phase == GRANTED_LOGIN;

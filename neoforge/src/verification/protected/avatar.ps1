@@ -5,6 +5,8 @@ param(
     [Parameter(Mandatory)][string] $Asset,
     [Parameter(Mandatory)][string] $TaCZJar,
     [Parameter(Mandatory)][string] $YsmJar,
+    [string] $LegacyYsmJar,
+    [switch] $Selector,
     [Parameter(Mandatory)][string] $PgBin,
     [switch] $SharedAvatars,
     [switch] $SplitViews,

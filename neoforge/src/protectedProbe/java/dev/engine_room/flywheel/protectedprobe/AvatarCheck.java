@@ -70,6 +70,7 @@ public final class AvatarCheck {
 			glEndQuery(GL_SAMPLES_PASSED);
 			if (success) {
 				int passed = glGetQueryObjecti(query, GL_QUERY_RESULT);
+				if (Probe.SELECTOR) SelectorCheck.drawn(mesh, bones, inputs, gpuPalette, passed);
 				if (Probe.SHARED) SharedAvatarCheck.drawn(mesh, bones, gpuPalette, passed);
 				if (Probe.SPLIT || Probe.HOT) SplitAvatarCheck.drawn(mesh, bones, inputs, gpuPalette);
 				samples += passed;
@@ -170,6 +171,10 @@ public final class AvatarCheck {
 
 	static boolean matches(Minecraft mc, boolean expected) {
 		if (mc.player == null || mc.level == null || mc.getOverlay() != null) return false;
+		if (Probe.SELECTOR) {
+			Boolean verdict = SelectorCheck.step(mc, expected, checkingSelector);
+			if (verdict != null) return verdict;
+		}
 		if (checkingSelector) {
 			if (mc.screen == null || !mc.screen.getClass().getName().equals("com.elfmcys.ysm.client.render.gpu.SkinSelector"))
 				throw new AssertionError("Session-only selector unavailable");
@@ -179,6 +184,7 @@ public final class AvatarCheck {
 			if (cards[0] != null || cards[1] == null || (long) field(mc.screen, "revision") != revision)
 				throw new AssertionError("Unexpected session preview");
 			mc.screen.onClose();
+			if (Probe.SELECTOR) SelectorCheck.returned(mc);
 			if (cards[1] != null) throw new AssertionError("Avatar preview retained after close");
 			checkingSelector = false;
 			LogUtils.getLogger().info("AVATAR_SELECTOR revision={} redraws={} released=true", revision, redraws);
@@ -258,6 +264,7 @@ public final class AvatarCheck {
 	}
 
 	public static void closed(Object model) {
+		if (Probe.SELECTOR) SelectorCheck.closed(model);
 		if (Probe.SHARED) {
 			SharedAvatarCheck.closed(model);
 			return;
@@ -281,6 +288,7 @@ public final class AvatarCheck {
 	}
 
 	static void released() {
+		if (Probe.SELECTOR) SelectorCheck.released();
 		if (closeFailure != null) throw new AssertionError(closeFailure);
 		if (revision != closedRevision) throw new AssertionError("Missing ModelPack.close for revision " + revision);
 		if (Probe.COMBINED && (remote("remoteModel") != null || (long) remote("remoteRevision") != 0

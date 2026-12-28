@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 # Requires Windows System.Drawing. The client's tree is only opened for reading.
-# Test for the specific FWS1 or FWY1 fixture, including decoded images and compressed entries.
+# Test for the specific FWS1, FWY1 or FWY2 fixture, including decoded images and compressed entries.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Asset,
@@ -36,6 +36,8 @@ public sealed class ClientScan {
     public int Files, Entries, Images;
     public long Bytes;
     public int MeshSample { get; private set; } = Parts;
+    public int PbrStart { get; private set; }
+    public int ExtraPbrStart { get; private set; }
 
     public ClientScan(byte[] asset, Action<Stream,string> decode) {
         if (asset.Length < Parts + 129 || asset.Length > 180224) throw new InvalidDataException("Unexpected fixture size");
@@ -43,22 +45,33 @@ public sealed class ClientScan {
         string magic = Encoding.ASCII.GetString(asset,0,4);
         signatures.Add((magic + " header and palette", asset.AsSpan(0, 96).ToArray()));
         signatures.Add(("base64 " + magic, Encoding.ASCII.GetBytes(Convert.ToBase64String(asset,0,72))));
-        if (magic == "FWY1") {
+        if (magic == "FWY1" || magic == "FWY2") {
             const int geometry = 8 + 4*128*64;
             if (asset.Length < geometry + 96 || asset[4]!=0 || asset[5]!=128 || asset[6]!=0 || asset[7]!=64)
                 throw new InvalidDataException("Expected a 128x64 avatar fixture");
             Texture(asset,8,128,"palette",64);
+            int end = GeometryEnd(asset);
             // Avoid signatures of zero padding, which also matches unrelated archives.
-            for (int i=geometry; i+96<=asset.Length; i+=512) {
+            for (int i=geometry; i+96<=end; i+=512) {
                 var sample=asset.AsSpan(i,96).ToArray();
                 if (new HashSet<byte>(sample).Count < 12) continue;
                 signatures.Add(("mesh at " + i, sample));
                 MeshSample=i;
             }
-            if (MeshSample==Parts) throw new InvalidDataException("No distinctive FWY1 geometry");
+            if (MeshSample==Parts) throw new InvalidDataException("No distinctive avatar geometry");
+            if (magic=="FWY2") {
+                if (end>=asset.Length || asset[end]==0 || asset[end]>7)
+                    throw new InvalidDataException("Invalid FWY2 flags");
+                if ((asset[end]&1)!=0) {
+                    PbrStart=end+1;
+                    if (asset.Length-PbrStart<8*128*64) throw new InvalidDataException("Truncated FWY2 textures");
+                    Texture(asset,PbrStart,128,"normal",64,true);
+                    Texture(asset,PbrStart+4*128*64,128,"specular",64,true);
+                }
+            } else if (end!=asset.Length) throw new InvalidDataException("Trailing FWY1 bytes");
             return;
         }
-        if (magic != "FWS1") throw new InvalidDataException("Expected the server FWS1 or FWY1 fixture");
+        if (magic != "FWS1") throw new InvalidDataException("Expected the server FWS1, FWY1 or FWY2 fixture");
         int parts=asset[Parts], cursor=Parts+1;
         if (parts<1 || parts>32) throw new InvalidDataException("Unexpected FWS1 part count");
         for (int i=0;i<parts;i++) {
@@ -82,6 +95,34 @@ public sealed class ClientScan {
         Texture(asset,Icon,32,"icon");
     }
 
+    // FWY2 appends flags and optional maps after two variable-length skeletons and before any tracks.
+    static int GeometryEnd(byte[] data) {
+        int pos=8+4*128*64+8;
+        int Take(int n) {
+            if (n>data.Length-pos) throw new InvalidDataException("Truncated avatar geometry");
+            pos+=n;
+            return pos-n;
+        }
+        int U16() {
+            int i=Take(2);
+            return (data[i]<<8)|data[i+1];
+        }
+        for (int pass=0; pass<2; pass++) {
+            int bones=U16();
+            for (int b=0; b<bones; b++) {
+                Take(data[Take(1)]+2+12); // name, parent, pivot
+                int cubes=U16();
+                for (int c=0; c<cubes; c++) {
+                    Take(24); // origin and dimensions
+                    int mask=data[Take(1)];
+                    if ((mask&64)!=0) Take(24);
+                    for (int bit=1; bit<=32; bit<<=1) if ((mask&bit)!=0) Take(8);
+                }
+            }
+        }
+        return pos;
+    }
+
     // Two colourways of the same mesh share all geometry signatures.
     public void IncludeVariant(byte[] original, byte[] variant) {
         if (original.Length != variant.Length || !original.AsSpan(Parts).SequenceEqual(variant.AsSpan(Parts))
@@ -93,15 +134,16 @@ public sealed class ClientScan {
         Texture(variant,Icon,32,"variant icon");
     }
 
-    void Texture(byte[] asset,int start,int side,string label,int height=0) {
+    void Texture(byte[] asset,int start,int side,string label,int height=0,bool material=false) {
         // Pick a single colourful row section. It survives vertical flipping or embedding in an atlas.
         if (height==0) height=side;
         int best = -1, score = 0;
         for (int y=0; y<height; y++) for (int x=0; x<=side-16; x++) {
             int at = start + 4*(y*side+x);
             var colors = new HashSet<int>();
+            // Material alpha carries data, not opacity. Require distinctive RGB even for alpha-free orders.
             for(int i=at; i<at+64; i+=4)
-                if (asset[i]==255) colors.Add(BitConverter.ToInt32(asset,i));
+                if (material || asset[i]==255) colors.Add((asset[i+1]<<16)|(asset[i+2]<<8)|asset[i+3]);
             if (colors.Count>score) { score=colors.Count; best=at; }
         }
         if (score<4) throw new InvalidDataException("Fixture has no distinctive " + label + " row");
@@ -116,6 +158,7 @@ public sealed class ClientScan {
 
     public void IncludeAvatar(byte[] avatar) {
         var other = new ClientScan(avatar,image);
+        ExtraPbrStart=other.PbrStart;
         signatures.AddRange(other.signatures);
         imageRows.AddRange(other.imageRows);
     }
@@ -123,7 +166,7 @@ public sealed class ClientScan {
     public static void RequireDistinctAvatars(byte[] first, byte[] second) {
         const int pixels = 4*128*64, skeleton = 8 + pixels + 8;
         if (first.AsSpan(8,pixels).SequenceEqual(second.AsSpan(8,pixels))
-            || first.AsSpan(skeleton).SequenceEqual(second.AsSpan(skeleton)))
+            || first.AsSpan(skeleton,GeometryEnd(first)-skeleton).SequenceEqual(second.AsSpan(skeleton,GeometryEnd(second)-skeleton)))
             throw new InvalidDataException("Split views require distinct avatar textures and geometry");
     }
 
@@ -214,11 +257,11 @@ $decode = [Action[IO.Stream,string]] {
     } finally { $bmp.Dispose() }
 }
 $fixture = Get-Item -LiteralPath $Asset -Force
-if ($fixture.PSIsContainer -or $fixture.Length -gt 180224) { throw 'Expected a bounded FWS1 or FWY1 file' }
+if ($fixture.PSIsContainer -or $fixture.Length -gt 180224) { throw 'Expected a bounded FWS1, FWY1 or FWY2 file' }
 $data = [IO.File]::ReadAllBytes($fixture.FullName)
 $scan = [Flywheel.Protected.ClientScan]::new($data,$decode)
 $magic = [Text.Encoding]::ASCII.GetString($data,0,4)
-$avatar = $magic -ceq 'FWY1'
+$avatar = $magic -cin 'FWY1','FWY2'
 if ($Variant) {
     if ($avatar) { throw 'Variants are for FWS1 probes only' }
     $other = Get-Item -LiteralPath $Variant -Force
@@ -231,10 +274,11 @@ if ($Variant) {
 if ($AvatarAsset) {
     $extra = Get-Item -LiteralPath $AvatarAsset -Force
     if ($Variant -or $extra.PSIsContainer -or $extra.Length -lt 4 -or $extra.Length -gt 180224) {
-        throw 'Expected one primary fixture and an additional FWY1'
+        throw 'Expected one primary fixture and an additional FWY1 or FWY2'
     }
     $extraData = [IO.File]::ReadAllBytes($extra.FullName)
-    if ([Text.Encoding]::ASCII.GetString($extraData,0,4) -cne 'FWY1') { throw 'Expected FWY1 for -AvatarAsset' }
+    $extraMagic = [Text.Encoding]::ASCII.GetString($extraData,0,4)
+    if ($extraMagic -cnotin 'FWY1','FWY2') { throw 'Expected FWY1 or FWY2 for -AvatarAsset' }
     $scan.IncludeAvatar($extraData)
     if ($avatar) { [Flywheel.Protected.ClientScan]::RequireDistinctAvatars($data,$extraData) }
 }
@@ -285,20 +329,42 @@ if ($SelfTest) {
         } finally { $gzip.Dispose() }
     } finally { $zip.Dispose() }
     Assert-ResidueDetected $sample 'palette'
-    $sample = [IO.MemoryStream]::new()
-    $width,$height,$start,$tag = if ($avatar) { 128,64,8,'palette' } else { 32,32,1028,'icon' }
-    $image = [Drawing.Bitmap]::new($width,$height)
-    try {
-        for ($i=0; $i -lt $width*$height; $i++) {
-            $at = $start+4*$i
-            $color = [Drawing.Color]::FromArgb($data[$at],$data[$at+1],$data[$at+2],$data[$at+3])
-            $image.SetPixel($i%$width,[Math]::Floor($i/$width),$color)
+    function Assert-ImageResidue([byte[]] $pixels, [int] $start, [int] $width, [int] $height, [string] $tag) {
+        $sample = [IO.MemoryStream]::new()
+        $image = [Drawing.Bitmap]::new($width,$height)
+        try {
+            for ($i=0; $i -lt $width*$height; $i++) {
+                $at = $start+4*$i
+                $color = [Drawing.Color]::FromArgb($pixels[$at],$pixels[$at+1],$pixels[$at+2],$pixels[$at+3])
+                $image.SetPixel($i%$width,[Math]::Floor($i/$width),$color)
+            }
+            $image.Save($sample,[Drawing.Imaging.ImageFormat]::Png)
+        } finally { $image.Dispose() }
+        Assert-ResidueDetected $sample "$tag BGRA"
+    }
+    function Assert-MaterialResidue([byte[]] $pixels, [int] $start) {
+        foreach ($tag in 'normal','specular') {
+            Assert-ResidueDetected ([IO.MemoryStream]::new($pixels,$start,4*128*64,$false)) "$tag ARGB"
+            Assert-ImageResidue $pixels $start 128 64 $tag
+            $start += 4*128*64
         }
-        $image.Save($sample,[Drawing.Imaging.ImageFormat]::Png)
-    } finally { $image.Dispose() }
-    Assert-ResidueDetected $sample "$tag BGRA"
+    }
+    function Test-PbrSignatures([byte[]] $fixtureBytes, [int] $start) {
+        if (!$start) { return }
+        Assert-MaterialResidue $fixtureBytes $start
+        # Repeat both checks without a single opaque texel in either map.
+        $low = $fixtureBytes.Clone()
+        for ($at=$start; $at -lt $start+8*128*64; $at+=4) { $low[$at] = 1 }
+        $scan = [Flywheel.Protected.ClientScan]::new($low,$decode)
+        Assert-MaterialResidue $low $start
+        Write-Output 'PROTECTED_PBR_SELF_TEST_PASS raw=4 png=4'
+    }
+    if ($avatar) { Assert-ImageResidue $data 8 128 64 'palette' }
+    else { Assert-ImageResidue $data 1028 32 32 'icon' }
+    Test-PbrSignatures $data $scan.PbrStart
     if ($AvatarAsset) {
-        Assert-ResidueDetected ([IO.MemoryStream]::new($extraData,0,96,$false)) 'FWY1 header'
+        Assert-ResidueDetected ([IO.MemoryStream]::new($extraData,0,96,$false)) "$extraMagic header"
+        Test-PbrSignatures $extraData $scan.ExtraPbrStart
         if ($avatar) { Write-Output 'SPLIT_INSPECTION_SELF_TEST_PASS' }
         else { Write-Output 'PROTECTED_COMBINED_SELF_TEST_PASS' }
     }
@@ -342,6 +408,6 @@ foreach ($dir in $Clients) {
         }
     }
     $cacheStats = if ($null -ne $VerifiedFiles) { " sha256Reused=$reused" }
-    $fixtures = if ($AvatarAsset) { "$magic+FWY1" } else { $magic }
+    $fixtures = if ($AvatarAsset) { "$magic+$extraMagic" } else { $magic }
     Write-Output "PROTECTED_CLIENT_DISK_PASS $($root.Name) files=$($scan.Files + $reused) entries=$($scan.Entries) images=$($scan.Images) scannedBytes=$($scan.Bytes)$cacheStats fixture=$fixtures"
 }
