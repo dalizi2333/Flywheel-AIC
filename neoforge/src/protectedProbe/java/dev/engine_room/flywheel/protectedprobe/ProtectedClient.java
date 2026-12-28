@@ -169,6 +169,11 @@ public final class ProtectedClient {
 		int refs = first ? expectedReferences() : 0;
 		if (Receipt.models() > models || Receipt.clears() > clears || Receipt.references() > refs)
 			throw new AssertionError("Unexpected payload at " + role + " phase " + phase);
+		// A menu can hide normal hand and world draws. Check those before opening and after closing.
+		if (WORKBENCH && first && phase == 1 && WorkbenchCheck.running()) {
+			WorkbenchCheck.tick(mc);
+			return;
+		}
 		long now = System.nanoTime();
 		if (Receipt.models() != models || Receipt.clears() != clears || Receipt.references() != refs ||
 				!(SPLIT ? SplitAvatarCheck.matches(mc, role, phase) :
@@ -209,6 +214,7 @@ public final class ProtectedClient {
 			SharedResidency.verify(first ? Integer.bitCount(SharedAvatars.mask(phase)) : 0);
 		}
 		if (COMBINED && first) {
+			if (WORKBENCH && phase == 2) WorkbenchMeshCheck.revoked();
 			Combined.GUN.received(phase);
 			Combined.BODY.received(phase);
 		}

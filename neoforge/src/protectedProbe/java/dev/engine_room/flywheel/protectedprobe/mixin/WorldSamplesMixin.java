@@ -9,6 +9,8 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import com.mojang.blaze3d.systems.RenderPass;
 import dev.engine_room.flywheel.backend.item.RigidPartMesh;
 import dev.engine_room.flywheel.protectedprobe.GunCheck;
+import dev.engine_room.flywheel.protectedprobe.WorkbenchCheck;
+import dev.engine_room.flywheel.protectedprobe.WorkbenchMeshCheck;
 
 /** Test JVM only. Prove that a submitted mesh passes depth testing without saving any pixels. */
 @Mixin(value = RigidPartMesh.class, remap = false)
@@ -27,7 +29,10 @@ abstract class WorldSamplesMixin {
 			} finally {
 				glEndQuery(GL_SAMPLES_PASSED);
 			}
-			GunCheck.samples(glGetQueryObjecti(query, GL_QUERY_RESULT));
+			int passed = glGetQueryObjecti(query, GL_QUERY_RESULT);
+			if (WorkbenchCheck.drawing())
+				WorkbenchMeshCheck.measured((RigidPartMesh) (Object) this, count, instances, passed);
+			else GunCheck.samples(passed);
 		} finally {
 			glDeleteQueries(query);
 		}

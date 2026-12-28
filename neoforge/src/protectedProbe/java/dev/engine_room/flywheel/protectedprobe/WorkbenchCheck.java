@@ -4,7 +4,8 @@ import static org.lwjgl.opengl.GL11C.GL_NO_ERROR;
 import static org.lwjgl.opengl.GL11C.glGetError;
 import static org.lwjgl.opengl.GL15C.*;
 
-import java.lang.reflect.Method;
+import java.lang.reflect.Field;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -15,11 +16,17 @@ import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.DefaultAssets;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.client.gui.GunSmithTableScreen;
+import com.tacz.guns.client.gui.components.GunPackList;
+import com.tacz.guns.client.gui.components.TaczImageButton;
+import com.tacz.guns.client.gui.components.smith.ResultButton;
 import com.tacz.guns.client.gui.preview.GunPreviewRenderState;
 import com.tacz.guns.client.renderer.item.ItemSkins;
 import com.tacz.guns.crafting.GunSmithTableRecipe;
 import com.tacz.guns.crafting.result.GunSmithTableResult;
-import com.tacz.guns.inventory.GunSmithTableMenu;
+import com.tacz.guns.resource.CommonAssetsManager;
+import com.tacz.guns.resource.network.CommonNetworkCache;
+import com.tacz.guns.resource.pojo.data.block.TabConfig;
+import com.tacz.guns.resource.pojo.data.recipe.TableRecipe;
 
 import dev.engine_room.flywheel.api.skin.ClientSkins;
 import dev.engine_room.flywheel.api.skin.ItemSkinInstance;
@@ -27,19 +34,20 @@ import dev.engine_room.flywheel.api.skin.SkinPixels;
 import dev.engine_room.flywheel.api.skin.SkinTextures;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.gui.pip.PictureInPictureRenderState;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import org.lwjgl.glfw.GLFW;
 
 /**
- * Use the actual table panel as a HUD overlay, leaving the server inventory, camera and hand intact.
- * Only the synthetic material is installed locally. The model test uses B's real server-marked gun.
+ * The dedicated server opens three real TaCZ menus. A selects test recipes in the normal screen.
+ * Only A's recipe list and a scratch key are local. No craft packet or inventory mutation.
  */
 public final class WorkbenchCheck {
 	private static Test test;
@@ -49,8 +57,11 @@ public final class WorkbenchCheck {
 	private WorkbenchCheck() {}
 
 	static void install() {
-		if (Probe.WORKBENCH) NeoForge.EVENT_BUS.addListener(RenderGuiEvent.Post.class, event -> {
-			if (test != null && !test.extracted) test.extract(event.getGuiGraphics());
+		NeoForge.EVENT_BUS.addListener(ScreenEvent.Render.Pre.class, event -> {
+			if (test != null) test.select(event.getScreen());
+		});
+		NeoForge.EVENT_BUS.addListener(ScreenEvent.Render.Post.class, event -> {
+			if (test != null) test.afterExtraction(event.getScreen());
 		});
 	}
 
@@ -59,20 +70,35 @@ public final class WorkbenchCheck {
 		if (!Probe.WORKBENCH || !Probe.A.equals(mc.getUser().getName()))
 			throw new AssertionError("Wrong workbench observer");
 		if (passed) return true;
-		if (test == null) {
-			test = new Test(mc);
-			return false;
-		}
-		if (!test.extracted) return false;
-		if (!test.completed || drawing || vertices != GunCheck.ORIGINAL || samples <= 0)
-			throw new AssertionError("Workbench " + test.step + " incomplete: vertices=" + vertices + " samples=" + samples);
-		LogUtils.getLogger().info("WORKBENCH_DRAW step={} vertices={} samples={} scale={}", test.step, vertices, samples, scale);
-		if (!test.next()) {
+		if (test != null) throw new AssertionError("Already testing the workbench");
+		test = new Test(mc);
+		Probe.mark("bench.open0");
+		return false;
+	}
+
+	static boolean running() {
+		return test != null;
+	}
+
+	static boolean completedReload() {
+		return passed;
+	}
+
+	static void tick(Minecraft mc) {
+		if (test.closing) {
+			if (!test.closed(mc)) return;
 			test = null;
 			passed = true;
-			LogUtils.getLogger().info("WORKBENCH_PASS observer=A steps={} localMaterials=3 released=3", Step.values().length);
+			LogUtils.getLogger().info("WORKBENCH_PASS observer=A steps={} menus=3 additional={} localMaterials=3 released=3",
+					Step.REOPEN.ordinal(), Step.values().length - Step.REOPEN.ordinal());
+			return;
 		}
-		return passed;
+		if (!test.extracted) return;
+		if (!test.completed || drawing || vertices != (test.mesh() ? 0 : GunCheck.ORIGINAL) || samples <= 0)
+			throw new AssertionError("Workbench " + test.step + " incomplete: vertices=" + vertices + " samples=" + samples);
+		LogUtils.getLogger().info("WORKBENCH_DRAW step={} collector={} independent={} samples={} guiScale={} zoom={}",
+				test.step, vertices, test.mesh() ? GunCheck.MARE : 0, samples, scale, test.zoom());
+		test.next();
 	}
 
 	// Only Test refers to optional TaCZ classes. The two vanilla mixin targets exist in YSM-only runs too.
@@ -81,9 +107,11 @@ public final class WorkbenchCheck {
 		if (drawing || test.completed || !test.extracted || guiScale < 1)
 			throw new AssertionError("Unexpected workbench PIP");
 		checkState();
+		test.checkPanel(state);
 		drawing = true;
 		scale = guiScale;
 		vertices = samples = 0;
+		WorkbenchMeshCheck.begin(test.mesh());
 	}
 
 	public static boolean drawing() {
@@ -115,6 +143,11 @@ public final class WorkbenchCheck {
 
 	public static void end(PictureInPictureRenderState state) {
 		if (!drawing || !test.isPanel(state)) return;
+		int meshSamples = WorkbenchMeshCheck.end();
+		if (test.mesh()) {
+			if (vertices != 0 || samples != 0 || meshSamples <= 0) throw new AssertionError("Wrong independent preview pass");
+			samples = meshSamples;
+		} else if (meshSamples != 0) throw new AssertionError("Unexpected independent draw");
 		drawing = false;
 		checkState();
 		test.completed = true;
@@ -128,74 +161,147 @@ public final class WorkbenchCheck {
 	}
 
 	private enum Step {
-		HOST, RED, REBIND_AFTER_EXTRACTION, CYAN, DIRECT_GOLD, PLAIN_WHILE_GRANTED, REVOKE_AFTER_EXTRACTION, REVOKED, SERVER_MESH
+		HOST, RED, REBIND_AFTER_EXTRACTION, CYAN, DIRECT_GOLD, PLAIN_WHILE_GRANTED, REVOKE_AFTER_EXTRACTION, REVOKED,
+		REVOKE_MESH_AFTER_EXTRACTION, SERVER_MESH, REOPEN, ZOOM, HOT, RELOADED, RELOADED_HOT
 	}
 
 	private static final class Test {
 		private static final Identifier ADAPTER = Identifier.parse("tacz:display");
 		private static final UUID COPY = new UUID(0, 0x776f726b);
 		private static final Identifier KEY = ItemSkinInstance.key(COPY);
-		private final GunSmithTableScreen table;
-		private final Method panel;
+		private static final KeyEvent ENTER = new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0);
+		private static final List<Identifier> IDS = List.of(Identifier.parse("fwprobe:plain"),
+				Identifier.parse("fwprobe:marked"), Identifier.parse("fwprobe:remote"));
 		private final ClientSkins.Receiver receiver;
 		private final SkinTextures textures;
 		private final Identifier host;
-		private final GunSmithTableRecipe plain, marked, remote;
+		private final ItemSkins.DisplayModel original;
+		private final SkinTextures.Binding originalBinding;
+		private final Map<Identifier, TableRecipe> saved, recipes = new LinkedHashMap<>();
+		private final Field filter, selected;
+		private GunSmithTableScreen table;
 		private GunCheck.Image image;
 		private RenderType expected;
 		private Step step = Step.HOST;
-		private boolean extracted, completed;
+		private boolean extracted, completed, closing;
+		private int session, menuId, previous, row = -1;
 		private long revision;
+		private java.util.concurrent.CompletableFuture<Void> reload;
 
 		Test(Minecraft mc) {
 			var holder = mc.level.getPlayerByUUID(Combined.HOLDER);
 			if (holder == null || !Probe.TARGET.equals(ItemSkins.displayKey(holder.getMainHandItem())))
 				throw new AssertionError("Missing live marked gun");
+			if (mc.screen != null || mc.player.containerMenu != mc.player.inventoryMenu)
+				throw new AssertionError("Unexpected initial screen");
 			var stack = mc.player.getMainHandItem().copy();
 			if (!GunCheck.GEAR.equals(ItemSkins.displayKey(stack)) || ItemSkins.revision(KEY) != 0 || KEY.equals(Probe.TARGET))
 				throw new AssertionError("Bad workbench control stack");
 			host = TimelessAPI.getGunDisplay(stack).orElseThrow().getModelTexture();
-			plain = recipe(stack.copy());
-			ItemSkinInstance.mark(stack, ADAPTER, GunCheck.GEAR, COPY);
-			if (!KEY.equals(ItemSkins.displayKey(stack))) throw new AssertionError("Missing local preview key");
-			marked = recipe(stack);
-			remote = recipe(holder.getMainHandItem().copy());
-			var inventory = mc.player.getInventory();
-			table = new GunSmithTableScreen(new GunSmithTableMenu(0, inventory, DefaultAssets.DEFAULT_BLOCK_ID),
-					inventory, Component.empty());
+			if (CommonAssetsManager.get() != CommonNetworkCache.INSTANCE ||
+					TimelessAPI.getCommonBlockIndex(DefaultAssets.DEFAULT_BLOCK_ID).isEmpty())
+				throw new AssertionError("Expected synchronized TaCZ block and recipe data");
+			saved = CommonNetworkCache.INSTANCE.tableRecipe;
 			try {
-				panel = GunSmithTableScreen.class.getDeclaredMethod("renderLeftModel", GuiGraphicsExtractor.class, GunSmithTableRecipe.class);
-				panel.setAccessible(true);
-				var registry = ClientSkins.class.getDeclaredField("RECEIVERS");
-				registry.setAccessible(true);
+				addRecipe(stack.copy());
+				ItemSkinInstance.mark(stack, ADAPTER, GunCheck.GEAR, COPY);
+				if (!KEY.equals(ItemSkins.displayKey(stack))) throw new AssertionError("Missing local preview key");
+				addRecipe(stack);
+				addRecipe(holder.getMainHandItem().copy());
+				filter = field(GunSmithTableScreen.class, "filterList");
+				selected = field(GunSmithTableScreen.class, "selectedRecipe");
+				var registry = field(ClientSkins.class, "RECEIVERS");
 				receiver = (ClientSkins.Receiver) ((Map<?, ?>) registry.get(null)).get(ADAPTER);
-				var bindings = receiver.getClass().getDeclaredField("TEXTURES");
-				bindings.setAccessible(true);
-				textures = (SkinTextures) bindings.get(null);
+				textures = (SkinTextures) field(receiver.getClass(), "TEXTURES").get(null);
 			} catch (ReflectiveOperationException e) {
 				throw new AssertionError("Unexpected workbench or adapter layout", e);
 			}
+			original = ItemSkins.model(Probe.TARGET);
+			originalBinding = textures.get(Probe.TARGET);
+			if (original == null || originalBinding == null || original.asset.vertexCount() != GunCheck.MARE
+					|| original.texture.equals(host)) throw new AssertionError("Missing live server mesh");
+			CommonNetworkCache.INSTANCE.tableRecipe = recipes;
 		}
 
-		private static GunSmithTableRecipe recipe(ItemStack stack) {
-			return new GunSmithTableRecipe(GunCheck.GEAR, new GunSmithTableResult(stack, null), List.of());
+		private static Field field(Class<?> owner, String key) throws NoSuchFieldException {
+			var f = owner.getDeclaredField(key);
+			f.setAccessible(true);
+			return f;
+		}
+
+		// Confine the three outputs to this disposable client. The server never installs a free recipe.
+		private void addRecipe(ItemStack stack) throws ReflectiveOperationException {
+			var recipe = new TableRecipe();
+			field(TableRecipe.class, "materials").set(recipe, List.of());
+			field(TableRecipe.class, "result").set(recipe, new GunSmithTableResult(stack, TabConfig.TAB_PISTOL));
+			recipes.put(IDS.get(recipes.size()), recipe);
+		}
+
+		boolean mesh() {
+			return switch (step) {
+				case SERVER_MESH, REOPEN, ZOOM, HOT, RELOADED, RELOADED_HOT -> true;
+				default -> false;
+			};
+		}
+
+		int zoom() {
+			return step == Step.ZOOM || step == Step.HOT ? 90 : 70;
 		}
 
 		boolean isPanel(PictureInPictureRenderState state) {
 			return state instanceof GunPreviewRenderState gun && gun.item() instanceof GunPreviewRenderState.WorkbenchItem;
 		}
 
-		void extract(GuiGraphicsExtractor gui) {
-			var input = switch (step) {
-				case HOST, PLAIN_WHILE_GRANTED -> plain;
-				case SERVER_MESH -> remote;
-				default -> marked;
-			};
+		void checkPanel(PictureInPictureRenderState state) {
+			var gun = (GunPreviewRenderState) state;
+			if (gun.x0() != table.getLeftPos() + 3 || gun.y0() != table.getTopPos() + 16
+					|| gun.x1() - gun.x0() != 128 || gun.y1() - gun.y0() != 99 || gun.scale() != zoom()
+					|| gun.scissorArea() == null || gun.bounds() == null)
+				throw new AssertionError("Incorrect workbench panel or zoom");
+		}
+
+		void select(Screen screen) {
+			if (!(screen instanceof GunSmithTableScreen current)) return;
+			var mc = Minecraft.getInstance();
+			if (closing || extracted || (table != null && table != current) || mc.screen != current
+					|| current.getMenu() != mc.player.containerMenu || !DefaultAssets.DEFAULT_BLOCK_ID.equals(current.getMenu().getBlockId())
+					|| CommonNetworkCache.INSTANCE.tableRecipe != recipes)
+				throw new AssertionError("Unexpected or detached workbench screen");
 			try {
-				panel.invoke(table, gui, input);
+				if (table == null) {
+					table = current;
+					menuId = table.getMenu().containerId;
+					if (menuId <= 0 || menuId == previous) throw new AssertionError("Expected a fresh server container");
+					// With a gun equipped the automatic hand filter hides every other gun.
+					((GunPackList) filter.get(table)).setByHandSelected(false);
+					table.init();
+				}
+				int next = mesh() ? 2 : step == Step.HOST || step == Step.PLAIN_WHILE_GRANTED ? 0 : 1;
+				if (row != next) {
+					var buttons = table.children().stream().filter(ResultButton.class::isInstance).map(ResultButton.class::cast).toList();
+					if (buttons.size() != IDS.size()) throw new AssertionError("Recipe buttons: " + buttons.size());
+					buttons.get(next).onPress(ENTER);
+					row = next;
+				}
+				if (step == Step.ZOOM) {
+					table.children().stream().filter(TaczImageButton.class::isInstance).map(TaczImageButton.class::cast)
+							.filter(b -> b.getX() == table.getLeftPos() + 5 && b.getY() == table.getTopPos() + 5)
+							.findFirst().orElseThrow().onPress(ENTER);
+				}
+				var input = (GunSmithTableRecipe) selected.get(table);
+				if (input == null || !input.getId().equals(IDS.get(row)) || input.getResult() != recipes.get(IDS.get(row)).getResult())
+					throw new AssertionError("Wrong recipe selected at " + step);
+				if (mesh() && !Probe.TARGET.equals(ItemSkins.modelKey(input.getOutput())))
+					throw new AssertionError("Missing independent server mesh");
+				if (step == Step.REVOKE_MESH_AFTER_EXTRACTION && !KEY.equals(ItemSkins.modelKey(input.getOutput())))
+					throw new AssertionError("Missing scratch mesh before withdrawal");
 			} catch (ReflectiveOperationException e) {
-				throw new AssertionError("Workbench extraction failed", e);
+				throw new AssertionError("Workbench selection failed", e);
 			}
+		}
+
+		void afterExtraction(Screen screen) {
+			if (table == null || screen != table) return;
 			// The stale layer must see the host even if a recycled texture name now denotes a new grant.
 			if (step == Step.REBIND_AFTER_EXTRACTION) {
 				var old = textures.get(KEY);
@@ -204,33 +310,78 @@ public final class WorkbenchCheck {
 				var current = textures.get(KEY);
 				if (!old.base().equals(current.base()) || old.iconIdentity() == current.iconIdentity())
 					throw new AssertionError("Did not exercise a recycled texture slot");
-			} else if (step == Step.REVOKE_AFTER_EXTRACTION) {
+			} else if (step == Step.REVOKE_AFTER_EXTRACTION || step == Step.REVOKE_MESH_AFTER_EXTRACTION) {
 				replace(null);
 			}
-			if (step == Step.SERVER_MESH) {
-				var model = ItemSkins.model(Probe.TARGET);
-				if (model == null || model.asset.vertexCount() != GunCheck.MARE || model.texture.equals(host)
-						|| !Probe.TARGET.equals(ItemSkins.modelKey(input.getOutput())))
-					throw new AssertionError("Missing independent server mesh for fallback");
-			}
+			checkServerBinding();
 			boolean colored = step == Step.RED || step == Step.CYAN || step == Step.DIRECT_GOLD;
 			if (colored && (image == null || !image.open() || ItemSkins.revision(KEY) != revision))
 				throw new AssertionError("Missing workbench material");
-			expected = RenderTypes.entityCutout(colored ? textures.get(KEY).base() : host);
+			expected = mesh() ? null : RenderTypes.entityCutout(colored ? textures.get(KEY).base() : host);
 			extracted = true;
 		}
 
-		boolean next() {
-			if (step == Step.SERVER_MESH) {
-				if (image != null || textures.get(KEY) != null || ItemSkins.revision(KEY) != 0)
-					throw new AssertionError("Preview binding survived removal");
-				return false;
-			}
+		void next() {
 			extracted = completed = false;
+			if (step == Step.SERVER_MESH || step == Step.HOT || step == Step.RELOADED_HOT) {
+				if (image != null || textures.get(KEY) != null || ItemSkins.revision(KEY) != 0 || ItemSkins.model(KEY) != null)
+					throw new AssertionError("Preview binding survived removal");
+				closing = true;
+				Probe.mark("bench.closing" + session + "." + menuId);
+				table.onClose();
+				table = null;
+				return;
+			}
 			step = Step.values()[step.ordinal() + 1];
 			if (step == Step.RED) bind(0xffff0000);
 			if (step == Step.DIRECT_GOLD) bind(0xffffc000);
+			if (step == Step.REVOKE_MESH_AFTER_EXTRACTION) {
+				// An in-memory alias of the authorized asset. Its binding, icon identity and lifetime are independent.
+				var asset = original.asset;
+				receiver.replaceModel(new SkinUpdate(ADAPTER, KEY, ++revision, asset.palette(), asset.icon()), asset);
+				var alias = ItemSkins.model(KEY);
+				if (alias == null || alias == original || alias.asset != asset || ItemSkins.revision(KEY) != revision
+						|| !alias.texture.equals(original.texture) || textures.get(KEY).iconIdentity() == originalBinding.iconIdentity())
+					throw new AssertionError("Missing independent scratch binding");
+				checkServerBinding();
+			}
+		}
+
+		boolean closed(Minecraft mc) {
+			if (!Probe.has("bench.closed" + session + "." + menuId)) return false;
+			if (reload != null) {
+				if (!reload.isDone() || mc.getOverlay() != null) return false;
+				reload.join();
+				reload = null;
+				WorkbenchMeshCheck.reloaded();
+				SlotCheck.reloaded(mc);
+			}
+			if (mc.screen != null || mc.player.containerMenu != mc.player.inventoryMenu || drawing
+					|| CommonNetworkCache.INSTANCE.tableRecipe != recipes)
+				throw new AssertionError("Workbench screen survived menu close");
+			checkServerBinding();
+			if (session == 1 && step == Step.HOT) {
+				step = Step.RELOADED;
+				reload = mc.reloadResourcePacks();
+				return false;
+			}
+			if (session < 2) {
+				session++;
+				previous = menuId;
+				row = -1;
+				step = session == 1 ? Step.REOPEN : Step.RELOADED;
+				closing = false;
+				Probe.mark("bench.open" + session);
+				return false;
+			}
+			CommonNetworkCache.INSTANCE.tableRecipe = saved;
 			return true;
+		}
+
+		private void checkServerBinding() {
+			if (ItemSkins.model(Probe.TARGET) != original || textures.get(Probe.TARGET) != originalBinding
+					|| ItemSkins.revision(Probe.TARGET) != originalBinding.revision())
+				throw new AssertionError("Changed the actual server binding during the workbench check");
 		}
 
 		private void bind(int color) {

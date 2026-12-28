@@ -131,7 +131,9 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (remoteSamples <= 0 || onGround && groundSamples <= 0) return false;
 		if (worldUploads != 0 || ground != (onGround ? expected : 0) || remote != (heldByOther ? expected : 0)
 				|| plain != (heldByOther ? 0 : ORIGINAL)) return false;
-		if (Probe.COMBINED && (mareUploads != 0 || totalWorldUploads != (first ? Combined.GUN.models()[phase] : 0)))
+		// One client resource reload during the workbench test invalidates its world mesh as well.
+		int reloads = Probe.WORKBENCH && first && WorkbenchCheck.completedReload() ? 1 : 0;
+		if (Probe.COMBINED && (mareUploads != 0 || totalWorldUploads != (first ? Combined.GUN.models()[phase] + reloads : 0)))
 			throw new AssertionError("Gun uploaded in hand or reuploaded without a grant");
 		return ground != MARE && remote != MARE || worldBuffers.stream().anyMatch(buffer -> !buffer.isClosed());
 	}

@@ -9,6 +9,7 @@ import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.client.renderer.item.ItemSkins;
+import com.tacz.guns.client.renderer.item.TaczDynamicItemModel;
 import io.netty.buffer.Unpooled;
 
 import net.minecraft.client.Minecraft;
@@ -146,7 +147,32 @@ final class SlotCheck {
 		}
 	}
 
-	record Icon(List<?> identity, RenderType type) {}
+	// Resource reload re-bakes the item model. TaCZ includes that object in the atlas key.
+	// Allow exactly this element to change once, keeping the icon, stack key and grant token.
+	static void reloaded(Minecraft mc) {
+		var holder = mc.level.getPlayerByUUID(Combined.HOLDER);
+		if (ordinary == null || skinned == null || holder == null) throw new AssertionError("Missing pre-reload slots");
+		ordinary = ordinary.afterReload(resolve(mc, mc.player.getMainHandItem(), 0));
+		skinned = skinned.afterReload(resolve(mc, holder.getMainHandItem(), 1));
+	}
+
+	record Icon(List<?> identity, RenderType type) {
+		Icon afterReload(Icon next) {
+			if (type != next.type || identity.size() != next.identity.size())
+				throw new AssertionError("Reload changed icon texture or key length");
+			int models = 0;
+			for (int i = 0; i < identity.size(); i++) {
+				var before = identity.get(i);
+				var after = next.identity.get(i);
+				if (before instanceof TaczDynamicItemModel && after instanceof TaczDynamicItemModel && before != after)
+					models++;
+				else if (!before.equals(after))
+					throw new AssertionError("Reload changed GUI identity element " + i + " of " + before.getClass());
+			}
+			if (models != 1) throw new AssertionError("Expected one re-baked TaCZ model per slot");
+			return next;
+		}
+	}
 
 	static Icon resolve(Minecraft mc, ItemStack stack, int slot) {
 		var state = new TrackingItemStackRenderState();

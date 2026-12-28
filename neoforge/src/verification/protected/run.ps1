@@ -357,7 +357,20 @@ try {
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     $required = @()
-    if ($Workbench) { $required += 'WORKBENCH_PASS observer=A steps=9' }
+    if ($Workbench) {
+        $required += 'WORKBENCH_PASS observer=A steps=10 menus=3 additional=5 localMaterials=3 released=3'
+        $required += 'WORKBENCH_VBO_PASS draws=6 vertices=5784 buffers=2 revoked=true'
+        $required += 'WORKBENCH_RELOAD_PASS oldBufferClosed=true grantRetained=true'
+        $required += 'WORKBENCH_DRAW step=REVOKE_MESH_AFTER_EXTRACTION collector=264 independent=0'
+        foreach ($step in 'SERVER_MESH','REOPEN','ZOOM','HOT','RELOADED','RELOADED_HOT') {
+            $required += "WORKBENCH_DRAW step=$step collector=0 independent=5784"
+        }
+        foreach ($event in 'open=0','close=0','open=1','close=1','open=2','close=2') {
+            if (!(Select-String -LiteralPath "$serverDir/Server.log" -SimpleMatch "WORKBENCH_MENU $event id=" -Quiet)) {
+                throw "Missing workbench server event $event"
+            }
+        }
+    }
     if ($Selector) {
         $required += 'FWY2_SELECTOR_PASS','FWY2_RETURN_PASS','FWY2_SURFACE_PASS transparent=true releasedSameFrame=true',
             'FWY2_REVOKE_PASS','FWY2_RELEASE_PASS'
