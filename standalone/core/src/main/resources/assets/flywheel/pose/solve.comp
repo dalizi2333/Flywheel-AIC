@@ -1,0 +1,292 @@
+#version 430 core
+
+// One skeleton per workgroup. Large skeletons reuse lanes within and across depths.
+layout(local_size_x = 128) in;
+layout(location = 0) uniform ivec3 config; // count, levels, reset
+#ifdef BATCHED
+struct Step { vec4 movement; ivec4 flags; };
+layout(std430, binding = 4) readonly buffer Simulation { Step steps[]; };
+#else
+layout(location = 1) uniform vec4 movement;
+layout(location = 2) uniform float yawRadians;
+#endif
+
+struct Bone {
+    uvec4 pivotParent; // float bits xyz, signed parent
+    vec4 tipCone;
+    uvec4 springDepth; // float bits for stiffness, drag, gravity, then integer depth
+};
+struct LocalPose {
+    vec4 angles;
+    vec4 translation;
+    uvec4 info;
+#ifdef SCALED
+    vec4 scaleHide; // local XYZ scale followed by hide-descendants
+#endif
+};
+struct History {
+    vec4 tip;
+    vec4 velocity;
+    vec4 anchor;
+};
+struct Palette {
+    mat4 model;
+    vec4 normalX;
+    vec4 normalY;
+    vec4 normalZ;
+    uvec4 info;
+};
+
+layout(std430, binding = 0) readonly buffer Skeleton { Bone bones[]; };
+layout(std430, binding = 1) readonly buffer Inputs { LocalPose locals[]; };
+layout(std430, binding = 2) buffer Springs { History history[]; };
+#ifdef WIDE
+// Coherent cross-lane parent reads after each depth, confined to this actor's own slice.
+layout(std140, binding = 3) coherent buffer OutputPalette { Palette palette[]; };
+#ifdef BATCHED
+layout(std430, binding = 5) coherent buffer Schedule { int plan[]; };
+#else
+layout(std430, binding = 4) coherent buffer Schedule { int plan[]; };
+#endif
+#else
+layout(std140, binding = 3) writeonly buffer OutputPalette { Palette palette[]; };
+shared mat4 poses[128];
+#ifdef SCALED
+shared int hideChildren[128];
+#endif
+#endif
+
+#ifdef SCALED
+bool invalid(vec3 value) {
+    return any(isnan(value)) || any(isinf(value));
+}
+
+bool invalidBasis(mat3 basis) {
+    return invalid(basis[0]) || invalid(basis[1]) || invalid(basis[2]);
+}
+#endif
+
+mat4 makeLocal(vec3 pivot, vec3 angles, vec3 translation, vec3 scale) {
+    vec3 s = sin(angles), c = cos(angles);
+    mat3 x = mat3(1,0,0, 0,c.x,s.x, 0,-s.x,c.x);
+    mat3 y = mat3(c.y,0,-s.y, 0,1,0, s.y,0,c.y);
+    mat3 z = mat3(c.z,s.z,0, -s.z,c.z,0, 0,0,1);
+    mat3 r = z * y * x;
+#ifdef SCALED
+    r[0] *= scale.x;
+    r[1] *= scale.y;
+    r[2] *= scale.z;
+#endif
+    mat4 result = mat4(r);
+    result[3] = vec4(translation + pivot - r * pivot, 1);
+    return result;
+}
+
+vec3 constrainTip(vec3 offset, vec3 axis, vec2 cone) {
+    float d2 = dot(offset, offset);
+    if (!(d2 > 1e-16) || isinf(d2)) return axis;
+    vec3 dir = offset * inversesqrt(d2);
+    float axial = dot(dir, axis);
+    if (axial >= cone.x) return dir;
+    vec3 tangent = dir - axial * axis;
+    float t2 = dot(tangent, tangent);
+    if (t2 < 1e-12) return axis;
+    return axis * cone.x + tangent * (cone.y * inversesqrt(t2));
+}
+
+mat4 applySpring(int id, mat4 pose, vec3 pivot, vec4 tipCone, vec3 spring, vec4 motion, bool reset) {
+#ifdef SCALED
+    // Measure the actual transformed link, including all ancestor scales and shear.
+    if (tipCone.w == 0.0) return pose;
+    vec3 link = mat3(pose) * tipCone.xyz;
+    float len = length(link);
+    if (!(len > 1e-8) || isinf(len)) {
+        history[id].tip.w = 0.0;
+        return pose;
+    }
+    vec3 axis = link / len;
+    if (!reset) reset = history[id].tip.w == 0.0;
+#else
+    float len = length(tipCone.xyz);
+    if (!(len > 1e-8) || isinf(len) || tipCone.w == 0.0) return pose;
+    vec3 axis = normalize(mat3(pose) * tipCone.xyz);
+#endif
+    vec3 anchor = (pose * vec4(pivot, 1)).xyz;
+    if (reset) {
+        history[id] = History(vec4(anchor + axis * len, 1), vec4(0), vec4(anchor, 0));
+        return pose;
+    }
+
+    History prev = history[id];
+    vec2 cone = vec2(cos(tipCone.w), sin(tipCone.w));
+    vec3 dir;
+    if (motion.w == 0.0) {
+        dir = constrainTip(prev.tip.xyz - prev.anchor.xyz, axis, cone);
+    } else {
+        // Bring the previous state into this frame's actor space. Interpolate the
+        // moving anchor so one long frame doesn't apply its entire impulse at once.
+#ifndef BATCHED
+        if (yawRadians != 0.0) {
+            float c = cos(yawRadians), s = sin(yawRadians);
+            mat2 yaw = mat2(c, -s, s, c);
+            prev.anchor.xz = yaw * prev.anchor.xz;
+            prev.tip.xz = yaw * prev.tip.xz;
+            prev.velocity.xz = yaw * prev.velocity.xz;
+        }
+#endif
+        vec3 start = prev.anchor.xyz - motion.xyz;
+        vec3 pos = prev.tip.xyz - motion.xyz;
+        vec3 velocity = prev.velocity.xyz;
+        int steps = clamp(int(ceil(motion.w * 120.0)), 1, 8);
+        float h = max(motion.w / float(steps), 1e-5);
+        float denominator = 1.0 + h * (spring.y + h * spring.x);
+        for (int i = 1; i <= steps; ++i) {
+            vec3 a = mix(start, anchor, float(i) / float(steps));
+            vec3 target = a + axis * len;
+            // Backward Euler for the damped spring, then project length and cone.
+            vec3 acceleration = spring.x * (target - pos) - vec3(0, spring.z, 0);
+            velocity = (velocity + h * acceleration) / denominator;
+            dir = constrainTip(pos + h * velocity - a, axis, cone);
+            vec3 projected = a + dir * len;
+            velocity = (projected - pos) / h;
+            pos = projected;
+        }
+        history[id] = History(vec4(pos, 1), vec4(velocity, 0), vec4(anchor, 0));
+    }
+
+    // Shortest arc from rest to the constrained tip. The cone excludes antiparallel vectors.
+    vec3 v = cross(axis, dir);
+    mat3 k = mat3(0,v.z,-v.y, -v.z,0,v.x, v.y,-v.x,0);
+    mat3 rotation = mat3(1) + k + k * k / (1.0 + dot(axis, dir));
+    mat3 basis = rotation * mat3(pose);
+    mat4 result = mat4(basis);
+    result[3] = vec4(anchor - basis * pivot, 1);
+    return result;
+}
+
+mat4 localTransform(int index, vec3 pivot, out bool suppressed) {
+    vec3 angles = locals[index].angles.xyz;
+    vec3 translation = locals[index].translation.xyz;
+    vec3 scale = vec3(1);
+    suppressed = false;
+#ifdef SCALED
+    scale = locals[index].scaleHide.xyz;
+    suppressed = (locals[index].info.z == 0u && locals[index].scaleHide.w != 0.0)
+              || invalid(angles) || invalid(translation) || invalid(scale) || any(equal(scale, vec3(0)));
+    if (suppressed) return mat4(1);
+#endif
+    return makeLocal(pivot, angles, translation, scale);
+}
+
+mat4 finishPose(int id, int index, mat4 pose, vec3 pivot, vec4 motion, bool reset,
+                inout bool suppressed, out mat3 normal) {
+    if (!suppressed) {
+        pose = applySpring(index, pose, pivot, bones[id].tipCone,
+                           uintBitsToFloat(bones[id].springDepth.xyz), motion, reset);
+    }
+#ifdef SCALED
+    if (!suppressed) {
+        mat3 basis = mat3(pose);
+        float det = determinant(basis);
+        suppressed = invalid(pose[3].xyz) || invalidBasis(basis) || det == 0.0 || isnan(det) || isinf(det);
+        if (!suppressed) {
+            normal = transpose(inverse(basis));
+            suppressed = invalidBasis(normal);
+        }
+    }
+    if (suppressed) {
+        pose = mat4(1);
+        normal = mat3(1);
+        history[index].tip.w = 0.0;
+    }
+#else
+    normal = mat3(pose);
+#endif
+    return pose;
+}
+
+void storePose(int dst, int index, mat4 pose, mat3 normal, bool suppressed) {
+    uvec4 info = locals[index].info;
+    if (suppressed) info.z = 0u;
+    palette[dst] = Palette(pose, vec4(normal[0], 0), vec4(normal[1], 0), vec4(normal[2], 0), info);
+}
+
+void main() {
+    int lane = int(gl_LocalInvocationIndex);
+    int slot = int(gl_WorkGroupID.x);
+    int base = slot * config.x;
+    bool reset = config.z != 0;
+#ifdef BATCHED
+    vec4 motion = steps[slot].movement;
+    reset = reset || steps[slot].flags.x != 0;
+#else
+    vec4 motion = movement;
+#endif
+    motion.w = min(motion.w, 1.0 / 15.0);
+#ifdef WIDE
+    // plan[0..levels] delimit lists of original bone IDs. No per-frame sorting or CPU level dispatch.
+    int flags = config.y + 1 + config.x + base;
+    for (int level = 0; level < config.y; ++level) {
+        int end = plan[level+1];
+        for (int at = plan[level] + lane; at < end; at += int(gl_WorkGroupSize.x)) {
+            int id = plan[at];
+            int index = base + id;
+            int parent = int(bones[id].pivotParent.w);
+            vec3 pivot = uintBitsToFloat(bones[id].pivotParent.xyz);
+            bool suppressed;
+            mat4 pose = localTransform(index, pivot, suppressed);
+            if (parent >= 0) {
+                pose = palette[base + parent].model * pose;
+#ifdef SCALED
+                if (plan[flags + parent] != 0) suppressed = true;
+#endif
+            }
+            mat3 normal;
+            pose = finishPose(id, index, pose, pivot, motion, reset, suppressed, normal);
+#ifdef SCALED
+            plan[flags + id] = (suppressed || locals[index].scaleHide.w != 0.0) ? 1 : 0;
+#endif
+            storePose(index, index, pose, normal, suppressed);
+        }
+        // All lanes participate, including those with no work at this depth.
+        memoryBarrierBuffer();
+        barrier();
+    }
+#else
+    int id = lane;
+    int index = base + id;
+    int depth = -1, parent = -1;
+    vec3 pivot = vec3(0);
+    mat4 relative = mat4(1);
+    mat3 normal = mat3(1);
+    bool suppressed = false;
+    if (id < config.x) {
+        pivot = uintBitsToFloat(bones[id].pivotParent.xyz);
+        parent = int(bones[id].pivotParent.w);
+        depth = int(bones[id].springDepth.w);
+        relative = localTransform(index, pivot, suppressed);
+    }
+    for (int level = 0; level < config.y; ++level) {
+        if (level == depth) {
+            mat4 pose = relative;
+            if (parent >= 0) pose = poses[parent] * relative;
+#ifdef SCALED
+            if (parent >= 0 && hideChildren[parent] != 0) suppressed = true;
+#endif
+            poses[id] = finishPose(id, index, pose, pivot, motion, reset, suppressed, normal);
+#ifdef SCALED
+            hideChildren[id] = (suppressed || locals[index].scaleHide.w != 0.0) ? 1 : 0;
+#endif
+        }
+        barrier();
+    }
+    if (id < config.x) {
+#ifdef COMPACT
+        int dst = index;
+#else
+        int dst = slot * 128 + id;
+#endif
+        storePose(dst, index, poses[id], normal, suppressed);
+    }
+#endif
+}

@@ -1,0 +1,14 @@
+lighting([.85,.30,.64], [2.7,1.72,1.22], .4);
+const mare = actor("mare");
+const partner = actor("partner");
+mare.place(316, 510, 423, 25).expression("neutral").equip("none").play("idle");
+partner.place(632, 510, 440, -33).expression("happy").play("idle");
+yield line("promise1");
+lighting([-.8,.32,.6], [1.30,1.94,3.25], .32);
+partner.play("nod").expression("wink");
+mare.expression("surprised");
+yield line("promise2");
+mare.place(337, 510, 461, 6).expression("happy").play("wave");
+partner.play("wave");
+yield line("promise3");
+unlock("sunset_clear");

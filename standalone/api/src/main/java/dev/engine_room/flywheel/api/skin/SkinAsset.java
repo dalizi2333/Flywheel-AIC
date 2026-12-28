@@ -1,0 +1,115 @@
+package dev.engine_room.flywheel.api.skin;
+
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * FWS1. A bounded, immutable display asset. Coordinates are local to named host parts.
+ * Only fixed-point attributes are accepted. No executable data, paths, or custom shaders.
+ */
+public final class SkinAsset {
+	public static final int MAX_BYTES = 180224;
+	private static final int MAX_QUADS = 4096;
+	private final byte[] bytes;
+	private final SkinPixels palette;
+	private final SkinPixels icon;
+	private final Map<String, Part> parts = new LinkedHashMap<>();
+	private int vertices;
+
+	public static SkinAsset verified(byte[] bytes, String digest) {
+		if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("Skin asset too large");
+		try {
+			if (!HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).equals(digest))
+				throw new IllegalArgumentException("Skin digest mismatch");
+		} catch (NoSuchAlgorithmException impossible) {
+			throw new AssertionError(impossible);
+		}
+		return SkinAsset.decode(bytes);
+	}
+
+	public static SkinAsset decode(byte[] source) {
+		if (source.length > MAX_BYTES) throw new IllegalArgumentException("Skin asset too large");
+		try {
+			return new SkinAsset(source.clone());
+		} catch (IOException failure) {
+			throw new IllegalArgumentException("Truncated skin asset", failure);
+		}
+	}
+
+	private SkinAsset(byte[] source) throws IOException {
+		bytes = source;
+		var in = new DataInputStream(new ByteArrayInputStream(source));
+		if (in.readInt() != 0x46575331) throw new IllegalArgumentException("Expected FWS1");
+		palette = pixels(in, 16);
+		icon = pixels(in, 32);
+		int count = in.readUnsignedByte();
+		if (count < 1 || count > 32) throw new IllegalArgumentException("Invalid part count");
+		for (int i = 0; i < count; i++) {
+			int length = in.readUnsignedByte();
+			if (length == 0 || length > 64) throw new IllegalArgumentException("Invalid part name length");
+			var name = new String(in.readNBytes(length), StandardCharsets.US_ASCII);
+			if (!name.matches("[A-Za-z0-9_.-]+") || parts.containsKey(name))
+				throw new IllegalArgumentException("Invalid or repeated skin part");
+			int size = in.readUnsignedShort() * 4;
+			vertices += size;
+			if (size == 0 || vertices > MAX_QUADS * 4) throw new IllegalArgumentException("Invalid quad count");
+			int offset = source.length - in.available();
+			for (int v = 0; v < size; v++) {
+				for (int axis = 0; axis < 3; axis++) {
+					if (Math.abs((int) in.readShort()) > 2048) throw new IllegalArgumentException("Vertex outside skin bounds");
+				}
+				in.readInt(); // two normalized UV coordinates
+			}
+			parts.put(name, new Part(source, offset, size));
+		}
+		if (in.available() != 0) throw new IllegalArgumentException("Trailing bytes in skin");
+	}
+
+	private static SkinPixels pixels(DataInputStream in, int side) throws IOException {
+		int[] values = new int[side * side];
+		for (int i = 0; i < values.length; i++) values[i] = in.readInt();
+		return new SkinPixels(side, side, values);
+	}
+
+	public byte[] encoded() { return bytes.clone(); }
+	public SkinPixels palette() { return palette; }
+	public SkinPixels icon() { return icon; }
+	public int partCount() { return parts.size(); }
+	public int vertexCount() { return vertices; }
+	public Part part(String name) { return parts.get(name); }
+
+	@FunctionalInterface
+	public interface VertexWriter {
+		void vertex(float x, float y, float z, float u, float v);
+	}
+
+	/** One contiguous range of quads. Decode once during VBO construction. */
+	public static final class Part {
+		private final byte[] source;
+		private final int offset;
+		private final int count;
+
+		private Part(byte[] source, int offset, int count) {
+			this.source = source;
+			this.offset = offset;
+			this.count = count;
+		}
+
+		public int vertexCount() { return count; }
+
+		public void write(VertexWriter out) {
+			var data = java.nio.ByteBuffer.wrap(source, offset, count * 10);
+			for (int v = 0; v < count; v++) {
+				out.vertex(data.getShort() / 1024f, data.getShort() / 1024f, data.getShort() / 1024f,
+						Short.toUnsignedInt(data.getShort()) / 65535f, Short.toUnsignedInt(data.getShort()) / 65535f);
+			}
+		}
+	}
+}

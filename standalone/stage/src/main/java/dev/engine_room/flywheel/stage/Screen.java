@@ -1,0 +1,133 @@
+package dev.engine_room.flywheel.stage;
+
+import static org.lwjgl.opengl.GL43C.*;
+
+import java.nio.ByteBuffer;
+
+/** One background pass and a premultiplied BGRA overlay. The browser never calls GL. */
+final class Screen implements AutoCloseable {
+	private final int vao = glGenVertexArrays();
+	private final int program;
+	private final int texture = glGenTextures();
+	private int width = Stage.W, height = Stage.H;
+
+	static final String VERTEX = """
+				#version 430 core
+				out vec2 uv;
+				void main(){
+				    vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+				    uv=vec2(p.x,1-p.y);
+				    gl_Position=vec4(p*2.-1.,0.,1.);
+				}
+				""";
+
+	Screen() {
+		program = StageProgram.link(VERTEX, """
+				#version 430 core
+				in vec2 uv;
+				layout(binding=0) uniform sampler2D web;
+				layout(location=0) uniform int overlay;
+				layout(location=1) uniform float clockSeconds;
+				out vec4 color;
+				void main(){
+				    if(overlay==1){color=texture(web,uv);return;}
+				    vec2 p=vec2(uv.x*1.778,1.-uv.y);
+				    vec3 sky=mix(vec3(1,.97,.80),vec3(1,.76,.49),smoothstep(.3,1.,p.y));
+				    float sun=length(p-vec2(1.34,.67));
+				    sky=mix(sky,vec3(1,.99,.87),1.-smoothstep(.157,.16,sun));
+				    for(int i=0;i<3;i++){
+				        float n=float(i);
+				        float ridge=.44-.048*n+.064*sin(p.x*5.+n)+.033*sin(p.x*12.+n*2.);
+				        sky=mix(sky,mix(vec3(.93,.68,.45),vec3(.52,.57,.36),n*.5),1.-smoothstep(ridge,ridge+.004,p.y));
+				    }
+				    if(p.y<.31) sky=vec3(.84,.66,.33);
+				    float rail=p.y-.309-.055*(p.x-.95)*(p.x-.95);
+				    if(abs(rail)<.008 || abs(rail-.036)<.005 || (rail<.035 && rail>-.036 && fract(p.x*9.)<.084))
+				        sky=vec3(1,.96,.81);
+				    if(p.y<.242) sky=vec3(.74,.42,.27);
+				    if(overlay==2){
+				        vec2 q=(uv-vec2(.5,.88))*vec2(960.,540.);
+				        if(abs(q.x)<135. && abs(q.y)<2.5) sky=vec3(.88,.62,.43);
+				        if(abs(q.x-102.*sin(clockSeconds*2.4))<33. && abs(q.y)<2.5) sky=vec3(1.,.96,.77);
+				    }
+				    color=vec4(sky,1.);
+				}
+				""");
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, texture);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_BGRA, GL_UNSIGNED_BYTE, 0L);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	}
+
+	void upload(UiFrames.Patch patch) {
+		upload(patch.canvasWidth(), patch.canvasHeight(), patch.x(), patch.y(), patch.width(), patch.height(), patch.pixels());
+	}
+
+	void upload(ByteBuffer pixels) {
+		upload(Stage.W, Stage.H, 0, 0, Stage.W, Stage.H, pixels);
+	}
+
+	private void upload(int canvasWidth, int canvasHeight, int x, int y, int w, int h, ByteBuffer pixels) {
+		if (w < 1 || h < 1 || x < 0 || y < 0 || canvasWidth < w || canvasHeight < h
+				|| x > canvasWidth - w || y > canvasHeight - h || (long) w * h > pixels.remaining() / 4)
+			throw new IllegalArgumentException("Invalid UI texture region");
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, texture);
+		if (width != canvasWidth || height != canvasHeight) {
+			if (w != canvasWidth || h != canvasHeight)
+				throw new IllegalArgumentException("A resized surface needs a complete first paint");
+			// Keep the old contents visible until a full replacement arrives. Reuse the texture object.
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+			width = w;
+			height = h;
+		} else {
+			glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+		}
+	}
+
+	void loading(float time) {
+		glUseProgram(program);
+		glUniform1f(1, time);
+		draw(2);
+	}
+
+	void draw(boolean overlay) { draw(overlay ? 1 : 0); }
+
+	void drawUi(UiShader shader, int mode, float strength, float seconds) {
+		if (shader == null || !shader.active() || mode == 0 || strength <= 0) {
+			draw(true);
+			return;
+		}
+		shader.bind(mode, strength, seconds, width, height);
+		submit(true);
+	}
+
+	private void draw(int pass) {
+		glUseProgram(program);
+		glUniform1i(0, pass);
+		submit(pass == 1);
+	}
+
+	private void submit(boolean overlay) {
+		glDisable(GL_DEPTH_TEST);
+		if (overlay) {
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		}
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, texture);
+		glBindVertexArray(vao);
+		glDrawArrays(GL_TRIANGLES,0,3);
+		glDisable(GL_BLEND);
+	}
+
+	@Override
+	public void close() {
+		glDeleteTextures(texture);
+		glDeleteVertexArrays(vao);
+		glDeleteProgram(program);
+	}
+}
