@@ -1,0 +1,2 @@
+rootProject.name = 'flywheel-desktop-consumer'
+rootProject.buildFileName = 'smoke.gradle'

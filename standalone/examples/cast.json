@@ -1,0 +1,36 @@
+{
+  "duration": 60,
+  "actors": [
+    {
+      "id": "mare",
+      "model": "model",
+      "x": 290,
+      "y": 510,
+      "height": 460,
+      "yaw": 5,
+      "prop": "mare-io.fwskin",
+      "expressions": "mare-faces.json",
+      "actions": [
+        {
+          "at": 0,
+          "pose": "idle"
+        }
+      ]
+    },
+    {
+      "id": "partner",
+      "model": "model",
+      "x": 680,
+      "y": 510,
+      "height": 460,
+      "yaw": -26,
+      "expressions": "mare-faces.json",
+      "actions": [
+        {
+          "at": 0,
+          "pose": "idle"
+        }
+      ]
+    }
+  ]
+}

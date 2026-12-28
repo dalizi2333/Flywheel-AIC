@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="aic-viewport" content="responsive">
+<title>日落前的彩排 · Before Sunset</title>
+<style>
+:root {
+  --ink: #422631; --russet: #8a3f28; --honey: #ffc874; --cream: #fffbeb;
+  --scale: 1; --sans: "Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;
+  --serif: Georgia,"STZhongsong","SimSun",serif;
+}
+* { box-sizing: border-box }
+html { overflow:hidden }
+body { margin:0; width:960px; height:540px; position:absolute; inset:0 auto auto 0; transform-origin:0 0;
+       overflow:hidden; user-select:none;
+       visibility:hidden; color:var(--ink); font:600 16px var(--sans) }
+[hidden] { display:none !important }
+h1,h2,p { margin:0 }
+button { font:inherit; color:inherit; cursor:pointer; padding:0; outline-offset:3px;
+  display:flex; align-items:center; background:none; border:0;
+  transition:transform .17s ease-out, color .17s, background-color .17s, box-shadow .17s }
+button:focus-visible, #box:focus-visible { outline:3px solid #8c3019 }
+.icon { width:22px; height:22px; stroke:currentColor; stroke-width:1.8;
+  stroke-linecap:round; stroke-linejoin:round; fill:none; flex:none }
+#scenery,#menu,#story { position:absolute; inset:0 }
+#scenery { width:100%; height:100%; pointer-events:none }
+#mast { position:absolute; top:46px; left:56px; width:424px }
+#kicker { display:flex; align-items:center; gap:12px; color:var(--russet);
+  font:700 12px Georgia,var(--sans); letter-spacing:3px }
+#kicker svg { width:33px; height:28px }
+h1 { margin:9px 0 0 -2px; font:900 52px/1.14 var(--serif); letter-spacing:2px; white-space:nowrap;
+  text-shadow:0 2px #fffcf0, 0 6px 20px #fffcdaa6; max-width:420px }
+:lang(en) h1 { letter-spacing:-1.6px; font-style:italic }
+#ornament { display:flex; align-items:center; height:22px; width:369px; gap:9px; color:#cb732e }
+#ornament::before,#ornament::after { content:""; height:1px; flex:1;
+  background:linear-gradient(to right,#a6492112,#b16538ae) }
+#ornament::after { transform:rotate(180deg) }
+#ornament svg { width:28px; height:18px }
+#items { display:grid; gap:8px; position:absolute; top:170px; left:56px; width:374px }
+.option { height:51px; gap:13px; border-radius:17px 4px; text-align:left; position:relative;
+  background:#fffaf0e6; border:1px solid #fffdf2; padding:0 18px;
+  box-shadow:inset 0 0 0 1px #ae662526,0 2px 1px #a6653918,0 5px 18px #ac62240d }
+.option.primary { background:linear-gradient(114deg,#932d24,#c84e24 68%,#de682d);
+  color:#fff8e7; border-color:#fff8d2;
+  box-shadow:inset 0 0 0 3px #a62e1e, inset 0 0 0 4px #ffe4947a, 0 3px 0 #e9a451,0 7px 17px #9b421938 }
+.option .icon { color:var(--russet) }
+.option .words { display:flex; flex:1; min-width:0; align-items:center; gap:14px }
+.label { flex:none; font-size:calc(17px * var(--scale)); letter-spacing:1px }
+:lang(en) .label { letter-spacing:0 }
+.detail { font-size:calc(12px * var(--scale)); font-weight:500; margin-left:auto;
+  color:#7d5847; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.primary .icon, .primary .detail, .primary .arrow { color:#ffdfa4 }
+.arrow { color:#9c5633; display:block; margin-left:auto; flex:none; width:9px; height:9px;
+  border-top:2px solid; border-right:2px solid; transform:rotate(45deg) }
+.option:is(:hover,:focus-visible) { transform:translateX(7px); background-color:#fffdfa;
+  box-shadow:inset 0 0 0 2px #efa64c,0 5px 16px #99432129 }
+.option:active { transform:translateX(7px) scale(.985) }
+.option.stacked .words { display:block }
+.option.stacked .label { font-size:calc(15px * var(--scale)) }
+.option.stacked .detail { display:block; line-height:17px }
+#displayHint { position:absolute; right:52px; bottom:83px; width:380px; color:#663927;
+  padding:15px 19px; border:1px solid var(--cream); border-radius:17px 4px;
+  background:linear-gradient(145deg,#fffdf0fc,#ffefd7f2); box-shadow:0 7px 17px #582c382c;
+  font:500 calc(14px * var(--scale))/1.45 var(--sans); text-wrap:pretty }
+#displayHint b { display:flex; align-items:center; gap:9px; color:#96381d; margin-bottom:7px }
+#displayHint strong { margin-left:auto; font-variant-numeric:tabular-nums }
+#journal { position:absolute; top:46px; right:52px; width:430px; height:411px;
+  display:grid; grid-template-rows:34px 1fr 68px; padding:18px 22px;
+  background:linear-gradient(155deg,#fffdf0f7,#ffefd7ed); border:1px solid var(--cream);
+  border-radius:24px 6px; box-shadow:0 10px 25px #582c382c, inset 0 0 0 4px #f7c17a36 }
+#journal h2, .entry-head, #awards { display:flex; align-items:center; gap:9px }
+#journal h2 { font-size:17px; letter-spacing:.4px; color:var(--russet) }
+#journal h2 small { margin-left:auto; font:italic bold 16px Georgia }
+#entries { border-block:1px solid #c690605c; padding:2px 0 }
+.entry { height:88px; padding:6px 0 }
+.entry + .entry { border-top:1px dashed #ba744648 }
+.entry-head { height:20px; color:#863d27; font-size:13px }
+.entry-head b { flex:none; font:italic bold 17px Georgia; color:#b7522b }
+.entry-head strong, .award { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.entry-head time { margin-left:auto; flex:none; font:12px Arial,var(--sans); color:#815d4d }
+.entry p { font:500 calc(15px * var(--scale))/18px var(--sans); max-height:54px; margin-top:3px;
+  overflow:hidden; overflow-wrap:anywhere; white-space:pre-wrap }
+.blank { display:grid; height:100%; place-content:center; color:#815d4d; font-size:14px }
+#unlocked { padding-top:9px; font-size:13px; color:var(--russet) }
+#awards { margin-top:6px; color:#795543; font-size:13px }
+.award { padding:4px 10px; color:#743319; background:#ffd18b87; border:1px solid #d1873852; border-radius:12px 3px }
+.award::before { content:"✦"; color:#a34c15; margin-right:6px }
+footer { position:absolute; left:57px; bottom:29px; display:flex; gap:19px; color:#713e2c;
+  font-size:12px; letter-spacing:.3px }
+footer span { display:flex; align-items:center; gap:6px }
+kbd { border:1px solid #9a684776; border-bottom-width:2px; border-radius:5px; background:#fff7df8c;
+  padding:3px 5px; font:700 11px Arial,sans-serif; letter-spacing:.25px }
+#alert { position:absolute; right:30px; bottom:28px; padding:13px 18px; max-width:446px; max-height:103px;
+  overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; background:#432433f2; color:#fff9e8;
+  border-left:4px solid var(--honey); border-radius:4px 14px; font-size:15px }
+body.inStory #alert { top:81px; bottom:auto }
+header { position:absolute; top:24px; left:36px; display:flex; align-items:center; gap:12px }
+#emblem { width:41px; height:41px; background:#432e2e; border-radius:50%; padding:6px; color:#ffd38a }
+.cap { font:700 10px Arial,sans-serif; letter-spacing:3px; color:#934222 }
+h2 { font:bold 18px var(--sans); margin:1px 0 0; letter-spacing:2px }
+#count { color:#793b25; font:bold italic 20px Georgia; border-left:1px solid #93422266; padding-left:12px }
+#toolbar { position:absolute; top:26px; left:548px; display:flex; gap:10px }
+.tool { width:114px; height:38px; justify-content:center; gap:7px; border-radius:13px 4px;
+  font-size:calc(13px * var(--scale)); white-space:nowrap; padding-inline:5px; background:#fff8e7ec; color:#643323;
+  border:1px solid #fffaf2; box-shadow:0 3px 8px #69261414 }
+.tool .icon { width:17px; height:17px }
+.tool:is(:hover,:focus-visible) { background:#8e3724; color:var(--cream); transform:translateY(-2px) }
+#box { position:absolute; left:42px; bottom:26px; width:876px; height:126px; padding:40px 45px 17px;
+  background:linear-gradient(100deg,rgba(255,252,240,.99) 67%,rgba(255,242,211,.96));
+  border:2px solid #fffaf0; border-radius:9px 30px 9px 30px; box-shadow:0 6px 26px #52221939; outline-offset:2px }
+#box:before { content:""; position:absolute; inset:5px; border:1px solid #dbad714f;
+  border-radius:5px 25px; pointer-events:none }
+#who { position:absolute; top:-21px; left:28px; background:linear-gradient(106deg,#8d351e,#b94b20);
+  color:#fffdf2; box-shadow:0 3px 0 #f7b852; min-width:165px; padding:9px 26px 9px 21px;
+  display:flex; gap:14px; align-items:center; border-radius:17px 4px;
+  font:italic 700 calc(21px * var(--scale)) Georgia,var(--sans) }
+#who:before { content:"✦"; font-size:17px; color:#ffd68d }
+#who.long { font-size:16px }
+#text { font-size:calc(21px * var(--scale)); line-height:1.4; letter-spacing:.45px;
+  white-space:pre-wrap; overflow-wrap:anywhere; max-width:710px; max-height:71px; overflow:hidden }
+#next { position:absolute; bottom:19px; right:24px; color:#ad4a20; font-size:13px;
+  display:flex; gap:7px; align-items:center }
+#next:after { content:""; width:0; height:0; border-left:9px solid;
+  border-top:6px solid transparent; border-bottom:6px solid transparent }
+#box:hover #next { color:#d96d1e }
+#seal { position:absolute; width:76px; height:76px; right:16px; top:-5px; pointer-events:none;
+  filter:drop-shadow(0 3px 2px #71331942) }
+#seal canvas,#seal svg { width:100%; height:100% }
+#seal svg { color:#ffdb85; background:#8d331d; border:5px double #eaa44b; border-radius:50%; padding:12px }
+#choices { display:flex; position:absolute; bottom:177px; right:42px; width:415px; gap:10px; flex-direction:column }
+.choice { text-align:left; gap:14px; white-space:nowrap; min-height:42px; padding:6px 16px;
+  border:1px solid #fff0d3; background:linear-gradient(100deg,#432e2ffc,#573027ee);
+  border-radius:16px 3px; box-shadow:0 3px 12px #38190b2e; color:#fff9e9;
+  font-size:calc(17px * var(--scale)) }
+.choice b { font:italic bold 18px Georgia; color:#ffca78 }
+.choice:is(:hover,:focus-visible) { background:#a14725; transform:translateX(-5px) }
+@media (prefers-reduced-motion:reduce) { button { transition:none } }
+</style>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+  <symbol id="sun" viewBox="0 0 32 28">
+    <path d="M2 21h28M7 25h18M6 18a10 10 0 0 1 20 0M16 1v4M4 6l4 3M28 6l-4 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>
+    <path d="M16 9l1.8 5.2L23 16l-5.2 1.8L16 23l-1.8-5.2L9 16l5.2-1.8z" fill="currentColor"/>
+  </symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M2 5q6-2 10 1 4-3 10-1v14q-6-2-10 1-4-3-10-1zM12 6v14"/></symbol>
+  <symbol id="mark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4zM10 8h4"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="fullscreen" viewBox="0 0 24 24"><path d="M3 9V4h6M15 4h6v5M21 15v5h-6M9 20H3v-5"/></symbol>
+  <symbol id="resize" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 15l11-6M6 12v3h4M18 12V9h-4"/></symbol>
+  <symbol id="gauge" viewBox="0 0 24 24"><path d="M4 18a10 10 0 1 1 16 0H4zM12 14l5-6"/><circle cx="12" cy="14" r="1.4"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11z"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M10 5l-7 7 7 7M3 12h11q6 0 6 6"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+  <symbol id="type" viewBox="0 0 24 24"><path d="M2 6V3h13v3M8.5 3v18M6 21h5M14 14v-2h8v2M18 12v9M16 21h4"/></symbol>
+  <symbol id="swap" viewBox="0 0 24 24"><path d="M3 7h18l-4-4M21 17H3l4 4"/></symbol>
+  <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></symbol>
+  <symbol id="recent" viewBox="0 0 24 24"><path d="M3 5v5h5M3.5 10a9 9 0 1 1 1.4 7M12 7v5l4 2"/></symbol>
+  <symbol id="home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v11h14V10M10 21v-7h4v7"/></symbol>
+</defs>
+</svg>
+<section id="menu" hidden>
+<svg id="scenery" viewBox="0 0 960 540" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#a07a9a"/><stop offset=".19" stop-color="#ef967e"/>
+      <stop offset=".42" stop-color="#ffbf67"/><stop offset=".59" stop-color="#fff3a6"/>
+      <stop offset="1" stop-color="#ef7350"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffffeb"/><stop offset=".3" stop-color="#ffe790"/>
+      <stop offset="1" stop-color="#ffae44" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="haze" x2="1" y2=".08">
+      <stop stop-color="#fff7de"/><stop offset=".25" stop-color="#fff1d1" stop-opacity=".98"/>
+      <stop offset=".47" stop-color="#ffe6b1" stop-opacity=".88"/><stop offset=".66" stop-color="#ffd691" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="earth" x2=".1" y2="1">
+      <stop stop-color="#e88b51"/><stop offset=".36" stop-color="#b15140"/><stop offset="1" stop-color="#723b48"/>
+    </linearGradient>
+    <linearGradient id="turf" x2=".1" y2="1">
+      <stop stop-color="#e6a341"/><stop offset=".4" stop-color="#8b713a"/><stop offset="1" stop-color="#362d42"/>
+    </linearGradient>
+    <linearGradient id="rail" x2=".94" y2=".18">
+      <stop stop-color="#ffe8a4"/><stop offset=".66" stop-color="#ffb567"/><stop offset="1" stop-color="#c56945"/>
+    </linearGradient>
+    <pattern id="checker" width="20" height="20" patternUnits="userSpaceOnUse" patternTransform="skewY(-8)">
+      <rect width="20" height="20" fill="#ffd28b"/>
+      <path d="M0 0h10v10H0zM10 10h10v10H10z" fill="#7a3440"/>
+    </pattern>
+    <path id="spark" d="M0-10Q1-1 7 0Q1 1 0 10Q-1 1-7 0Q-1-1 0-10"/>
+    <path id="bird" d="M-15-3Q-5-4 0 1Q4-5 14-6Q4-2 0 6Q-4 0-15-3"/>
+    <g id="flag">
+      <path d="M0 0v64" stroke="#854044" stroke-width="2"/>
+      <path d="M1 0C14-5 19 4 41-5L30 5l10 8C19 21 14 11 1 18z" fill="currentColor"/>
+      <path d="M1 0C14-5 19 4 41-5" stroke="#ffe69a" fill="none" stroke-width="2"/>
+    </g>
+    <g id="bloom">
+      <path id="petal" d="M0 2C-6-3-7-19-1-20S6-7 0 2" fill="currentColor"/>
+      <g id="spray"><use href="#petal" transform="rotate(30)"/><use href="#petal" transform="rotate(60)"/><use href="#petal" transform="rotate(90)"/></g>
+      <use href="#spray" transform="rotate(90)"/><use href="#spray" transform="rotate(180)"/>
+      <use href="#petal" transform="rotate(300)"/><use href="#petal" transform="rotate(330)"/>
+      <circle r="7" fill="#8b362a"/><path d="M-5-3q4-6 10 0" stroke="#f7b03d" stroke-width="2" fill="none"/>
+    </g>
+    <g id="stalk">
+      <path d="M0 0Q-10 44 7 117M-2 50Q-8 29-36 32Q-21 47-2 50M-3 70Q6 39 29 36Q16 62-3 70"
+        fill="currentColor" stroke="currentColor" stroke-width="3"/>
+    </g>
+  </defs>
+  <!-- Three layers of ridges catch the last sun above the far bend. -->
+  <path fill="url(#sky)" d="M0 0h960v540H0z"/>
+  <circle cx="678" cy="233" r="280" fill="url(#glow)"/>
+  <g fill="#fff2c4" opacity=".66">
+    <path d="M378 108Q437 93 498 101Q533 72 578 89Q616 89 658 77Q618 103 562 104L478 112Z"/>
+    <path d="M767 81L836 70Q846 52 869 56Q885 31 926 40Q947 4 978 10V59Q910 62 883 75Z"/>
+    <path d="M781 103L838 90L892 89L812 102Z"/>
+    <path d="M391 185L509 169L590 175L458 184Z"/>
+    <path d="M718 165L778 152L801 153Q854 131 931 149L853 155Z"/>
+  </g>
+  <circle cx="678" cy="233" r="92" stroke="#fff6ce" stroke-opacity=".45" stroke-width="1.4" fill="none"/>
+  <circle cx="678" cy="233" r="80" fill="#fffbe0"/>
+  <path fill="#fff9cc" opacity=".9" d="M527 220L660 212L548 228L495 228ZM649 249L804 234L833 238Z"/>
+  <path fill="#f5a058" d="M0 271L418 238L466 227L510 245L556 242L637 270L668 265L705 274L749 251L780 249L894 206L960 236V350H0Z"/>
+  <path fill="#d7704b" d="M316 280Q480 191 626 280L678 293L756 263L808 268L887 245L960 224V340H316Z"/>
+  <path fill="#a74f44" d="M400 266L500 243L565 283L598 278L702 303L756 298L891 235L960 222V366H400Z"/>
+  <g fill="#743c49">
+    <path d="M429 309Q455 270 486 284Q514 246 539 283Q561 258 578 282Q602 267 621 297Q644 289 661 304L739 306Q760 285 781 296Q813 251 891 264L960 225V339H399Z"/>
+    <use href="#bird" transform="translate(740 100) rotate(-8)"/>
+    <use href="#bird" transform="translate(717 120) scale(.56)"/>
+    <use href="#bird" transform="translate(776 97) rotate(17) scale(.68)"/>
+    <use href="#bird" transform="translate(595 156) rotate(-9) scale(.66)"/>
+  </g>
+  <!-- Raised stand, pennants and the finish post. -->
+  <g>
+    <use href="#flag" transform="translate(810 224) scale(.47)" color="#b43e39"/>
+    <use href="#flag" transform="translate(846 196) scale(.65)" color="#fff0a2"/>
+    <use href="#flag" transform="translate(899 156) scale(.95)" color="#b43e39"/>
+    <path d="M773 285L960 174V328L784 315Z" fill="#6b3547"/>
+    <path d="M766 277L960 144V165L781 281Z" fill="#522e43"/>
+    <path d="M763 274L960 136V143L766 277Z" fill="#ffcc81"/>
+    <path d="M795 278L960 188V202L795 286Z" fill="#ea8260"/>
+    <path d="M803 291L960 220V243L803 300Z" fill="#984858"/>
+    <path d="M806 299L960 248V254L806 302ZM810 307L960 273V279L810 309Z" fill="#e28e67"/>
+    <path d="M784 269L796 315M821 245L841 317M875 213L903 330M935 158L959 265" stroke="#462f43" fill="none" stroke-width="5"/>
+    <path d="M720 311V244h5v67" fill="#89483e"/>
+    <path d="M723 244V310" stroke="#fff3ae" stroke-width="2"/>
+    <path d="M725 244L758 241V258L725 262Z" fill="url(#checker)"/>
+  </g>
+  <!-- Curved rails and track markings have a common vanishing point. -->
+  <path d="M0 313Q520 303 674 310L960 322V540H0Z" fill="url(#turf)"/>
+  <path d="M534 540C896 350 765 337 617 317C785 322 914 335 960 363V540Z" fill="url(#earth)"/>
+  <g fill="none" stroke="#ffbe79">
+    <path d="M587 540C906 357 796 343 651 320" stroke-width="3"/>
+    <path d="M711 540C958 371 864 346 666 320" stroke-width="3"/>
+    <path d="M882 540C1033 368 900 349 681 320" stroke-width="3"/>
+    <path d="M733 447L960 465M723 455L960 478" stroke-width="4" opacity=".63"/>
+  </g>
+  <path d="M604 315Q851 316 960 346L960 351Q851 319 604 317Z" fill="#ffdfa1"/>
+  <path d="M574 319C721 332 880 365 429 511L377 520C844 370 721 335 574 319" fill="#6d3340"/>
+  <path d="M574 319C804 333 780 387 455 488L456 478C773 383 793 338 574 319" fill="url(#rail)"/>
+  <path d="M583 311C840 319 764 381 440 452L432 441C737 380 841 322 583 311" fill="#ffde93"/>
+  <path d="M472 439L478 539L497 536L490 434ZM560 418L565 502L580 497L575 415ZM632 399L636 458L647 452L643 396ZM684 381L686 427L695 425L692 379ZM720 367L723 399L729 397L726 365ZM740 352L743 382L748 378L745 350ZM743 336L745 357L750 355L748 337Z" fill="url(#rail)"/>
+  <path d="M440 442C739 380 839 319 583 311" stroke="#fff6bd" stroke-width="3" fill="none"/>
+  <path d="M413 330Q518 329 652 349Q575 327 413 322Z" fill="#fff096" opacity=".62"/>
+  <path d="M540 540L514 485L605 531L593 489L622 519L639 461L649 535L673 500L679 530L697 508L694 531L784 488L772 516L805 495L786 458L855 489L847 430L883 489L913 419L925 459L960 419V540Z" fill="#48273b"/>
+  <g color="#552940">
+    <use href="#stalk" transform="translate(811 465) rotate(-11)"/>
+    <use href="#stalk" transform="translate(908 403) rotate(8) scale(1.4)"/>
+    <use href="#stalk" transform="translate(950 467) rotate(21)"/>
+    <use href="#stalk" transform="translate(704 473) rotate(-14) scale(.9)"/>
+  </g>
+  <use href="#bloom" transform="translate(811 465) rotate(-16) scale(1.3)" color="#ffae32"/>
+  <use href="#bloom" transform="translate(907 403) rotate(-10) scale(1.75)" color="#ffd35a"/>
+  <use href="#bloom" transform="translate(951 468) rotate(22) scale(1.4)" color="#ff8d21"/>
+  <use href="#bloom" transform="translate(704 473) rotate(-20) scale(.98)" color="#fc931b"/>
+  <path d="M490 540Q680 501 726 540L759 509L757 532L840 491L813 533L894 490L855 532L960 505V540Z" fill="#362538"/>
+  <use href="#bloom" transform="translate(868 515) rotate(16) scale(1.3)" color="#ed6730"/>
+  <use href="#bloom" transform="translate(780 524) rotate(18) scale(.74)" color="#ffc640"/>
+  <path d="M0 0H960V540H0Z" fill="url(#haze)"/>
+  <g fill="#fff6ba">
+    <use href="#spark" transform="translate(554 145) scale(.75)"/>
+    <use href="#spark" transform="translate(631 61) scale(.58)"/>
+    <use href="#spark" transform="translate(769 188) scale(.76)"/>
+    <use href="#spark" transform="translate(859 133) scale(.4)"/>
+    <use href="#spark" transform="translate(625 421) scale(.62)"/>
+    <use href="#spark" transform="translate(785 474) scale(.44)"/>
+    <use href="#spark" transform="translate(873 372) scale(.6)"/>
+    <use href="#spark" transform="translate(510 378) scale(.45)"/>
+  </g>
+</svg>
+<div id="mast">
+  <div id="kicker"><svg><use href="#sun"/></svg><span id="subtitle"></span></div>
+  <h1 id="title"></h1>
+  <div id="ornament" aria-hidden="true"><svg viewBox="-14 -9 28 18">
+    <use href="#spark" transform="scale(.78)" fill="currentColor"/>
+    <circle cx="-11" r="1.6" fill="currentColor"/><circle cx="11" r="1.6" fill="currentColor"/></svg></div>
+</div>
+<nav id="items"></nav>
+<p id="displayHint" role="status" hidden></p>
+<aside id="journal" hidden>
+  <h2 id="historyTitle"></h2>
+  <div id="entries"></div>
+  <div id="unlocked"><strong></strong><div id="awards"></div></div>
+</aside>
+<footer></footer>
+</section>
+<section id="story" hidden>
+<header>
+  <svg id="emblem"><use href="#sun"/></svg>
+  <div><div class="cap">GOLDEN HOUR</div><h2></h2></div>
+  <div id="count"></div>
+</header>
+<nav id="toolbar"></nav>
+<nav id="choices"></nav>
+<div id="box" role="button">
+  <div id="who"></div><div id="text"></div><span id="next"></span>
+  <div id="seal" aria-hidden="true" hidden>
+    <canvas width="228" height="228" hidden></canvas><svg><use href="#sun"/></svg>
+  </div>
+</div>
+</section>
+<div id="alert" role="alert" hidden></div>
+<script>
+const $ = selector => document.querySelector(selector);
+const el = (tag, className, text) => {
+  const element = document.createElement(tag);
+  element.className = className;
+  if (text != null) element.textContent = text;
+  return element;
+};
+const icons = {
+  start:"play", chapters:"book", saves:"mark", settings:"gear", language:"globe", text_size:"type",
+  return:"back", switch_mode:"swap", save_menu:"mark", preferences:"gear", home:"home",
+  voice:"sound", journal:"recent", older:"recent", latest:"swap",
+  display:"monitor", cycle_sync:"swap", cycle_fps:"gauge", cycle_background:"moon",
+  video:"monitor", toggle_fullscreen:"fullscreen", cycle_resolution:"resize"
+};
+function icon(name) {
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg"), use = document.createElementNS(svgNS, "use");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", "#" + (Object.hasOwn(icons, name) ? icons[name] : name.startsWith("slot_") ? "mark" : "book"));
+  svg.append(use);
+  return svg;
+}
+function fit(node, min) {
+  let size = parseFloat(getComputedStyle(node).fontSize);
+  while (size > min && (node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight))
+    node.style.fontSize = Math.max(min, --size) + "px";
+}
+function menuItems(target, items, page, history = []) {
+  const toolbar = page === "story";
+  target.replaceChildren();
+  items.forEach(({name,label,detail}, index) => {
+    const button = el("button", toolbar ? "tool" : "option");
+    button.onclick = () => window.aicSend("action:" + name);
+    button.append(icon(page === "journal" && history[index]?.voiced ? "sound" : name));
+    if (toolbar) {
+      button.append(document.createTextNode(label));
+      target.append(button);
+      fit(button, 11);
+    } else {
+      if (page === "title" && index === 0) button.classList.add("primary");
+      const words = el("span", "words");
+      words.append(el("span", "label", label));
+      if (detail) words.append(el("span", "detail", detail));
+      button.append(words, el("i", "arrow"));
+      target.append(button);
+      if (detail && words.lastChild.scrollWidth > words.lastChild.clientWidth) button.classList.add("stacked");
+    }
+  });
+}
+function renderJournal({history = [], offset = 0, achievements = []}, strings) {
+  const heading = $("#historyTitle"), entries = $("#entries"), awards = $("#awards");
+  heading.replaceChildren(icon("journal"), document.createTextNode(strings.uiHistory));
+  entries.replaceChildren();
+  const ordinal = i => String(offset + i).padStart(2, "0");
+  if (history.length) {
+    heading.append(el("small", "", ordinal(1) + " – " + ordinal(history.length)));
+  } else {
+    entries.append(el("p", "blank", strings.uiHistoryHint));
+  }
+  const date = new Intl.DateTimeFormat(document.documentElement.lang,
+    {month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23"});
+  history.forEach(({speaker, text, locale, timestamp}, index) => {
+    const row = el("article", "entry"), head = el("div", "entry-head");
+    const when = Date.parse(timestamp);
+    head.append(el("b", "", ordinal(index + 1)), el("strong", "", speaker || strings.uiNarrator),
+      el("time", "", Number.isFinite(when) ? date.format(when) : ""));
+    const line = el("p", "", text);
+    line.lang = locale || document.documentElement.lang;
+    row.append(head, line);
+    entries.append(row);
+    fit(line, 12);
+  });
+  $("#unlocked strong").textContent = strings.uiAchievements;
+  awards.replaceChildren();
+  if (!achievements.length) awards.textContent = strings.uiNoAchievements;
+  for (const id of achievements) awards.append(el("span", "award", strings["uiAchievement_" + id] ?? id));
+}
+function renderMenu({page,title,subtitle,actions,journal,strings,display,displayStatus,window:video,windowStatus}, ui) {
+  $("#subtitle").textContent = subtitle;
+  $("#title").textContent = title;
+  $("#title").style.fontSize = "";
+  fit($("#title"), 27);
+  menuItems($("#items"), actions, page, journal?.history);
+  const displayHint = $("#displayHint");
+  displayHint.hidden = page !== "display" && page !== "video";
+  if (!displayHint.hidden) {
+    displayHint.replaceChildren();
+    const status = (label, value) => {
+      const row = el("b");
+      row.append(icon("display"), document.createTextNode(label), el("strong", "", value));
+      displayHint.append(row);
+    };
+    if (page === "display") {
+      const hz = displayStatus?.refreshHz;
+      if (hz > 0) status(strings.uiRefreshRate, hz + " Hz");
+      displayHint.append({vsync:strings.uiVsyncHint, vrr:strings.uiVrrHint, off:strings.uiOffHint}[display.sync]);
+    } else {
+      const {viewportWidth:w, viewportHeight:h} = windowStatus || {};
+      if (w > 0 && h > 0) status(strings.uiViewport, w + " × " + h);
+      const auto = video.resolution === "auto";
+      displayHint.append(video.fullscreen ? (auto ? strings.uiBorderlessAuto : strings.uiBorderlessFixed)
+                                        : (auto ? strings.uiWindowAuto : strings.uiWindowFixed));
+    }
+  }
+  if (page === "journal") renderJournal(journal || {}, strings || {});
+  const footer = $("footer");
+  footer.replaceChildren();
+  const exit = page === "title" ? ui.exit : ui.back;
+  const hints = [["Esc",exit],["F7",ui.filter]];
+  if (page === "video") hints.push(["F11", strings.uiFullscreen]);
+  if (actions.length) {
+    const first = page === "title" ? ui.start : ui.first;
+    hints.unshift([actions.length === 1 ? "1" : "1–" + actions.length, ui.select], ["Enter",first]);
+  }
+  for (const [key, label] of hints) {
+    const hint = el("span", "");
+    hint.append(el("kbd", "", key), document.createTextNode(label));
+    footer.append(hint);
+  }
+}
+function renderStory({speaker="", text="", choices=[], step, ended, title, actions}, ui) {
+  $(".cap").textContent = ui.series;
+  $("#story h2").textContent = title || ui.title;
+  $("#count").textContent = String(step || 1).padStart(2, "0");
+  menuItems($("#toolbar"), actions || [], "story");
+  $("#who").textContent = ended ? ui.end : speaker;
+  $("#who").classList.toggle("long", (speaker || "").length > 14);
+  $("#text").textContent = ended ? ui.endText : text;
+  $("#text").style.fontSize = "";
+  fit($("#text"), 13);
+  const canAdvance = step && !choices.length;
+  $("#next").hidden = !canAdvance;
+  $("#next").textContent = ended ? ui.restart : ui.next;
+  $("#box").onclick = canAdvance ? () => window.aicSend("next") : null;
+  $("#box").style.cursor = canAdvance ? "pointer" : "default";
+  $("#box").tabIndex = canAdvance ? 0 : -1;
+  $("#choices").replaceChildren();
+  choices.forEach((label, index) => {
+    const button = el("button", "choice");
+    button.append(el("b", "", String(index + 1).padStart(2, "0")), document.createTextNode(label));
+    button.onclick = () => window.aicSend("choice:" + index);
+    $("#choices").append(button);
+    fit(button, 12);
+  });
+}
+// Only the enamel seal gets a GL surface. One triangle per distinct light, no animation loop.
+function createSeal(gl) {
+  const program = gl.createProgram();
+  function attach(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  attach(gl.VERTEX_SHADER, `#version 300 es
+    out vec2 uv;
+    void main() {
+      uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
+      gl_Position = vec4(uv, 0.0, 1.0);
+    }`);
+  attach(gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float;
+    in vec2 uv;
+    uniform vec3 lightDirection, lightRadiance;
+    uniform float ambientIntensity;
+    out vec4 color;
+    const float PI = 3.14159265;
+    float bevel(float d, float w) { return 1.0 - smoothstep(-w,w,d); }
+    float star(vec2 p) { return sqrt(abs(p.x)) + sqrt(abs(p.y)) - .37; }
+    float smith(float cosine, float a2) {
+      return 2.0*cosine / max(cosine + sqrt(a2+(1.0-a2)*cosine*cosine), .0001);
+    }
+    void main() {
+      // Scalloped rim, beading and a stamped sunset over three horizon lines.
+      float r = length(uv), angle = atan(uv.y,uv.x);
+      float edge = r-.938-.019*cos(30.0*angle);
+      float bead = length(vec2(r-.808,.16*sin(18.0*angle)))-.033;
+      vec2 p = uv + vec2(0,.105);
+      float sun = length(p), a = atan(p.y,p.x);
+      float ring = max(abs(sun-.278)-.036, -p.y);
+      float rays = max(max(abs(sun-.475)-.113, abs(sin(8.0*a))*sun*.125-.024), .022-p.y);
+      float horizon = abs(p.y)-.029;
+      float line = min(max(horizon,abs(p.x)-.59),
+                   min(max(abs(p.y+.131)-.024,abs(p.x)-.476),
+                       max(abs(p.y+.255)-.021,abs(p.x)-.349)));
+      float stamp = min(min(ring,rays),min(line,star(uv+vec2(0,.505))*.31));
+      float lip = abs(r-.698)-.025;
+      float rim = abs(r-.891)-.027;
+      float gold = bevel(min(stamp,.67-r),.015);
+      float h = -.12*r*r + .052*bevel(edge+.036,.039) + .031*bevel(rim,.027)
+        + .039*bevel(lip,.034) + .047*bevel(bead,.036) + .051*bevel(stamp,.035);
+      vec3 n = normalize(vec3(-dFdx(h)/dFdx(uv.x),-dFdy(h)/dFdy(uv.y),1.0));
+      if (edge>0.0) discard;
+
+      // Metallic-roughness GGX in linear RGB. +Y is up and +Z faces the reader.
+      vec3 l = lightDirection, v = vec3(0,0,1), halfDir = normalize(l+v+vec3(0,0,.00001));
+      float nl = max(dot(n,l),0.0), nv = n.z, nh = max(dot(n,halfDir),0.0);
+      float vh = clamp(halfDir.z,0.0,1.0);
+      vec3 base = mix(vec3(.33,.032,.012),vec3(.97,.50,.105),gold);
+      float roughness = mix(.25,.36,gold);
+      float a2 = pow(roughness,4.0);
+      float d = nh*nh*(a2-1.0)+1.0;
+      float distribution = a2/(PI*d*d);
+      vec3 f0 = mix(vec3(.04),base,gold);
+      vec3 fresnel = f0 + (1.0-f0)*pow(1.0-vh,5.0);
+      float visibility = smith(nl,a2)*smith(nv,a2)/max(4.0*nl*nv,.0001);
+      vec3 specular = fresnel * distribution * visibility;
+      vec3 diffuse = (1.0-fresnel)*(1.0-gold)*base;
+      vec3 direct = (diffuse/PI+specular)*lightRadiance*nl;
+      vec3 reflected = reflect(-v,n);
+      // Broad sky and ground reflection on the gilding, with a bright band at the horizon.
+      float sky = .95 + .54*reflected.y + 1.25*pow(max(0.0,1.0-abs(reflected.x+.4)),6.0);
+      vec3 lit = direct + ambientIntensity*(diffuse+f0*sky);
+      color = vec4(pow(lit/(1.0+.48*lit), vec3(1.0/2.2)),1.0);
+    }`);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) {
+    const reason = gl.getProgramInfoLog(program);
+    gl.deleteProgram(program);
+    throw Error(reason);
+  }
+  gl.useProgram(program);
+  const direction = gl.getUniformLocation(program,"lightDirection");
+  const radiance = gl.getUniformLocation(program,"lightRadiance");
+  const ambient = gl.getUniformLocation(program,"ambientIntensity");
+  let previous;
+  return light => {
+    const resized = canvas.width !== sealPixels;
+    if (!resized && previous && light.ambient === previous.ambient &&
+        light.direction.every((x,i) => x === previous.direction[i]) &&
+        light.radiance.every((x,i) => x === previous.radiance[i])) return;
+    if (resized) {
+      canvas.width = canvas.height = sealPixels;
+      gl.viewport(0,0,sealPixels,sealPixels);
+    }
+    gl.uniform3fv(direction,light.direction);
+    gl.uniform3fv(radiance,light.radiance);
+    gl.uniform1f(ambient,light.ambient);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    previous = light;
+  };
+}
+const seal = $("#seal"), canvas = $("#seal canvas"), fallback = $("#seal svg");
+let paintSeal, currentLight, sealPixels = 228;
+canvas.addEventListener("webglcontextlost", event => {
+  event.preventDefault();
+  paintSeal = null;
+  canvas.hidden = true;
+  fallback.removeAttribute("hidden");
+});
+canvas.addEventListener("webglcontextrestored", () => {
+  paintSeal = undefined;
+  window.aicLight(currentLight);
+});
+window.aicLight = light => {
+  currentLight = light;
+  if ($("#story").hidden) return;
+  seal.toggleAttribute("hidden",!light?.pbr);
+  if (seal.hidden) return;
+  try {
+    if (paintSeal === undefined) {
+      const gl = canvas.getContext("webgl2", {depth:false,antialias:false,preserveDrawingBuffer:true});
+      paintSeal = gl ? createSeal(gl) : null;
+    }
+    if (paintSeal) paintSeal(light);
+  } catch (error) {
+    console.warn("WebGL seal unavailable",error);
+    paintSeal = null;
+  }
+  canvas.toggleAttribute("hidden",!paintSeal);
+  fallback.toggleAttribute("hidden",!!paintSeal);
+};
+// CEF already receives the host's 16:9 viewport and pointer coordinates in surface pixels.
+// Zoom lays out vector art and text at output resolution; only correct pixel rounding on Y.
+function resizeStage() {
+  if (innerWidth <= 0 || innerHeight <= 0) return;
+  const sx = innerWidth / 960, sy = innerHeight / 540;
+  document.body.style.zoom = sx;
+  document.body.style.transform = sx === sy ? "none" : "scaleY(" + sy/sx + ")";
+  // The 76px seal uses integer supersampling steps to avoid reallocating on every drag event.
+  const pixels = 76 * Math.min(8, Math.max(3, Math.ceil(2 * Math.max(sx,sy) * devicePixelRatio)));
+  if (pixels !== sealPixels) {
+    sealPixels = pixels;
+    if (currentLight?.pbr) window.aicLight(currentLight);
+  }
+}
+window.addEventListener("resize", resizeStage);
+resizeStage();
+window.aicRender = state => {
+  const story = !state.page || state.page === "story";
+  const en = state.locale === "en-US";
+  const strings = state.strings || {};
+  const ui = {
+    title: en ? "Before Sunset" : "日落前的彩排",
+    series: strings.uiSeries ?? "GOLDEN HOUR",
+    filter: strings.uiFilter ?? (en ? "Filter" : "滤镜"),
+    select: strings.uiSelect ?? (en ? "Select" : "选择"),
+    start: strings.uiStart ?? (en ? "Start" : "开始"),
+    first: strings.uiFirst ?? (en ? "First item" : "首项"),
+    exit: strings.uiExit ?? (en ? "Quit" : "退出"),
+    back: strings.uiBack ?? (en ? "Back" : "返回"),
+    end: strings.uiEnd ?? (en ? "Curtain call" : "终幕"),
+    endText: strings.uiEndText ?? (en ? "The rehearsal is over. Try the other route!" : "本段演出结束。再选一条路线看看吧。"),
+    restart: strings.uiRestart ?? (en ? "Restart" : "重新开始"),
+    next: strings.uiNext ?? (en ? "Next" : "继续")
+  };
+  document.documentElement.lang = state.locale || "zh-CN";
+  document.body.classList.toggle("inStory", story);
+  document.body.style.setProperty("--scale", state.scale === 1.15 ? 1.15 : 1);
+  $("#menu").hidden = story;
+  $("#journal").hidden = state.page !== "journal";
+  $("#story").hidden = !story;
+  $("#alert").hidden = !state.error;
+  $("#alert").textContent = state.error || "";
+  if (story) renderStory(state, ui);
+  else renderMenu(state, ui);
+  window.aicLight(state.lighting);
+  document.body.style.visibility = "visible";
+};
+</script>
+</body></html>

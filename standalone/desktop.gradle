@@ -1,0 +1,191 @@
+// Independent build. The Minecraft root auto-discovers build.gradle files two levels deep.
+def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def arch = System.getProperty('os.arch')
+def natives = 'natives-' + (os.contains('win') ? 'windows' : os.contains('mac') ? 'macos' : 'linux')
+if (arch in ['arm64','aarch64']) natives += '-arm64'
+
+subprojects {
+    apply plugin: 'java-library'
+    repositories { mavenCentral() }
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 21
+        options.encoding = 'UTF-8'
+    }
+    if (name in ['core','preview','stage','part-probe']) dependencies {
+        implementation 'org.lwjgl:lwjgl:3.4.1'
+        implementation 'org.lwjgl:lwjgl-opengl:3.4.1'
+    }
+}
+
+project(':cef') { apply from: rootProject.file('cef.gradle') }
+
+if (findProject(':scene')) project(':scene') {
+    dependencies {
+        api project(':api')
+        implementation project(':ysm-model')
+        implementation 'org.joml:joml:1.10.8'
+        implementation 'com.google.code.gson:gson:2.13.2'
+    }
+    sourceSets {
+        smoke {
+            compileClasspath += main.output + main.compileClasspath
+            runtimeClasspath += main.runtimeClasspath
+        }
+    }
+    tasks.register('smoke', JavaExec) {
+        dependsOn smokeClasses
+        classpath = sourceSets.smoke.runtimeClasspath
+        mainClass = 'dev.engine_room.flywheel.scene.SceneCheck'
+        args rootProject.file(providers.gradleProperty('story').getOrElse('examples')).absolutePath
+    }
+}
+
+if (findProject(':stage')) project(':stage') {
+    apply plugin: 'application'
+    application {
+        mainClass = 'dev.engine_room.flywheel.stage.Stage'
+        applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8']
+    }
+    test { useJUnitPlatform() }
+    if (findProject(':colorwheel-desktop')) {
+        sourceSets.main.java.srcDir 'src/colorwheel/java'
+        dependencies { implementation project(':colorwheel-desktop') }
+    } else {
+        sourceSets.main.java.srcDir 'src/basic/java'
+    }
+    dependencies {
+        implementation 'org.graalvm.polyglot:polyglot:25.3.4.1'
+        runtimeOnly 'org.xerial:sqlite-jdbc:3.55.0.0'
+        runtimeOnly 'org.graalvm.polyglot:js-community:25.3.4.1'
+        implementation 'com.google.code.gson:gson:2.13.2'
+        testImplementation platform('org.junit:junit-bom:6.1.1')
+        testImplementation 'org.junit.jupiter:junit-jupiter'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+        implementation project(':cef')
+        implementation project(':scene')
+        implementation project(':core')
+        implementation 'org.lwjgl:lwjgl-glfw:3.4.1'
+        for (module in ['lwjgl','lwjgl-glfw','lwjgl-opengl']) {
+            runtimeOnly "org.lwjgl:${module}:3.4.1:${natives}"
+        }
+    }
+}
+
+project(':core') {
+    dependencies { api project(':api') }
+}
+
+// The API and GL backend have no model, loader, browser or launcher dependency.
+// Keep the model projects' own publications and license metadata.
+def libraries = [api: 'flywheel-aic-api', core: 'flywheel-aic-gl', scene: 'flywheel-aic-scene']
+def desktopLibraries = tasks.register('desktopLibraries') {
+    group = 'build'
+    description = 'Build the portable renderer, sources and available model adapters.'
+}
+subprojects { child ->
+    def id = libraries[child.name]
+    if (id) {
+        apply plugin: 'maven-publish'
+        group = 'dev.flywheel.aic'
+        version = '0.1.0-SNAPSHOT'
+        base.archivesName = id
+        java {
+            sourceCompatibility = JavaVersion.VERSION_21
+            targetCompatibility = JavaVersion.VERSION_21
+            withSourcesJar()
+        }
+        tasks.withType(Jar).configureEach {
+            from(rootProject.file('../LICENSE.md')) { into 'META-INF' }
+        }
+        publishing {
+            publications {
+                desktop(MavenPublication) {
+                    from components.java
+                    artifactId = id
+                    pom {
+                        name = id
+                        url = 'https://github.com/dalizi2333/Flywheel-AIC'
+                        licenses {
+                            license {
+                                name = 'MIT'
+                                url = 'https://opensource.org/license/mit'
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (id || child.name in ['ysm-model','tacz-model','colorwheel-desktop']) {
+        desktopLibraries.configure { dependsOn child.tasks.named('assemble') }
+    }
+}
+
+if (findProject(':part-probe')) project(':part-probe') {
+    dependencies {
+        implementation project(':core')
+        implementation project(':tacz-model')
+        implementation 'org.lwjgl:lwjgl-glfw:3.4.1'
+        for (module in ['lwjgl','lwjgl-glfw','lwjgl-opengl']) {
+            runtimeOnly "org.lwjgl:${module}:3.4.1:${natives}"
+        }
+    }
+    tasks.register('smoke', JavaExec) {
+        dependsOn classes
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = 'dev.engine_room.flywheel.probe.PartProbe'
+        jvmArgs '--enable-native-access=ALL-UNNAMED'
+        args rootProject.file(providers.gradleProperty('parts').getOrElse('parts')).absolutePath
+    }
+}
+
+if (findProject(':preview')) project(':preview') {
+    apply plugin: 'application'
+    sourceSets {
+        bench {
+            compileClasspath += main.output + main.compileClasspath
+            runtimeClasspath += main.runtimeClasspath
+        }
+    }
+    tasks.register('widePoseCheck', JavaExec) {
+        dependsOn benchClasses
+        classpath = sourceSets.bench.runtimeClasspath
+        mainClass = 'dev.engine_room.flywheel.preview.WidePoseCheck'
+        jvmArgs '--enable-native-access=ALL-UNNAMED'
+    }
+    tasks.register('batchBench', JavaExec) {
+        dependsOn benchClasses
+        classpath = sourceSets.bench.runtimeClasspath
+        mainClass = 'dev.engine_room.flywheel.preview.BatchBench'
+        jvmArgs '--enable-native-access=ALL-UNNAMED'
+        args rootProject.file(providers.gradleProperty('model').getOrElse('model')).absolutePath
+    }
+    tasks.register('paletteBench', JavaExec) {
+        dependsOn benchClasses
+        classpath = sourceSets.bench.runtimeClasspath
+        mainClass = 'dev.engine_room.flywheel.preview.PaletteBench'
+        jvmArgs '--enable-native-access=ALL-UNNAMED'
+        args rootProject.file(providers.gradleProperty('model').getOrElse('model')).absolutePath
+    }
+    application {
+        mainClass = 'dev.engine_room.flywheel.preview.Preview'
+        applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED']
+    }
+    dependencies {
+        implementation project(':core')
+        implementation 'org.lwjgl:lwjgl-glfw:3.4.1'
+        implementation 'org.joml:joml:1.10.8'
+        implementation project(':scene')
+        for (module in ['lwjgl','lwjgl-glfw','lwjgl-opengl']) {
+            runtimeOnly "org.lwjgl:${module}:3.4.1:${natives}"
+        }
+    }
+    tasks.register('smoke', JavaExec) {
+        dependsOn classes
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = application.mainClass
+        jvmArgs '--enable-native-access=ALL-UNNAMED'
+        args rootProject.file(providers.gradleProperty('model').getOrElse('model')).absolutePath,
+            layout.buildDirectory.dir('frames').get().asFile.absolutePath
+    }
+}
