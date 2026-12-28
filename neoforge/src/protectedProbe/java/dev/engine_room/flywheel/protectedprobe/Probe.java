@@ -17,14 +17,22 @@ final class Probe {
 	static final Path DIR = Path.of(System.getProperty("flywheel.s2c.dir"));
 	static final boolean TRANSFER = has("instance");
 	static final boolean OBSERVERS = TRANSFER && has("observers");
+	static final boolean TRACKING = OBSERVERS && has("tracking");
 	static final UUID ITEM = TRANSFER ? instance() : null;
 	static final Identifier TARGET = TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
-	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5, LAST = OBSERVERS ? 9 : TRANSFER ? 5 : 6;
-	// Cumulative A traffic. Observer phases 6/8 clear on stow/revoke, 7/9 reinstall.
-	static final int[] MODELS = OBSERVERS ? new int[]{0, 1, 1, 1, 1, 1, 1, 2, 2, 3}
+	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5;
+	static final int AWAY = 10, RETURN = 11, REJOIN = 12;
+	static final int LAST = TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
+	// Cumulative server traffic to A. Stow, revoke and untrack clear the session.
+	// Disconnect releases locally. A fresh grant, tracking start or login installs once.
+	static final int[] MODELS = OBSERVERS ? new int[]{0, 1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 5}
 			: TRANSFER ? new int[]{0, 1, 1, 1, 1, 1} : new int[]{0, 1, 1, 1, 2, 3, 3};
-	static final int[] CLEARS = OBSERVERS ? new int[]{0, 0, 0, 0, 0, 0, 1, 1, 2, 2}
+	static final int[] CLEARS = OBSERVERS ? new int[]{0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 3}
 			: TRANSFER ? new int[]{0, 0, 0, 0, 1, 1} : new int[]{0, 0, 1, 1, 1, 1, 2};
+
+	static boolean restartAt(int next) {
+		return TRACKING && next == REJOIN || !TRANSFER && (next == REVOKED_LOGIN || next == GRANTED_LOGIN);
+	}
 
 	static boolean active(int phase) {
 		return TRANSFER ? MODELS[phase] > CLEARS[phase] : phase == 1 || phase == 4 || phase == GRANTED_LOGIN;

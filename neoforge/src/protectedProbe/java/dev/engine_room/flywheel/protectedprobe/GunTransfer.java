@@ -130,6 +130,42 @@ final class GunTransfer {
 		switchHand(b, 1);
 	}
 
+	// The client walks B away and back. These entry checks never move a player or reissue a gun.
+	static void leave(ServerPlayer a, ServerPlayer b) {
+		checkHands(a, b);
+		var map = a.level().getChunkSource().chunkMap;
+		if (a.distanceTo(b) > 10 || !map.getPlayersWatching(a).contains(b) || !map.getPlayersWatching(b).contains(a))
+			throw new AssertionError("Expected mutual tracking before departure");
+	}
+
+	static void returnToView(ServerPlayer a, ServerPlayer b) {
+		checkHands(a, b);
+		var map = a.level().getChunkSource().chunkMap;
+		if (b.getZ() - a.getZ() < 80 || map.getPlayersWatching(a).contains(b) || map.getPlayersWatching(b).contains(a))
+			throw new AssertionError("Expected B beyond mutual tracking range before return");
+	}
+
+	static void rejoin(ServerPlayer a, ServerPlayer b) {
+		checkHands(a, b);
+		// The client worlds verify tracking after login completes.
+		if (a.distanceTo(b) > 10) throw new AssertionError("A did not rejoin near B");
+	}
+
+	static void checkHolder(ServerPlayer b) {
+		if (b.getInventory().getSelectedSlot() != 1) throw new AssertionError("B changed slots while walking");
+		check(b.getMainHandItem(), target);
+	}
+
+	private static void checkHands(ServerPlayer a, ServerPlayer b) {
+		if (a.level() != b.level() || a.getInventory().getSelectedSlot() != 0 ||
+				!a.getInventory().getItem(1).isEmpty())
+			throw new AssertionError("Expected A on plain slot 0");
+		ownership(a, -1);
+		ownership(b, 1);
+		check(a.getMainHandItem(), null);
+		checkHolder(b);
+	}
+
 	private static void switchHand(ServerPlayer b, int slot) {
 		ownership(b, 1);
 		if (b.getInventory().getSelectedSlot() != 1 - slot) throw new AssertionError("Unexpected held slot for B");

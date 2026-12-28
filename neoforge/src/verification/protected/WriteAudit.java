@@ -1,4 +1,5 @@
 // JDK 25 source launcher, run after the clients have closed. JFR records paths and stacks, never payloads.
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
@@ -6,20 +7,30 @@ import jdk.jfr.consumer.RecordingFile;
 
 class WriteAudit {
 	public static void main(String[] args) throws Exception {
-		if (args.length != 2 && args.length != 4) throw new IllegalArgumentException("Expected both clients plus any rejoins");
-		var names = new HashSet<String>();
+		if (args.length < 2 || args.length > 4) throw new IllegalArgumentException("Expected both clients plus any rejoins");
+		Path run = Path.of(args[0]).toAbsolutePath().getParent().getParent();
+		boolean tracking = Files.isRegularFile(run.resolve("tracking"));
+		boolean instances = Files.isRegularFile(run.resolve("instance"));
+		var pending = new HashSet<>(Set.of("ViewerA.jfr", "ViewerB.jfr"));
+		if (tracking) pending.add("Rejoin12.jfr");
+		if (!instances) pending.addAll(Set.of("Rejoin3.jfr", "Rejoin5.jfr"));
 		for (String arg : args) {
-			var file = Path.of(arg);
-			if (!names.add(file.getFileName().toString())) throw new AssertionError("Duplicate recording");
-			inspect(file, args.length == 2);
+			var file = Path.of(arg).toAbsolutePath();
+			if (!run.equals(file.getParent().getParent()) || !pending.remove(file.getFileName().toString()))
+				throw new AssertionError("Unexpected or duplicate recording " + file);
+			inspect(file, instances);
 		}
+		if (!pending.isEmpty()) throw new AssertionError("Missing recordings " + pending);
 	}
 
 	static Set<String> instanceReceipts(Path file) {
 		String role = file.getFileName().toString().replace(".jfr", "");
+		boolean tracking = Files.isRegularFile(file.getParent().getParent().resolve("tracking"));
+		if (tracking && role.equals("Rejoin12")) return Set.of("ViewerA.receipt12");
 		if (!role.equals("ViewerA") && !role.equals("ViewerB")) throw new AssertionError("Unknown client");
 		var expected = new HashSet<String>();
-		int last = java.nio.file.Files.isRegularFile(file.getParent().getParent().resolve("observers")) ? 9 : 5;
+		int last = Files.isRegularFile(file.getParent().getParent().resolve("observers")) ? 9 : 5;
+		if (tracking) last = role.equals("ViewerA") ? 11 : 12;
 		for (int phase = 0; phase <= last; phase++) expected.add(role + ".receipt" + phase);
 		return expected;
 	}
@@ -37,7 +48,7 @@ class WriteAudit {
 				writes++;
 				var path = event.getString("path");
 				paths.add(path);
-				if (path != null && path.matches(".*Viewer[AB]\\.receipt[0-9]")) receipts.add(Path.of(path).getFileName().toString());
+				if (path != null && path.matches(".*Viewer[AB]\\.receipt[0-9]+")) receipts.add(Path.of(path).getFileName().toString());
 				var trace = event.getStackTrace();
 				if (trace == null) throw new AssertionError("Missing FileWrite stack");
 				for (var frame : trace.getFrames()) {

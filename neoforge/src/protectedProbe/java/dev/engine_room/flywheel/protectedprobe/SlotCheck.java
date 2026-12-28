@@ -73,17 +73,28 @@ final class SlotCheck {
 		if (ordinary == null) ordinary = base;
 		if (!ordinary.equals(base)) throw new AssertionError("Ordinary GUI identity or icon changed on swap");
 
-		boolean observeHand = Probe.OBSERVERS && a && phase >= 5;
-		if (observeHand) {
-			var b = mc.level.players().stream().filter(player -> Probe.B.equals(player.getGameProfile().name()))
+		boolean away = Probe.TRACKING && phase == Probe.AWAY;
+		boolean remoteMarked = false;
+		String remote = "none";
+		if (Probe.OBSERVERS && a && phase >= 5 || Probe.TRACKING && phase >= 9) {
+			// Check the client world, not the tab list. Both players stay connected during the walk.
+			String peer = a ? Probe.B : Probe.A;
+			var other = mc.level.players().stream().filter(player -> peer.equals(player.getGameProfile().name()))
 					.findFirst().orElse(null);
-			if (b == null || b.isRemoved()) return false;
-			var held = b.getMainHandItem();
-			if (bHolding) marked = held;
-			else if (!ordinaryGun(held) || !base.equals(resolve(mc, held, 0))) return false;
+			if (away) {
+				if (other != null) return false;
+				remote = "absent";
+			} else {
+				if (other == null || other.isRemoved() || mc.level.getEntity(other.getId()) != other) return false;
+				var held = other.getMainHandItem();
+				remoteMarked = a && bHolding;
+				if (remoteMarked) marked = held;
+				else if (!ordinaryGun(held) || !base.equals(resolve(mc, held, 0))) return false;
+				remote = remoteMarked ? "marked" : "plain";
+			}
 		}
 		int bytes = 0;
-		if (carried || phase == 4 || observeHand && bHolding) {
+		if (carried || phase == 4 || remoteMarked) {
 			if (!gear(marked) || !instanceKey.equals(ItemSkins.displayKey(marked))
 					|| !Objects.equals(ItemSkins.modelKey(marked), installed ? instanceKey : null)) return false;
 			bytes = verifyMarker(mc, marked, instanceKey);
@@ -99,7 +110,7 @@ final class SlotCheck {
 		if (logged != phase) {
 			logged = phase;
 			LogUtils.getLogger().info("SLOT_CHECK {} phase={} selected={} distinct={} ground={} markedStackBytes={} remote={}",
-					role, phase, selected, installed, phase == 4, bytes, observeHand ? bHolding ? "marked" : "plain" : "none");
+					role, phase, selected, installed, phase == 4, bytes, remote);
 		}
 		return true;
 	}

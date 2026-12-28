@@ -26,6 +26,7 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
@@ -42,8 +43,33 @@ public final class ProtectedServer {
 	private int phase = -1, size;
 	private String digest;
 	private boolean finished;
+	private boolean left, returned, rejoined;
+	private long deniedOnly;
 
 	public ProtectedServer() {
+		if (TRACKING) {
+			NeoForge.EVENT_BUS.addListener(PlayerEvent.StopTracking.class, event -> {
+				if (phase != AWAY || event.getEntity() != first || event.getTarget() != second) return;
+				left = true;
+				synchronized (ProtectedServer.class) {
+					deniedOnly = pagesB - pages;
+				}
+				logTracking("stop", first);
+			});
+			NeoForge.EVENT_BUS.addListener(PlayerEvent.StartTracking.class, event -> {
+				if (!(event.getEntity() instanceof ServerPlayer viewer) || !SUBJECT_A.equals(viewer.getUUID())
+						|| event.getTarget() != second) return;
+				if (phase == RETURN && viewer == first && left) {
+					returned = true;
+					logTracking("return", viewer);
+				}
+				// Pairing can precede the first post-login server tick.
+				if (has("detached" + REJOIN) && (phase == RETURN || phase == REJOIN)) {
+					rejoined = true;
+					logTracking("rejoin", viewer);
+				}
+			});
+		}
 		NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, event -> {
 			try {
 				seed();
@@ -63,6 +89,11 @@ public final class ProtectedServer {
 				event.getServer().halt(false);
 			}
 		});
+	}
+
+	private void logTracking(String action, ServerPlayer viewer) {
+		LogUtils.getLogger().info("PROTECTED_TRACK {} distance={} viewer={} holder={} target={}",
+				action, viewer.distanceTo(second), viewer.getUUID(), second.getUUID(), TARGET);
 	}
 
 	private static UUID id(String role) {
@@ -176,10 +207,21 @@ public final class ProtectedServer {
 			return;
 		}
 		if (second != b) throw new AssertionError("Lost B during run");
+		if (TRACKING && phase >= AWAY) GunTransfer.checkHolder(b);
 		if (!has("next" + phase)) return;
 		int next = phase + 1;
 		if (!has("detached" + next)) verify();
-		if (TRANSFER) {
+		if (restartAt(next)) {
+			var detached = "detached" + next;
+			if (a == null) {
+				if (!has(detached)) mark(detached);
+				return;
+			}
+			if (a == first) return;
+			if (!has(detached) || first.connection == a.connection) throw new AssertionError("No fresh connection");
+			equip(first = a, A);
+			if (TRACKING) GunTransfer.rejoin(a, b);
+		} else if (TRANSFER) {
 			if (a != first) throw new AssertionError("Lost A during transfer");
 			switch (next) {
 			case 1 -> authorize(true);
@@ -191,17 +233,10 @@ public final class ProtectedServer {
 			case 7 -> GunTransfer.show(b);
 			case 8 -> authorize(false);
 			case 9 -> authorize(true);
+			case AWAY -> GunTransfer.leave(a, b);
+			case RETURN -> GunTransfer.returnToView(a, b);
 			default -> throw new AssertionError("Unknown transfer step");
 			}
-		} else if (next == REVOKED_LOGIN || next == GRANTED_LOGIN) {
-			var detached = "detached" + next;
-			if (a == null) {
-				if (!has(detached)) mark(detached);
-				return;
-			}
-			if (a == first) return;
-			if (!has(detached)) throw new AssertionError("No disconnect observed");
-			equip(first = a, A);
 		} else {
 			if (a != first) throw new AssertionError("Lost A");
 			authorize(next == 1 || next == 4);
@@ -213,7 +248,11 @@ public final class ProtectedServer {
 		synchronized (ProtectedServer.class) {
 			if (invalid) throw new AssertionError("Wrong binding or grant to B");
 			if (TRANSFER) {
-				boolean aVisible = OBSERVERS ? phase != 6 : phase < 4;
+				if (phase == AWAY && (!left || pagesB - pages <= deniedOnly))
+					throw new AssertionError("Missing tracking stop or denied B-only lookup");
+				if (phase == RETURN && !returned || phase == REJOIN && !rejoined)
+					throw new AssertionError("Missing A tracking start at " + phase);
+				boolean aVisible = OBSERVERS ? phase != 6 && phase != AWAY : phase < 4;
 				boolean bVisible = OBSERVERS ? phase != 2 : phase == LAST;
 				if (aVisible && (pagesA <= baselineA || !(active(phase) ? digest.equals(allowed) : allowed == null)))
 					throw new AssertionError("Wrong viewer lookup for A at " + phase);

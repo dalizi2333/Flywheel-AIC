@@ -10,19 +10,22 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
-/** Receipts are per JVM. B stays connected throughout both A restarts. */
+/** Receipts are per JVM. B stays connected across A restarts. */
 @Mod(value = "flywheel_protected_probe", dist = Dist.CLIENT)
 public final class ProtectedClient {
 	private String role;
-	private int phase, frames;
+	private int phase, frames, walkPhase;
 	private long started, lastLog;
-	private boolean acknowledged, finished;
+	private boolean acknowledged, finished, walking;
+	private double homeZ;
 
 	public ProtectedClient() {
 		GunCheck.install();
+		if (TRACKING) NeoForge.EVENT_BUS.addListener(ClientTickEvent.Pre.class, event -> walk(Minecraft.getInstance()));
 		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, event -> {
 			if (finished) return;
 			var mc = Minecraft.getInstance();
@@ -36,12 +39,27 @@ public final class ProtectedClient {
 		});
 	}
 
+	// Exercise normal player movement packets and the server's actual view-distance boundary.
+	private void walk(Minecraft mc) {
+		if (!walking || mc.player == null) return;
+		boolean outbound = phase == AWAY;
+		double z = mc.player.getZ();
+		walking = outbound ? z < homeZ + 96 : z > homeZ + 0.2;
+		mc.player.setYRot(180);
+		mc.player.setXRot(7);
+		mc.options.keyDown.setDown(walking && outbound);
+		mc.options.keyUp.setDown(walking && !outbound);
+		if (!walking) LogUtils.getLogger().info("PROTECTED_WALK phase={} startZ={} endZ={}", phase, homeZ, z);
+	}
+
 	private int expectedModels() {
+		if (phase == REJOIN) return 1;
 		if (TRANSFER) return MODELS[phase];
 		return phase == 0 || phase == REVOKED_LOGIN ? 0 : 1;
 	}
 
 	private int expectedClears() {
+		if (phase == REJOIN) return 0;
 		if (TRANSFER) return CLEARS[phase];
 		return expectedModels() > 0 && !active(phase) ? 1 : 0;
 	}
@@ -52,6 +70,7 @@ public final class ProtectedClient {
 			if (!A.equals(role) && !B.equals(role)) throw new AssertionError("Unknown client");
 			if (System.getenv("FW_PG_PASSWORD") != null || System.getenv("FW_PG_HOST") != null)
 				throw new AssertionError("Client inherited database configuration");
+			if (TRACKING && A.equals(role) && has("detached" + REJOIN)) phase = REJOIN;
 			if (!TRANSFER && A.equals(role)) phase = has("detached" + GRANTED_LOGIN) ? GRANTED_LOGIN :
 					has("detached" + REVOKED_LOGIN) ? REVOKED_LOGIN : 0;
 		}
@@ -62,12 +81,13 @@ public final class ProtectedClient {
 		}
 		if (acknowledged) {
 			if (!has("next" + phase)) return;
-			boolean restart = !TRANSFER && first && (phase + 1 == REVOKED_LOGIN || phase + 1 == GRANTED_LOGIN);
+			boolean restart = first && restartAt(phase + 1);
 			if (restart || phase == LAST) {
 				// A hand mesh can be rebuilt during the disk scan. Capture the last live buffer.
 				if (restart && phase + 1 == GRANTED_LOGIN && !GunCheck.matches(true, true)) return;
 				if (first && (Receipt.models() != expectedModels() || Receipt.clears() != expectedClears()))
 					throw new AssertionError("A received a late packet before exit");
+				if (TRACKING && first) GunCheck.requireLiveWorld();
 				finished = true;
 				mc.disconnectWithProgressScreen();
 				GunCheck.released();
@@ -83,6 +103,15 @@ public final class ProtectedClient {
 		}
 		if (first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
 		if (!has("phase" + phase)) return;
+		if (TRACKING && !first && (phase == AWAY || phase == RETURN)) {
+			if (walkPhase != phase) {
+				if (mc.player == null || mc.screen != null) return;
+				if (phase == AWAY) homeZ = mc.player.getZ();
+				walkPhase = phase;
+				walking = true;
+			}
+			if (walking) return;
+		}
 		boolean installed = first && active(phase);
 		boolean holding = installed && (!TRANSFER || phase == 1 || phase == 3);
 		int models = first ? expectedModels() : 0;

@@ -98,6 +98,8 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	}
 
 	static boolean worldMatches(boolean first, int phase, boolean installed) {
+		if (phase == Probe.AWAY)
+			return ground == 0 && remote == 0 && plain == 0 && worldUploads == 0;
 		boolean heldByOther = first ? phase >= 5 && phase != 6 : phase == 0 || phase == 1 || phase == 3;
 		int expected = installed ? MARE : ORIGINAL;
 		if (remoteSamples <= 0 || phase == 4 && groundSamples <= 0) return false;
@@ -171,6 +173,12 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 				if (pixels.getPixel(x, y) != expected.argb(x, y))
 					throw new AssertionError("Wrong session texture pixels " + id);
 		return new Image(pixels, dynamic.getTexture());
+	}
+
+	static void requireLiveWorld() {
+		if (base == null || icon == null || !base.open() || !icon.open() ||
+				worldBuffers.stream().noneMatch(buffer -> !buffer.isClosed()))
+			throw new AssertionError("No live replacement to test before disconnect");
 	}
 
 	static void neverMounted() {

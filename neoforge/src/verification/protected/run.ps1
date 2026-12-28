@@ -8,9 +8,11 @@ param(
     [Parameter(Mandatory)][string] $PgBin,
     [switch] $Instances,
     [switch] $Observers,
+    [switch] $Tracking,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
+if ($Tracking) { $Instances = $Observers = $true }
 if ($Observers -and !$Instances) { throw '-Observers requires -Instances' }
 $TaCZJar = (Resolve-Path -LiteralPath $TaCZJar).Path
 $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
@@ -56,7 +58,8 @@ $vars = @{
 $vars.FW_ITEM_INSTANCES = $Instances.IsPresent.ToString().ToLowerInvariant()
 $vars.FW_ITEM_OBSERVERS = $Observers.IsPresent.ToString().ToLowerInvariant()
 if ($Observers) { $null = New-Item "$base/observers" -ItemType File }
-$lastPhase = if ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
+if ($Tracking) { $null = New-Item "$base/tracking" -ItemType File }
+$lastPhase = if ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
 if ($Instances) {
     [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
 }
@@ -101,7 +104,7 @@ try {
     $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
     $procs += $viewerB
     foreach ($phase in 0..$lastPhase) {
-        if (!$Instances -and $phase -in 3,5) {
+        if ((!$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12)) {
             Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart
             Confirm-ProbeExit $viewerA
             & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Clients $clients -VerifiedFiles $verified
@@ -110,8 +113,13 @@ try {
         }
         Wait-ProbeFiles @("ViewerA.ack$phase","ViewerB.ack$phase")
         foreach ($role in 'ViewerA','ViewerB') {
-            $count = if ($Observers -and $phase -eq 9) { 3 } elseif ($Observers -and $phase -ge 7) { 2 } else { 1 }
-            $expected = if ($role -eq 'ViewerA' -and $phase -ne 0 -and ($Instances -or $phase -ne 3)) { "$($count * $length) $digest" } else { '0 none' }
+            # Receipts are cumulative within each JVM. A restarts before phase 12.
+            $count = if ($role -eq 'ViewerB' -or $phase -eq 0 -or (!$Instances -and $phase -eq 3)) { 0 }
+                elseif ($phase -eq 11) { 4 }
+                elseif ($phase -in 9,10) { 3 }
+                elseif ($phase -in 7,8) { 2 }
+                else { 1 }
+            $expected = if ($count) { "$($count * $length) $digest" } else { '0 none' }
             $actual = Get-Content -Raw -LiteralPath "$base/$role.receipt$phase"
             if ($actual -cne $expected) { throw "Wrong asset receipt for $role at phase $phase" }
         }
@@ -125,10 +133,11 @@ try {
     $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
     $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
     if (!$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
+    if ($Tracking) { $recordings += "$base/ViewerA/Rejoin12.jfr" }
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     Select-String -Path "$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log" `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|GUN_)|SLOT_CHECK' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }
