@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.engine_room.flywheel.s2c.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "EntityUpdateMixin",
+    "SheepRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,65 @@
+# 会话皮肤与展示接口
+
+本分支的 NeoForge 26.1.2 实验。协商可选的 `flywheel:skin_v1` 与 `flywheel:skin_model_v1`，版本均为 `1`。客户端渲染入口仍限定在客户端，服务端只需注册传输。没有安装本实验的对端可继续使用已有路径。调用方在服务端完成外观授权和受众选择。每位接收者各自持有一套覆盖，不会自动广播给旁观者。
+
+## 下发与撤销
+
+服务端在玩家已进入 play 阶段后，从服务端线程调用下列接口。像素为按行排列的 ARGB8，数组在构造时复制。示例中的 `player` 为目标 `ServerPlayer`，`base` 和 `icon` 为预先准备的 `SkinPixels`，`version` 是该连接中该目标的单调递增正整数。
+
+```java
+import dev.engine_room.flywheel.api.skin.SkinUpdate;
+import net.minecraft.resources.Identifier;
+
+var adapter = Identifier.fromNamespaceAndPath("tacz", "display");
+var target = Identifier.fromNamespaceAndPath("fwprobe", "gear");
+boolean sent = new SkinUpdate(adapter, target, version, base, icon).sendTo(player);
+// Later, revoke the override with a higher revision.
+new SkinUpdate(adapter, target, version + 1, null, null).sendTo(player);
+```
+
+`sendTo` 返回 false 表示对端没有协商通道。true 只表示发出。适配器是否安装、用户是否选择当前皮肤及 GPU 上传是否成功，均不由服务端回执确认。实际运行不传远端文件名、目录、着色器、脚本、动画或任意模型解析指令。`SkinUpdate` 路径保留本地几何。版本和字段约束见 [SkinUpdate](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/SkinUpdate.java)。
+
+| 接收端 | 目标 | 外观与生命周期 |
+| --- | --- | --- |
+| `tacz:display` | TaCZ 内容 ID | 基础色用于第一人称。可选图标用于 GUI，缺省使用基础色。整套安装后切换图集身份，删除时恢复原有贴图。 |
+| `ysm:avatar` | `ysm:active` | 对当前本地模板提供同尺寸 RGB，沿用原透明覆盖和材质分类。全身、双臂与会话预览共享贴图。手动切换到不同模板时丢弃覆盖。 |
+
+## 可选几何通道
+
+[独立服务与进服演示](../tools/skin-service/README.md)使用 `SkinModelUpdate`。接收者当前只实现 TaCZ 第一人称合批与图标。两种通道共享同一目标的版本号和队列。高版本普通贴图更新会撤下模型，高版本空贴图更新恢复本地外观。服务端授权后再异步取件，发包前须在服务器线程重查玩家、当前选择版本及授权。禁止在 tick 或渲染线程阻塞等候服务。
+
+```java
+// One LocalSkinLibrary for the server lifetime. Close on shutdown.
+library.load(trustedDigest).thenAcceptAsync(asset -> {
+    if (server.getPlayerList().getPlayer(id) != player || !stillAuthorized.getAsBoolean()) return;
+    new SkinModelUpdate(adapter, target, version, asset).sendTo(player);
+}, server).exceptionally(error -> {
+    logger.warn("Could not publish skin", error);
+    return null;
+});
+```
+
+[SkinAsset](../standalone/api/src/main/java/dev/engine_room/flywheel/api/skin/SkinAsset.java) 只接收大端 FWS1，最多 180,224 字节。魔数后依次是 16×16 ARGB8 调色板、32×32 ARGB8 图标及一个字节的部件数。1 到 32 个部件逐个写入单字节名长、1 到 64 字节的唯一 ASCII 名、无符号 16 位四边形数和连续四边形。每顶点为三个有符号 16 位部件局部坐标和两个归一化无符号 16 位 UV，坐标单位 1/1024 方块，各轴范围 ±2 方块。总上限 4,096 个四边形。
+
+TaCZ 只在完整匹配已烘焙的部件名和现有材质条件时，按本地矩阵顺序创建一份额外的常驻网格。其余路径继续绘制宿主，图标可独立切换。首绘仍有客户端解码顶点、构造和上传成本。重载时失效重建，撤销或退出释放。当前不传新骨架、PBR 通道或物理参数。
+
+## 帧边界和成本
+
+- [ClientSkins](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/ClientSkins.java) 只接纳当前连接、已注册适配器的更新。相同目标只保留最新待处理版本。撤销保留高水位，退出清空。客户端每帧开始最多接纳两项，加载遮罩期间暂缓。每连接最多接纳 16 个不同的适配器与目标组合，包括已撤销项。限额约束保留的数据，网络仍需发送端节流。
+- 每图最大 256 × 256，原始像素最多 256 KiB，一包最多两图。服务端应在外观发生变化时发送，避免每帧重复发送。游戏会话层没有增量、应用层压缩、内容寻址、签名或跨连接磁盘缓存。接收端不写资源包，不触发整包重载。
+- [SkinTextures](../neoforge/src/api/java/dev/engine_room/flywheel/api/skin/SkinTextures.java) 交替使用两个命名槽位，更新前准备好两张图。旧图在切换后释放，GUI 身份对象按安装更新，原版管理图集槽的物理回收。手部缓存按局部几何复用，不因纯颜色替换重烘。光照档、材质格式和资源重载仍可使网格失效。
+- [HandTarget](../common/src/api/java/dev/engine_room/flywheel/api/skin/HandTarget.java) 借用当前主目标、深度和尺寸，遇目标重定向时拒绝。YSM 使用宿主挥动矩阵，在成功画完指定侧手臂后才取消事件。TaCZ 在手部 flush 前核对纹理、顺序、可见性及目标，按完整组绘制或由 TML 分段。两边保留原有动画所有权。
+- [PreviewSurface](../common/src/api/java/dev/engine_room/flywheel/api/skin/PreviewSurface.java) 为单张活动卡片持有颜色与深度目标。GUI 合成时直接采样纹理。两张 256 × 320 卡片按 RGBA8 和 32 位深度估算约 1.25 MiB，不含透明临时缓冲、驱动及姿态存储。[PreviewTimeline](../common/src/api/java/dev/engine_room/flywheel/api/skin/PreviewTimeline.java) 提供入场、悬停、焦点插值与独立时钟，交互上限 30 Hz，空闲上限 12 Hz。未到采样时刻只复用颜色结果。页面关闭释放独立姿态与离屏目标。
+- 这条链路没有新增 YSM Native 往返、常驻 mmap 或逐顶点 JNI。TML 直接提供最终部件矩阵，YSM 每张更新的卡片独立调用姿态求解和绘制。同一卡片的物理历史只在采样时推进。不同卡片尚未批量调度。生产路径不读回 GPU 姿态或图像，测试端会回读校验。OpenGL 调用仍有驱动及语言边界成本。
+
+## 共享 PostgreSQL 资产库
+
+[Flywheel-AIC 随服资产服务](flywheel-aic-postgres.md)通过 `FW_PG_HOST` 启用。Java 后台线程直接向 PostgreSQL 请求元数据和模型，不需要额外服务。按服组和主体维护绑定及授权，连接内下发序号独立于持久版本。
+
+## 模组决定逐实体外观
+
+[EntitySkins](entity-skins.md) 单独处理已经在客户端安装的外观。接入模组可指定统一外观 ID，也可为同一实体按观察者选择。Flywheel 在开始跟踪时同步，允许定向刷新。清除规则后所有跟踪者回退。该路径不走玩家会话队列，也不查询 PostgreSQL。
+
+## 后续约束
+
+规模化部署仍需要服务端带宽预算、跨区域撤销时效和模型格式兼容验证。数据库桥仍按接收者和本地内容 ID 绑定，同一内容 ID 的多个物品共享外观。逐物品实例选择待接入。实体选择已通过本机专服双客户端验收，覆盖定向撤销、重新跟踪、重连和全局清除。受保护模型字节的授权下发和资源回收仍需单独验证。正式冻结接口前另验不同拓扑、透明覆盖变化及光影重定向。

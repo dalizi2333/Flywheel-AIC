@@ -1,0 +1,11 @@
+modLoader = "javafml"
+loaderVersion = "[0,)"
+license = "MIT"
+
+[[mods]]
+modId = "flywheel_s2c"
+version = "1.0.0"
+displayName = "Flywheel S2c viewer probe"
+
+[[mixins]]
+config = "flywheel.s2c.mixins.json"

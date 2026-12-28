@@ -1,0 +1,19 @@
+// Capture ModDev's resolved classpath and argument providers for the three isolated JVMs.
+allprojects {
+    tasks.withType(JavaExec).configureEach { run ->
+        if (run.name in ['runS2cServer', 'runS2cViewerA', 'runS2cViewerB']) {
+            doFirst {
+                def dir = run.gameDirectory.get().asFile
+                dir.mkdirs()
+                def cp = (run.classpath + run.classpathProvider).asPath
+                new File(dir, 'classpath.txt').text = '-cp\n"' + cp.replace('\\','/') + '"\n'
+                def args = run.allJvmArgs + ['@classpath.txt',run.mainClass.get()] + run.args +
+                    run.argumentProviders.collectMany { it.asArguments().toList() }
+                if (!run.environmentProperty.get().isEmpty()) throw new GradleException("Unexpected ModDev environment")
+                def data = [args:args, java:run.javaLauncher.get().executablePath.asFile.absolutePath]
+                new File(dir,'launch.json').text = groovy.json.JsonOutput.toJson(data)
+                throw new StopExecutionException()
+            }
+        }
+    }
+}

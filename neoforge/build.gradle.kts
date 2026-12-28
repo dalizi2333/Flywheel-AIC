@@ -17,6 +17,7 @@ val main = sourceSets.getByName("main")
 val testMod = sourceSets.create("testMod")
 val testModelMod = sourceSets.create("testModelMod")
 val s0 = sourceSets.create("s0")
+val s2c = sourceSets.create("s2c")
 val compat = sourceSets.create("compat")
 val recipeViewers = listOf("jei", "rei", "emi").associateWith { sourceSets.create(it) }
 val benchmarkDirectory = layout.projectDirectory.dir("run/s0")
@@ -88,6 +89,7 @@ neoForge {
     addModdingDependenciesTo(testMod)
     addModdingDependenciesTo(testModelMod)
     addModdingDependenciesTo(s0)
+    addModdingDependenciesTo(s2c)
 
     val flywheel = mods.getByName(getExt("mod_id")).apply {
         sourceSet(api)
@@ -102,6 +104,9 @@ neoForge {
     }
     val benchmarkMod = mods.create("flywheel_s0") {
         sourceSet(s0)
+    }
+    val viewerMod = mods.create("flywheel_s2c") {
+        sourceSet(s2c)
     }
 
     runs {
@@ -130,6 +135,27 @@ neoForge {
             loadedMods.set(setOf(flywheel, modelMod, benchmarkMod))
             systemProperty("flywheel.test.s0", "true")
             systemProperty("flywheel.test.entitySkins", providers.gradleProperty("entitySkinProbe").getOrElse("false"))
+        }
+        // A fresh run name keeps the test worlds, players and screenshot barriers isolated.
+        providers.gradleProperty("s2cRun").orNull?.let { name ->
+            require(name.matches(Regex("[a-zA-Z0-9_-]{1,48}")))
+            val base = layout.projectDirectory.dir("run/s2c/$name")
+            val port = providers.gradleProperty("s2cPort").get().toInt()
+            require(port in 1024..65535)
+            for (role in listOf("Server", "ViewerA", "ViewerB")) {
+                create("s2c$role") {
+                    if (role == "Server") {
+                        server()
+                        programArgument("--nogui")
+                    } else {
+                        client()
+                        programArguments.addAll("--username", role, "--quickPlayMultiplayer", "127.0.0.1:$port")
+                    }
+                    gameDirectory.set(base.dir(role))
+                    loadedMods.set(setOf(flywheel, viewerMod))
+                    systemProperty("flywheel.s2c.dir", base.asFile.absolutePath)
+                }
+            }
         }
         create("clientShaders") {
             client()
@@ -233,6 +259,7 @@ dependencies {
     "testModImplementation"(files(api.output, main.output))
     "testModelModImplementation"(files(api.output, lib.output))
     "s0Implementation"(files(api.output, lib.output, backend.output))
+    "s2cImplementation"(files(api.output, lib.output, backend.output))
 
     // The NeoForge publication has a boot library and a separate mod JAR.
     "compatRuntimeOnly"(libs.sodium.neoforge.runtime)
