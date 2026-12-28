@@ -97,6 +97,61 @@ class AvatarGeometryTest {
 		reject(Arrays.copyOf(bytes, bytes.length + 1));
 	}
 
+	private static ByteBuffer advanced() {
+		var b = ByteBuffer.allocate(1024).put(fixture(2, 1, true));
+		b.put(3, (byte) '2').put((byte) 7).putInt(0xff80ffff).putInt(0x00112233);
+		b.put((byte) 1).put((byte) 2).put((byte) 'B').put((byte) '1');
+		b.putFloat(0).putFloat(3).putFloat(0).putFloat(12).putFloat(220).putFloat(25).putFloat(1.2f);
+		b.put((byte) 1).put((byte) 2).put((byte) 'B').put((byte) '0').put((byte) 4).putShort((short) 40);
+		b.putFloat(.5f).putFloat(15).putFloat(-10).putFloat(0);
+		return ByteBuffer.wrap(Arrays.copyOf(b.array(), b.position()));
+	}
+
+	@Test
+	void advancedKeepsGeometryAndBudgetsAllThreeTextures() {
+		var old = SkinAsset.decode(fixture(2, 1, true));
+		var model = SkinAsset.decode(advanced().array());
+		assertNull(old.effects());
+		assertEquals(old.avatar(), model.avatar());
+		assertNotEquals(old.digest(), model.digest());
+		var effects = model.effects();
+		assertEquals(0xff80ffff, effects.normal().argb(0, 0));
+		assertEquals(0x00112233, effects.specular().argb(0, 0));
+		assertEquals("B1", effects.springs().getFirst().bone());
+		assertEquals(AvatarEffects.Trigger.PREVIEW, effects.motions().getFirst().trigger());
+		assertThrows(UnsupportedOperationException.class, () -> effects.motions().clear());
+		assertEquals(model.encodedSize() + 12, SkinResidency.payload(model.palette(), null, model));
+		long bytes = model.encodedSize() + 24 + SkinResidency.BINDING_BYTES;
+		assertTrue(new SkinResidency<>(bytes).reserve("a", "ysm:avatar", model.palette(), null, model));
+		assertFalse(new SkinResidency<>(bytes - 1).reserve("a", "ysm:avatar", model.palette(), null, model));
+	}
+
+	@Test
+	void rejectsMalformedEffectsBeforeDispatch() {
+		int offset = fixture(2, 1, true).length;
+		int spring = offset + 9, motion = spring + 32;
+		byte[] all = advanced().array();
+		for (int n = offset; n < all.length; n++) reject(Arrays.copyOf(all, n));
+		reject(Arrays.copyOf(all, all.length + 1));
+		for (int field : new int[]{0, 8, 255}) reject(advanced().put(offset, (byte) field).array());
+		for (int track : new int[]{spring, motion}) {
+			for (int size : new int[]{0, 33}) reject(advanced().put(track, (byte) size).array());
+			reject(advanced().put(track + 3, (byte) '9').array());
+			int end = track == spring ? motion : all.length;
+			reject(ByteBuffer.allocate(all.length + end - track - 1).put(all, 0, end).put(track, (byte) 2)
+					.put(all, track + 1, end - track - 1).put(all, end, all.length - end).array());
+		}
+		reject(ByteBuffer.allocate(all.length + 1).put(all, 0, spring + 1).put((byte) 3)
+				.put("Arm".getBytes(StandardCharsets.US_ASCII)).put(all, spring + 4, all.length - spring - 4).array());
+		reject(advanced().putFloat(spring + 8, 2).array());
+		reject(advanced().putFloat(spring + 16, 81).array());
+		reject(advanced().putFloat(spring + 20, Float.NaN).array());
+		reject(advanced().put(motion + 4, (byte) 5).array());
+		for (int ticks : new int[]{1, 1201}) reject(advanced().putShort(motion + 5, (short) ticks).array());
+		reject(advanced().putFloat(motion + 7, 1f).array());
+		reject(advanced().putFloat(motion + 11, 46f).array());
+	}
+
 	private static ByteBuffer edit() {
 		return ByteBuffer.wrap(fixture(2, 1, true));
 	}

@@ -8,7 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
-/** Bounded FWY1 replacement for the recipient's own avatar. Use SkinUpdate with a newer revision to revoke. */
+/** Bounded FWY1/FWY2 replacement for the recipient's own avatar. Use SkinUpdate with a newer revision to revoke. */
 public record SkinAvatarUpdate(Identifier adapter, Identifier target, long revision, SkinAsset asset)
 		implements CustomPacketPayload {
 	public static final Identifier ADAPTER = Identifier.parse(AvatarTarget.ADAPTER);
@@ -30,7 +30,7 @@ public record SkinAvatarUpdate(Identifier adapter, Identifier target, long revis
 	}
 
 	public boolean sendTo(ServerPlayer recipient) {
-		if (!NetworkRegistry.hasChannel(recipient.connection, TYPE.id())) return false;
+		if (!SkinAvatarEffectsReady.supports(recipient, asset) || !NetworkRegistry.hasChannel(recipient.connection, TYPE.id())) return false;
 		PacketDistributor.sendToPlayer(recipient, this);
 		return true;
 	}

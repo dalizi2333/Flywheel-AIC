@@ -4,11 +4,12 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.regex.Pattern;
 
 /**
- * FWY1, big endian. After the u16 texture dimensions and packed ARGB8 pixels come two
+ * FWY1 and FWY2, big endian. After the u16 texture dimensions and packed ARGB8 pixels come two
  * f32 scales and two skeletons (body, arms). Each starts with a u16 bone count.
  * Bones are parent-first: u8 name length, ASCII name, u16 parent (one-based, zero root),
  * f32x3 pivot, u16 cube count. Cubes contain f32x3 origin and size, a u8 face mask,
@@ -22,19 +23,31 @@ final class AvatarGeometry {
 	private final SkinPixels texture;
 	private int bones, cubes, quads;
 	private StringBuilder json;
+	private HashMap<String, float[]> pivots;
 
 	AvatarGeometry(byte[] bytes, int offset, SkinPixels texture) {
 		this.in = new DataInputStream(new ByteArrayInputStream(bytes, offset, bytes.length - offset));
 		this.texture = texture;
 	}
 
-	// The validation pass uses the exact same grammar without allocating generated JSON.
-	SkinAsset.Avatar read(boolean expand) throws IOException {
+	AvatarEffects validate(boolean advanced) throws IOException {
+		if (advanced) pivots = new HashMap<>();
+		read(false);
+		var effects = advanced ? AvatarEffects.read(in, texture, pivots) : null;
+		if (in.available() != 0) throw new IllegalArgumentException("Trailing avatar bytes");
+		return effects;
+	}
+
+	SkinAsset.Avatar expand() throws IOException {
+		return read(true);
+	}
+
+	// Expansion only runs against previously validated immutable bytes. Never decode textures again.
+	private SkinAsset.Avatar read(boolean expand) throws IOException {
 		if (expand) json = new StringBuilder();
 		float width = scalar(.25f, 4), height = scalar(.25f, 4);
 		String body = skeleton("main");
 		String arm = skeleton("arm");
-		if (in.available() != 0) throw new IllegalArgumentException("Trailing avatar bytes");
 		return expand ? new SkinAsset.Avatar(body, arm, width, height) : null;
 	}
 
@@ -69,7 +82,8 @@ final class AvatarGeometry {
 				if (parent != 0) json.append(",\"parent\":\"").append(names[parent]).append('"');
 				json.append(",\"pivot\":");
 			}
-			vector(-128, 128);
+			var pivot = vector(-128, 128);
+			if (pivots != null && "main".equals(id)) pivots.put(names[i], pivot);
 			int size = in.readUnsignedShort();
 			cubes += size;
 			if (cubes > 680) throw new IllegalArgumentException("Too many avatar cubes");

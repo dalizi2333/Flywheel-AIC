@@ -40,7 +40,11 @@ final class SkinResidency<K> {
 	}
 
 	static int payload(SkinPixels base, SkinPixels icon, SkinAsset model) {
-		return pixels(base) + pixels(icon) + (model == null ? 0 : model.encodedSize());
+		return pixels(base) + pixels(icon) + (model == null ? 0 : model.encodedSize() + extraTextures(model));
+	}
+
+	private static int extraTextures(SkinAsset model) {
+		return model.effects() == null ? 0 : model.effects().textureBytes();
 	}
 
 	/** Resolve a reference against queued and installed models, excluding grants already withdrawn. */
@@ -69,7 +73,8 @@ final class SkinResidency<K> {
 	}
 
 	private static Resource resource(ModelKey key, SkinPixels base, SkinPixels icon, SkinAsset model) {
-		return new Resource(key, model, payload(base, icon, model) + pixels(base) + pixels(icon));
+		return new Resource(key, model, payload(base, icon, model) + pixels(base) + pixels(icon)
+				+ (model == null ? 0 : extraTextures(model)));
 	}
 
 	boolean contains(K key) {

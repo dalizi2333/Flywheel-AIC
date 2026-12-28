@@ -16,6 +16,10 @@ public interface Renderer {
 	/** Independent pose and simulation history. One update can feed multiple draw passes. */
 	interface Instance extends AutoCloseable {
 		void update(ByteBuffer locals, float seconds, boolean reset);
+		/** The animation host supplies the evaluated active flag. A bind pose invalidates spring history. */
+		default void update(ByteBuffer locals, float seconds, boolean reset, boolean physicsActive) {
+			update(locals, seconds, reset || !physicsActive);
+		}
 		void draw(float[] viewProjection);
 		/** Draw a static prop using a previously updated parent's palette, without a CPU readback. */
 		void drawAttached(Model prop, int bone, float[] socket, float[] viewProjection);

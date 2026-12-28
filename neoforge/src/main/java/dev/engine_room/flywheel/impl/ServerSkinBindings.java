@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 import com.mojang.logging.LogUtils;
 import org.jetbrains.annotations.Nullable;
 
+import dev.engine_room.flywheel.api.skin.SkinAvatarEffectsReady;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
@@ -57,6 +58,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 		long sentRevision;
 		long retryAfter;
 		String failedDigest;
+		String unsupportedDigest;
 		int failures;
 		final SkinReferences.Binding model;
 
@@ -176,7 +178,11 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 			var state = sessions.get(id);
 			if (state == null) continue;
 			snapshot.put(id, new Lookup(state, state.sentRevision));
-			installed.put(id, state.backingOff(System.nanoTime()) ? state.failedDigest : state.model.digest());
+			// Still poll grants and revisions, but avoid loading the same unsupported blob each page.
+			if (state.unsupportedDigest != null && SkinAvatarEffectsReady.receivedFrom(state.viewer))
+				state.unsupportedDigest = null;
+			installed.put(id, state.unsupportedDigest != null ? state.unsupportedDigest :
+					state.backingOff(System.nanoTime()) ? state.failedDigest : state.model.digest());
 		}
 		if (snapshot.isEmpty()) return false;
 
@@ -201,6 +207,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 						!state.current(server.getPlayerList().getPlayer(id.subject()))) continue;
 				state.sourceRevision = row.revision();
 				state.renewed = now;
+				if (!Objects.equals(state.unsupportedDigest, row.digest())) state.unsupportedDigest = null;
 				if (state.failedDigest != null && (!state.failedDigest.equals(row.digest()) ||
 						(!state.model.digest().isEmpty() && now - state.retryAfter > LEASE))) state.resetFailures();
 				if (state.backingOff(now) || Objects.equals(state.model.digest(), Objects.requireNonNullElse(row.digest(), ""))) continue;
@@ -217,6 +224,11 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 		if (!state.current(player) || !state.connection.isAcceptingMessages() || sessions.get(id) != state ||
 				(state.backingOff(System.nanoTime()) && state.failedDigest.equals(row.digest()))) return;
 		// The item may have changed hands or the player may have moved while SQL was in flight.
+		if (row.asset() != null && avatars != null && !SkinAvatarEffectsReady.supports(player, row.asset())) {
+			clear(player, state);
+			state.unsupportedDigest = row.digest();
+			return;
+		}
 		if (row.asset() == null || row.asset().isAvatar() != (avatars != null) || System.nanoTime() - state.renewed > LEASE ||
 				(avatars != null && !avatars.visible(player, state.source, state.target)) ||
 				(instances != null && !instances.visible(player, state.source, state.target))) {

@@ -94,6 +94,10 @@ vec3 constrainTip(vec3 offset, vec3 axis, vec2 cone) {
     return axis * cone.x + tangent * (cone.y * inversesqrt(t2));
 }
 
+#ifdef CONSTRAINED
+// OPTIONAL_CONSTRAINTS
+#endif
+
 mat4 applySpring(int id, mat4 pose, vec3 pivot, vec4 tipCone, vec3 spring, vec4 motion, bool reset) {
 #ifdef SCALED
     // Measure the actual transformed link, including all ancestor scales and shear.
@@ -136,6 +140,11 @@ mat4 applySpring(int id, mat4 pose, vec3 pivot, vec4 tipCone, vec3 spring, vec4 
 #endif
         vec3 start = prev.anchor.xyz - motion.xyz;
         vec3 pos = prev.tip.xyz - motion.xyz;
+#ifdef CONSTRAINED
+        vec3 follow = (anchor - start) * clamp(rules[id].material.x, 0.0, 1.0);
+        start += follow;
+        pos += follow;
+#endif
         vec3 velocity = prev.velocity.xyz;
         int steps = clamp(int(ceil(motion.w * 120.0)), 1, 8);
         float h = max(motion.w / float(steps), 1e-5);
@@ -266,7 +275,20 @@ void main() {
         depth = int(bones[id].springDepth.w);
         relative = localTransform(index, pivot, suppressed);
     }
+#ifdef CONSTRAINED
+    // Animated body volumes are independent of bone index and dynamic depth ordering.
     for (int level = 0; level < config.y; ++level) {
+        if (level == depth) poses[id] = parent < 0 ? relative : poses[parent] * relative;
+        barrier();
+    }
+    if (id < config.x) initContacts(id, pivot);
+    barrier();
+#endif
+    for (int level = 0; level < config.y; ++level) {
+#ifdef CONSTRAINED
+        mat4 animated = mat4(1);
+        bool dynamicBone = false;
+#endif
         if (level == depth) {
             mat4 pose = relative;
             if (parent >= 0) pose = poses[parent] * relative;
@@ -274,11 +296,29 @@ void main() {
             if (parent >= 0 && hideChildren[parent] != 0) suppressed = true;
 #endif
             poses[id] = finishPose(id, index, pose, pivot, motion, reset, suppressed, normal);
+#ifdef CONSTRAINED
+            animated = pose;
+            dynamicBone = !reset && !suppressed && bones[id].tipCone.w > 0.0;
+            tips[id] = (poses[id] * vec4(pivot + bones[id].tipCone.xyz, 1)).xyz;
+#endif
 #ifdef SCALED
             hideChildren[id] = (suppressed || locals[index].scaleHide.w != 0.0) ? 1 : 0;
 #endif
         }
         barrier();
+#ifdef CONSTRAINED
+        // Jacobi reads are separated from writes even for links within the same depth.
+        for (int iteration = 0; iteration < 4; ++iteration) {
+            vec3 next = vec3(0);
+            if (dynamicBone) {
+                poses[id] = projectConstraints(id, animated, pivot, motion.w, next);
+                normal = transpose(inverse(mat3(poses[id])));
+            }
+            barrier();
+            if (dynamicBone) tips[id] = next;
+            barrier();
+        }
+#endif
     }
     if (id < config.x) {
 #ifdef COMPACT

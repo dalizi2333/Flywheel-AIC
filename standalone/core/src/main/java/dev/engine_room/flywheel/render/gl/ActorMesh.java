@@ -135,6 +135,7 @@ public final class ActorMesh implements Renderer.Model {
 	}
 	private final int count;
 	private final ByteBuffer skeleton;
+	private final ByteBuffer constraints;
 	private int active;
 
 	public ActorMesh(ModelData data) {
@@ -165,6 +166,8 @@ public final class ActorMesh implements Renderer.Model {
 		count = triangles.remaining() / ModelData.VERTEX_BYTES;
 		skeleton = ByteBuffer.allocateDirect(data.skeleton().remaining()).order(ByteOrder.nativeOrder());
 		skeleton.put(data.skeleton().duplicate()).flip();
+		constraints = data.constraints() == null ? null : ByteBuffer.allocateDirect(data.constraints().remaining())
+				.order(ByteOrder.nativeOrder()).put(data.constraints().duplicate()).flip();
 		try {
 			if (shared == null) program = link(path, FRAGMENT);
 			vao = glGenVertexArrays();
@@ -262,14 +265,22 @@ public final class ActorMesh implements Renderer.Model {
 
 		private Actor(boolean scaled) {
 			this.scaled = scaled;
-			pose = path == Palette.STORAGE ? GpuPose.storage(skeleton, scaled)
+			pose = constraints != null ? GpuPose.constrained(skeleton, constraints, scaled, path == Palette.STORAGE)
+					: path == Palette.STORAGE ? GpuPose.storage(skeleton, scaled)
 					: scaled ? GpuPose.scaled(skeleton, 1) : new GpuPose(skeleton);
 		}
 		private int palette;
 
 		@Override
 		public void update(ByteBuffer locals, float seconds, boolean reset) {
-			palette = pose.solve(locals, seconds, 0, 0, 0, reset);
+			update(locals, seconds, reset, true);
+		}
+
+		@Override
+		public void update(ByteBuffer locals, float seconds, boolean reset, boolean physicsActive) {
+			if (palette == -1) throw new IllegalStateException("Actor is closed");
+			palette = constraints == null ? pose.solve(locals, seconds, 0, 0, 0, reset || !physicsActive)
+					: pose.solveConstrained(locals, seconds, 0, 0, 0, 0, reset, physicsActive, true);
 		}
 
 		@Override

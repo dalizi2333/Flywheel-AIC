@@ -12,7 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
-/** One authorized viewer's FWY1 replacement for a tracked player. Only the player UUID is sent as target. */
+/** One authorized viewer's FWY1/FWY2 replacement for a tracked player. Only the player UUID is sent as target. */
 public record SkinRemoteAvatarUpdate(Identifier adapter, Identifier target, long revision, SkinAsset asset)
 		implements CustomPacketPayload {
 	public static final Type<SkinRemoteAvatarUpdate> TYPE = new Type<>(Identifier.fromNamespaceAndPath("flywheel", "skin_remote_avatar_v1"));
@@ -40,7 +40,8 @@ public record SkinRemoteAvatarUpdate(Identifier adapter, Identifier target, long
 	}
 
 	public boolean sendTo(ServerPlayer recipient) {
-		if (recipient.getUUID().equals(player(target)) || !NetworkRegistry.hasChannel(recipient.connection, TYPE.id())) return false;
+		if (recipient.getUUID().equals(player(target)) || !SkinAvatarEffectsReady.supports(recipient, asset)
+				|| !NetworkRegistry.hasChannel(recipient.connection, TYPE.id())) return false;
 		PacketDistributor.sendToPlayer(recipient, this);
 		return true;
 	}

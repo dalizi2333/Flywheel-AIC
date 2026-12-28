@@ -53,7 +53,7 @@ Linux 下 classpath 分隔符改为 `:`。源码中的管理工具在 `tools/ass
 
 ### 准备与授权
 
-用有权使用的本地 YSM 目录作为输入。[打包器](../tools/asset-service/PackAvatar.java)读取 `ysm.json` 的宽高、`files.player.model.main`、`arm` 与 `files.player.texture[0].uv`。路径必须在模型目录内。仅打包 Bedrock 1.12.0 单几何、父骨在前、逐面整数 UV 的立方体子集，含可选方块旋转。身体和手臂共用一张 ARGB8 底图。压缩封装的 .ysm、任意网格、动画脚本、物理配置和 PBR 附图不在此格式内。
+用有权使用的本地 YSM 目录作为输入。[打包器](../tools/asset-service/PackAvatar.java)读取 `ysm.json` 的宽高、`files.player.model.main`、`arm` 与 `files.player.texture[0].uv`。路径必须在模型目录内。仅打包 Bedrock 1.12.0 单几何、父骨在前、逐面整数 UV 的立方体子集，含可选方块旋转。身体和手臂共用一张 ARGB8 底图。默认输出 FWY1，忽略附图、物理和动作。两版均不传封装的 .ysm、任意网格、脚本、Molang、控制器或原始配置文件。
 
 在仓库根目录使用 JDK 25。先在管理终端设好上表数据库变量和 `FW_REALM`，准备本地 Gson 2.13.2 和 JDBC 文件。Gson 只用于离线打包。游戏服和管理终端应使用相同的适配器、目标和服组。
 
@@ -71,6 +71,31 @@ java -cp $admin tools/asset-service/Manage.java equip $id 0 build/fixture/mare-i
 # 观察角色后按实际版本撤权
 java -cp $admin tools/asset-service/Manage.java revoke $id 1
 ```
+
+### 选择 FWY2 材质和动作
+
+在打包命令最后增加 `--advanced`。至少提供下列一组数据，整个文件仍须在 5,125 至 180,224 字节内。打包器用客户端解码器复核成品后才写文件。使用同一套 `Manage.java`、`ysm:avatar` 及摘要授权，切换版本或修改任一通道后须按新摘要授权。
+
+- `files.player.texture[0]` 的 `normal` 和 `specular` 必须成对，尺寸与 `uv` 完全相同。附图按线性数据使用，保留 alpha。接收队列和驻留预算均计入两张附图。
+- 模型根目录的 `flywheel.physics.json` 可提供 1 至 32 个视觉弹簧。`tip` 为 Bedrock 绝对像素坐标，不能和枢轴重合。`limit` 为 0.01 至 80 度。刚度上限 10000，阻尼和重力上限 1000。离线打包不转换 `files.player.physics` 的本地关节和碰撞体，遇到该字段会拒绝高级打包。
+- 根目录的 `flywheel.motion.json` 可提供 1 至 32 条加法正弦轨道。`trigger` 可取 ALWAYS、IDLE、WALK、CROUCH、PREVIEW。周期为 2 至 1200 tick，相位为 [0,1) 个周期，局部 XYZ 振幅各至多 45 度。两类轨道都必须指向身体骨骼，同类内骨名不可重复。以下分别为两个文件的示例。
+
+```json
+{"version":1,"springs":[{"bone":"Tail","tip":[-0.55,11.2,4.88],"limit":12,"stiffness":220,"drag":25,"gravity":1.2}]}
+```
+
+```json
+{"version":1,"motions":[
+  {"bone":"RightEar","trigger":"IDLE","period_ticks":40,"phase":0,"degrees":[12,0,0]},
+  {"bone":"LeftEar","trigger":"PREVIEW","period_ticks":40,"phase":0,"degrees":[0,0,20]}
+]}
+```
+
+FWY2 沿用 FWY1 的几何段，将魔数末字节改为 ASCII 2。手臂段后是一个标志字节。按位 1、2、4 依次追加两幅同尺寸 ARGB8 像素、弹簧和动作。轨道数和 ASCII 骨名长度各占一字节，弹簧跟 7 个大端 float32，动作跟一字节触发编号、两字节周期、相位和 XYZ 共 4 个 float32。未知位、尾随数据、非有限参数和不合法的骨名均拒收。
+
+共享数据库须先升级所有读取资产的服务端，再发布 FWY2。旧版服务端无法解码新版记录。配套的 YSM 接收器会额外声明当前连接能处理 FWY2。内置服务只向声明过能力且通过原有授权、跟踪检查的观察者发送高级角色。旧连接遇到 FWY2 时清除旧绑定，显示宿主外观。服务端不会自动剥离材质生成另一个未授权摘要。自定义宿主直接调用发送接口也会检查能力，授权和跟踪仍由宿主负责。
+
+本机以同一套 128×64、68 个方块、348 个面的马娘源文件对照。FWY1 为 38,753 字节，FWY2 带三节尾巴、两条耳朵轨道和双附图，共 104,452 字节。隐藏 GL 窗口通过材质像素、预览触发和姿态回读。联机复测仍须覆盖只有 FWY1 的客户端、拒收、撤权、重连和实际选择器画面。
 
 ### 传输与资源释放
 
@@ -289,6 +314,8 @@ YSM 只允许同一实体上仍在显示的指定版本继续绘制，限于空�
 三份被取代的后台结果均完成释放，渲染线程没有取用或上传它们。A 重连前的 5 份安装已全部关闭，重连后首个模型是离线期间改绑的机器人。B 始终复用同一次安装。三端均无模型引用包。上述字节数只计模型本体，排除协议开销。42 份阶段回执、48 次双模型目录检查、3 份客户端 JFR 写入审计均通过。检查限于本机标准客户端、被扫描目录及 JFR 记录的写入。
 
 ## 同款枪的逐实例授权
+
+[跨服交接验证](item-handoff.md)覆盖两次独立进程的物品读写、服组隔离和 PostgreSQL 只读查询。云托管与本地部署使用相同的 JDBC 查询。关闭 `FW_PG_INIT` 后，游戏服账号只需连接、访问所在 schema 及读取三张表。建表、发放、授权、撤权交给独立管理账号。远端还需核实实际端点、证书、网络和连接限制。本机结果只覆盖回环 PostgreSQL。
 
 游戏服设置 `FW_ADAPTER=tacz:display`、`FW_TARGET=fwprobe:gear` 和 `FW_ITEM_INSTANCES=true`。接入模组只在服务端首次发放单件、不可堆叠的枪时写标记，换槽、丢弃、拾取和重连时沿用同一个 ID。
 

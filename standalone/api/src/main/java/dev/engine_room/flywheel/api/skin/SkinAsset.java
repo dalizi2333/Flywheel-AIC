@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Bounded immutable FWS1 display mesh or FWY1 avatar. Neither format accepts executable
+ * Bounded immutable FWS1 display mesh or FWY1/FWY2 avatar. No format accepts executable
  * data, external paths, custom shaders or arbitrary JSON.
  */
 public final class SkinAsset {
@@ -23,6 +23,7 @@ public final class SkinAsset {
 	private final SkinPixels palette;
 	private final SkinPixels icon;
 	private final int avatarOffset;
+	private final AvatarEffects effects;
 	private final Map<String, Part> parts = new LinkedHashMap<>();
 	private int vertices;
 
@@ -57,14 +58,15 @@ public final class SkinAsset {
 		if (expectedDigest != null && !digest.equals(expectedDigest)) throw new IllegalArgumentException("Skin digest mismatch");
 		var in = new DataInputStream(new ByteArrayInputStream(source));
 		int magic = in.readInt();
-		if (magic == 0x46575931) {
+		if (magic == 0x46575931 || magic == 0x46575932) {
 			palette = pixels(in, in.readUnsignedShort(), in.readUnsignedShort());
 			icon = null;
 			avatarOffset = bytes.length - in.available();
-			new AvatarGeometry(bytes, avatarOffset, palette).read(false);
+			effects = new AvatarGeometry(bytes, avatarOffset, palette).validate(magic == 0x46575932);
 			return;
 		}
-		if (magic != 0x46575331) throw new IllegalArgumentException("Expected FWS1 or FWY1");
+		if (magic != 0x46575331) throw new IllegalArgumentException("Expected FWS1, FWY1 or FWY2");
+		effects = null;
 		avatarOffset = 0;
 		palette = pixels(in, 16, 16);
 		icon = pixels(in, 32, 32);
@@ -91,7 +93,7 @@ public final class SkinAsset {
 		if (in.available() != 0) throw new IllegalArgumentException("Trailing bytes in skin");
 	}
 
-	private static SkinPixels pixels(DataInputStream in, int width, int height) throws IOException {
+	static SkinPixels pixels(DataInputStream in, int width, int height) throws IOException {
 		int count = SkinPixels.pixelCount(width, height);
 		if (in.available() < count * 4) throw new IllegalArgumentException("Truncated skin pixels");
 		int[] values = new int[count];
@@ -103,11 +105,14 @@ public final class SkinAsset {
 
 	public boolean isAvatar() { return avatarOffset != 0; }
 
+	/** Only FWY2 carries typed effects. Legacy avatars and rigid items return null. */
+	public AvatarEffects effects() { return effects; }
+
 	/** Expand on the model worker. The connection cache retains only the validated binary and pixels. */
 	public Avatar avatar() {
 		if (!isAvatar()) return null;
 		try {
-			return new AvatarGeometry(bytes, avatarOffset, palette).read(true);
+			return new AvatarGeometry(bytes, avatarOffset, palette).expand();
 		} catch (IOException impossible) {
 			throw new AssertionError("Validated avatar was truncated", impossible);
 		}

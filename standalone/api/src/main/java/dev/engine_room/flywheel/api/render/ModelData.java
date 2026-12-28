@@ -11,8 +11,9 @@ import java.nio.ByteOrder;
  * See docs/pose-compute.md.
  */
 public record ModelData(ByteBuffer skeleton, ByteBuffer triangles, int width, int height, ByteBuffer rgba,
-		ByteBuffer normal, ByteBuffer specular) {
+		ByteBuffer normal, ByteBuffer specular, ByteBuffer constraints) {
 	public static final int BONE_BYTES = 48;
+	public static final int CONSTRAINT_BYTES = 160;
 	public static final int VERTEX_BYTES = 36;
 	public static final int LOCAL_BYTES = 48;
 	public static final int MAX_BONES = 1 << 16;
@@ -21,10 +22,18 @@ public record ModelData(ByteBuffer skeleton, ByteBuffer triangles, int width, in
 		this(skeleton, triangles, width, height, rgba, null, null);
 	}
 
+	public ModelData(ByteBuffer skeleton, ByteBuffer triangles, int width, int height, ByteBuffer rgba,
+			ByteBuffer normal, ByteBuffer specular) {
+		this(skeleton, triangles, width, height, rgba, normal, specular, null);
+	}
+
 	public ModelData {
 		if (!nativeBuffer(skeleton) || !skeleton.hasRemaining() || skeleton.remaining() % BONE_BYTES != 0
 				|| skeleton.remaining() / BONE_BYTES > MAX_BONES)
 			throw new IllegalArgumentException("Invalid skeleton");
+		if (constraints != null && (!nativeBuffer(constraints)
+				|| constraints.remaining() != skeleton.remaining() / BONE_BYTES * CONSTRAINT_BYTES))
+			throw new IllegalArgumentException("Expected one visual constraint record per bone");
 		if (!nativeBuffer(triangles) || !triangles.hasRemaining() || triangles.remaining() % (3 * VERTEX_BYTES) != 0)
 			throw new IllegalArgumentException("Invalid triangle data");
 		if (!rgba.isDirect() || width <= 0 || height <= 0 || rgba.remaining() != 4L * width * height)

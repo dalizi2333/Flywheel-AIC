@@ -22,6 +22,8 @@ public final class GpuPose implements AutoCloseable {
 	public static final int MAX_INSTANCES = 128;
 	public static final int STEP_STRIDE = 32;
 	public static final int SKELETON_STRIDE = 48;
+	/** Optional local visual constraints, ten vec4 slots per bone. See docs/pose-compute.md. */
+	public static final int CONSTRAINT_STRIDE = 160;
 	public static final int LOCAL_STRIDE = 48;
 	public static final int SCALED_LOCAL_STRIDE = 64;
 	public static final int PALETTE_STRIDE = 128;
@@ -39,6 +41,7 @@ public final class GpuPose implements AutoCloseable {
 	private final long[] sizes;
 	private int program;
 	private boolean initialized;
+	private final boolean constrained;
 
 	public static boolean supported() {
 		var caps = GL.getCapabilities();
@@ -95,12 +98,26 @@ public final class GpuPose implements AutoCloseable {
 		return new GpuPose(skeleton, instances, scaled, true);
 	}
 
+	/** One compact actor with workgroup-local contact and seam projection. No network input. */
+	public static GpuPose constrained(ByteBuffer skeleton, ByteBuffer constraints, boolean scaled) {
+		return constrained(skeleton, constraints, scaled, true);
+	}
+
+	/** Select compact storage or a padded uniform palette for the draw pass. */
+	public static GpuPose constrained(ByteBuffer skeleton, ByteBuffer constraints, boolean scaled, boolean storage) {
+		return new GpuPose(skeleton, 1, scaled, storage, java.util.Objects.requireNonNull(constraints));
+	}
+
 	/** Byte distance between successive actors in the returned buffer. */
 	public int paletteBytesPerInstance() {
 		return paletteStride;
 	}
 
 	private GpuPose(ByteBuffer skeleton, int instances, boolean scaled, boolean storage) {
+		this(skeleton, instances, scaled, storage, null);
+	}
+
+	private GpuPose(ByteBuffer skeleton, int instances, boolean scaled, boolean storage, ByteBuffer constraints) {
 		if (instances < 1 || instances > MAX_INSTANCES) {
 			throw new IllegalArgumentException("Expected 1..128 pose instances");
 		}
@@ -114,8 +131,14 @@ public final class GpuPose implements AutoCloseable {
 		}
 		levels = validateSkeleton(skeleton, count);
 		boolean wide = count > MAX_BONES;
+		constrained = constraints != null;
+		if (constrained) {
+			if (wide || !validBuffer(constraints, count * CONSTRAINT_STRIDE))
+				throw new IllegalArgumentException("Expected 1..128 native-order constraint records");
+			validateConstraints(constraints, count);
+		}
 		paletteStride = storage ? count * PALETTE_STRIDE : PALETTE_BYTES;
-		buffers = new int[4 + (instances > 1 ? 1 : 0) + (wide ? 1 : 0)];
+		buffers = new int[4 + (instances > 1 ? 1 : 0) + (wide || constrained ? 1 : 0)];
 		previous = new int[buffers.length];
 		offsets = new long[buffers.length];
 		sizes = new long[buffers.length];
@@ -130,12 +153,16 @@ public final class GpuPose implements AutoCloseable {
 		}
 		int old = glGetInteger(GL_SHADER_STORAGE_BUFFER_BINDING);
 		try {
-			program = compileProgram(instances > 1, scaled, storage, wide);
+			program = compileProgram(instances > 1, scaled, storage, wide, constrained);
 			allocate(0, count * SKELETON_STRIDE, GL_STATIC_DRAW);
 			glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0L, skeleton);
 			allocate(1, instances * count * localStride, GL_STREAM_DRAW);
 			allocate(2, instances * count * HISTORY_STRIDE, GL_DYNAMIC_COPY);
 			allocate(3, instances * paletteStride, GL_DYNAMIC_COPY);
+			if (constrained) {
+				allocate(4, constraints.remaining(), GL_STATIC_DRAW);
+				glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0L, constraints);
+			}
 			if (instances > 1) {
 				allocate(4, instances * STEP_STRIDE, GL_STREAM_DRAW);
 			}
@@ -204,6 +231,29 @@ public final class GpuPose implements AutoCloseable {
 		return levels;
 	}
 
+	private static void validateConstraints(ByteBuffer input, int bones) {
+		for (int i = 0; i < bones; i++) {
+			int base = input.position() + i * CONSTRAINT_STRIDE;
+			for (int offset = 0; offset < CONSTRAINT_STRIDE; offset += 4) {
+				if (offset == 32 || offset == 48) {
+					int other = input.getInt(base + offset);
+					if (other < -1 || other >= bones || other == i)
+						throw new IllegalArgumentException("Invalid link neighbor on bone " + i);
+					continue;
+				}
+				float v = input.getFloat(base + offset);
+				if (!Float.isFinite(v) || Math.abs(v) > 1e5f)
+					throw new IllegalArgumentException("Invalid constraint on bone " + i);
+			}
+			for (int offset : new int[]{12, 16, 20, 24, 28, 36, 40, 44, 52, 56, 60, 76, 80, 84, 88, 112, 116, 120, 156})
+				if (input.getFloat(base + offset) < 0)
+					throw new IllegalArgumentException("Negative constraint size or coefficient");
+			for (int offset : new int[]{32, 48})
+				if (input.getFloat(base + offset + 4) > input.getFloat(base + offset + 8))
+					throw new IllegalArgumentException("Inverted link range");
+		}
+	}
+
 	private void allocate(int slot, int bytes, int usage) {
 		buffers[slot] = glGenBuffers();
 		glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffers[slot]);
@@ -232,6 +282,18 @@ public final class GpuPose implements AutoCloseable {
 	 * Pass the change of frame in radians. Paused steps ignore both yaw and displacement.
 	 */
 	public int solve(ByteBuffer locals, float seconds, float moveX, float moveY, float moveZ, float yawRadians, boolean reset) {
+		return solveOne(locals, seconds, moveX, moveY, moveZ, yawRadians, reset, true, true);
+	}
+
+	/** Inactive poses follow animation exactly. Reactivation starts with clean history. */
+	public int solveConstrained(ByteBuffer locals, float seconds, float moveX, float moveY, float moveZ,
+			float yawRadians, boolean reset, boolean active, boolean collisions) {
+		if (!constrained) throw new IllegalStateException("No visual constraints installed");
+		return solveOne(locals, seconds, moveX, moveY, moveZ, yawRadians, reset, active, collisions);
+	}
+
+	private int solveOne(ByteBuffer locals, float seconds, float moveX, float moveY, float moveZ,
+			float yawRadians, boolean reset, boolean active, boolean collisions) {
 		if (program == 0) {
 			throw new IllegalStateException("GPU pose was closed");
 		}
@@ -239,7 +301,9 @@ public final class GpuPose implements AutoCloseable {
 				|| !Float.isFinite(moveX) || !Float.isFinite(moveY) || !Float.isFinite(moveZ) || !Float.isFinite(yawRadians)) {
 			throw new IllegalArgumentException("Invalid local pose or simulation step");
 		}
-		return dispatch(locals, null, seconds, moveX, moveY, moveZ, yawRadians, reset);
+		int buffer = dispatch(locals, null, seconds, moveX, moveY, moveZ, yawRadians, reset || !active, collisions);
+		if (!active) initialized = false;
+		return buffer;
 	}
 
 	/**
@@ -265,11 +329,11 @@ public final class GpuPose implements AutoCloseable {
 				throw new IllegalArgumentException("Invalid batch simulation step");
 			}
 		}
-		return dispatch(locals, steps, 0, 0, 0, 0, 0, false);
+		return dispatch(locals, steps, 0, 0, 0, 0, 0, false, false);
 	}
 
 	private int dispatch(ByteBuffer locals, ByteBuffer steps, float seconds, float moveX, float moveY, float moveZ,
-			float yawRadians, boolean reset) {
+			float yawRadians, boolean reset, boolean collisions) {
 		int oldProgram = glGetInteger(GL_CURRENT_PROGRAM);
 		int old = glGetInteger(GL_SHADER_STORAGE_BUFFER_BINDING);
 		for (int i = 0; i < buffers.length; i++) {
@@ -291,6 +355,7 @@ public final class GpuPose implements AutoCloseable {
 			}
 			glUseProgram(program);
 			glUniform3i(0, count, levels, reset || !initialized ? 1 : 0);
+			if (constrained) glUniform1i(3, collisions ? 1 : 0);
 			if (steps == null) {
 				glUniform4f(1, moveX, moveY, moveZ, seconds);
 				glUniform1f(2, yawRadians);
@@ -313,13 +378,19 @@ public final class GpuPose implements AutoCloseable {
 		}
 	}
 
-	private static int compileProgram(boolean batch, boolean scaled, boolean storage, boolean wide) {
+	private static int compileProgram(boolean batch, boolean scaled, boolean storage, boolean wide, boolean constrained) {
 		String source;
 		try (var in = GpuPose.class.getResourceAsStream("/assets/flywheel/pose/solve.comp")) {
 			if (in == null) {
 				throw new IllegalStateException("Missing GPU pose shader");
 			}
 			source = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+			if (constrained) {
+				try (var extra = GpuPose.class.getResourceAsStream("/assets/flywheel/pose/constraints.glsl")) {
+					if (extra == null) throw new IllegalStateException("Missing GPU constraints shader");
+					source = source.replace("// OPTIONAL_CONSTRAINTS", new String(extra.readAllBytes(), StandardCharsets.UTF_8));
+				}
+			}
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot load GPU pose shader", e);
 		}
@@ -332,11 +403,11 @@ public final class GpuPose implements AutoCloseable {
 					#extension GL_ARB_explicit_uniform_location : require
 					""");
 		}
-		if (batch || scaled || storage) {
+		if (batch || scaled || storage || constrained) {
 			int header = source.indexOf('\n') + 1;
 			source = source.substring(0, header) + (batch ? "#define BATCHED\n" : "")
 					+ (scaled ? "#define SCALED\n" : "") + (storage ? "#define COMPACT\n" : "")
-					+ (wide ? "#define WIDE\n" : "") + source.substring(header);
+					+ (wide ? "#define WIDE\n" : "") + (constrained ? "#define CONSTRAINED\n" : "") + source.substring(header);
 		}
 		int shader = glCreateShader(GL_COMPUTE_SHADER);
 		int result = 0;

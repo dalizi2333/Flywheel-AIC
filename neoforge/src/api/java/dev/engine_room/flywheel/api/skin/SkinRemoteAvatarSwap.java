@@ -28,6 +28,7 @@ public record SkinRemoteAvatarSwap(long previousRevision, SkinRemoteAvatarUpdate
 
 	public boolean sendTo(ServerPlayer recipient) {
 		if (recipient.getUUID().equals(SkinRemoteAvatarUpdate.player(next.target()))
+				|| !SkinAvatarEffectsReady.supports(recipient, next.asset())
 				|| !NetworkRegistry.hasChannel(recipient.connection, TYPE.id())) return false;
 		PacketDistributor.sendToPlayer(recipient, this);
 		return true;

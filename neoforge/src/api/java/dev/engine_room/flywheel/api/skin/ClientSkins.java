@@ -30,6 +30,9 @@ public final class ClientSkins {
 
 	/** Opt in to the full FWY1 transport independently of material-only adapters. */
 	public interface AvatarReceiver extends Receiver {
+		/** Opt in only if the renderer can consume FWY2 texture, spring and motion data. */
+		default boolean supportsEffects() { return false; }
+
 		@Override
 		void replaceModel(SkinUpdate update, SkinAsset asset);
 	}
@@ -130,6 +133,9 @@ public final class ClientSkins {
 		});
 		bus.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> {
 			var listener = Minecraft.getInstance().getConnection();
+			if (listener != null && RECEIVERS.get(SkinAvatarUpdate.ADAPTER) instanceof AvatarReceiver avatar
+					&& avatar.supportsEffects() && NetworkRegistry.hasChannel(listener, SkinAvatarEffectsReady.TYPE.id()))
+				listener.send(SkinAvatarEffectsReady.INSTANCE);
 			if (listener != null && RECEIVERS.get(SkinAvatarUpdate.ADAPTER) instanceof AvatarReceiver &&
 					NetworkRegistry.hasChannel(listener, SkinAvatarReady.TYPE.id())) listener.send(SkinAvatarReady.INSTANCE);
 			if (listener != null && RECEIVERS.get(SkinAvatarUpdate.ADAPTER) instanceof RemoteAvatarReceiver &&
@@ -169,6 +175,11 @@ public final class ClientSkins {
 
 	private static void accept(Connection source, SkinUpdate update, SkinAsset asset, long previousRevision) {
 		if (!current(source, update.adapter())) return;
+		if (asset != null && asset.effects() != null
+				&& !(RECEIVERS.get(update.adapter()) instanceof AvatarReceiver avatar && avatar.supportsEffects())) {
+			withdraw(removal(update), true);
+			return;
+		}
 		if (update.base() == null) {
 			withdraw(update, false);
 			return;

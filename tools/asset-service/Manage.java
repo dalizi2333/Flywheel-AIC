@@ -44,7 +44,7 @@ class Manage {
             var asset = SkinAsset.decode(bytes);
             if (bytes.length < 5125) throw new IllegalArgumentException("Asset below the database minimum of 5125 bytes");
             if (asset.isAvatar() != avatar)
-                throw new IllegalArgumentException("FWY1 requires ysm:avatar, other adapters require FWS1");
+                throw new IllegalArgumentException("FWY1/FWY2 require ysm:avatar, other adapters require FWS1");
             digest = asset.digest();
         }
         try (var db = SkinDatabase.connect()) {

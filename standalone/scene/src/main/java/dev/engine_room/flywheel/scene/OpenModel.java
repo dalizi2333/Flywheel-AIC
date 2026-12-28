@@ -16,6 +16,7 @@ import javax.imageio.stream.MemoryCacheImageInputStream;
 
 import com.elfmcys.ysm.model.BedrockGeometry;
 import com.elfmcys.ysm.model.PlayerAsset;
+import com.elfmcys.ysm.model.VisualConstraints;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.engine_room.flywheel.api.render.ModelData;
@@ -95,8 +96,23 @@ public final class OpenModel {
 		int count = geometry.solidCount() + geometry.translucentCount();
 		var vertices = buffer(count * BedrockGeometry.VERTEX_STRIDE);
 		geometry.write(vertices);
+		ByteBuffer constraints = null;
+		if (asset.fromManifest() && asset.physics() != null) {
+			var physics = asset.physics();
+			if (VisualConstraints.requiresConstraints(physics)) {
+				var rig = VisualConstraints.compile(geometry, physics);
+				if (geometry.nodes().size() > 128)
+					throw new IOException("Visual constraint workgroup currently supports at most 128 bones");
+				skeleton = rig.skeleton();
+				constraints = rig.constraints();
+				System.out.printf("YSM visual approximation: %d dynamic bones, %d links, %d colliders; host controls active%n",
+						rig.dynamicBones(), rig.links(), rig.colliders());
+			} else {
+				System.err.println("YSM: desktop visual constraints unavailable for this chain format; animation only");
+			}
+		}
 		data = new ModelData(skeleton, vertices.flip(), width, height, pixels(image),
-				map(directory, maps, "normal", width, height), map(directory, maps, "specular", width, height));
+				map(directory, maps, "normal", width, height), map(directory, maps, "specular", width, height), constraints);
 		System.out.printf("YSM: %d bones, %d triangles, %dx%d atlas, LabPBR=%s%n",
 				slots.size(), count / 3, width, height, data.hasMaterialMaps());
 	}
