@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 
+import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
@@ -18,6 +19,7 @@ public final class Receipt {
 	private static final Counts EMPTY = new Counts(0, 0, 0, 0, "none", true);
 	private static final ThreadLocal<Integer> readStart = new ThreadLocal<>();
 	private static long fullBytes, referenceBytes;
+	private static volatile long avatarRevision;
 	private static boolean missed;
 	private static final Map<String, Ledger> sent = new HashMap<>();
 	private static final Ledger incoming = new Ledger();
@@ -29,6 +31,7 @@ public final class Receipt {
 
 		void add(CustomPacketPayload payload) {
 			var key = switch (payload) {
+			case SkinAvatarUpdate avatar -> avatar.target();
 			case SkinModelUpdate model -> model.target();
 			case SkinModelReference ref -> ref.target();
 			default -> ((SkinUpdate) payload).target();
@@ -51,6 +54,11 @@ public final class Receipt {
 
 	private record Counts(int models, int references, int clears, long bytes, String digest, boolean valid) {
 		Counts add(CustomPacketPayload payload) {
+			if (payload instanceof SkinAvatarUpdate avatar) {
+				return new Counts(models + 1, references, clears, bytes + avatar.asset().encodedSize(),
+						avatar.asset().digest(), valid && Probe.AVATAR && avatar.asset().isAvatar()
+								&& expected(avatar.adapter().toString(), avatar.target()));
+			}
 			if (payload instanceof SkinModelReference ref) {
 				return new Counts(models, references + 1, clears, bytes, ref.digest(), valid && Probe.REUSE
 						&& expected(ref.adapter().toString(), ref.target()) && Probe.hash(ref.target()).equals(ref.digest()));
@@ -60,7 +68,7 @@ public final class Receipt {
 				try {
 					String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encoded));
 					return new Counts(models + 1, references, clears, bytes + encoded.length, hash,
-							valid && expected(model.adapter().toString(), model.target())
+							valid && !Probe.AVATAR && expected(model.adapter().toString(), model.target())
 									&& (!Probe.BURST || model.revision() == 1)
 									&& (!(Probe.CLUSTER || Probe.MANY) || Probe.hash(model.target()).equals(hash)));
 				} catch (NoSuchAlgorithmException impossible) {
@@ -75,6 +83,7 @@ public final class Receipt {
 		}
 
 		private static boolean expected(String adapter, Identifier target) {
+			if (Probe.AVATAR) return adapter.equals("ysm:avatar") && Probe.TARGET.equals(target);
 			if (Probe.MANY) return adapter.equals("tacz:display") && Probe.KEYS.contains(target);
 			return adapter.equals("tacz:display") && (target.equals(Probe.TARGET) || Probe.CLUSTER && target.equals(Probe.OTHER));
 		}
@@ -109,6 +118,7 @@ public final class Receipt {
 		int size = end - readStart.get();
 		readStart.remove();
 		if (size <= 0) throw new AssertionError("Empty skin payload");
+		if (payload instanceof SkinAvatarUpdate avatar) avatarRevision = avatar.revision();
 		if (payload instanceof SkinModelReference) referenceBytes += size;
 		else fullBytes += size;
 		incoming.add(payload);
@@ -123,6 +133,7 @@ public final class Receipt {
 	}
 
 	public static int models() { return incoming.total.checked().models; }
+	static long avatarRevision() { return avatarRevision; }
 	static int references() { return incoming.total.checked().references; }
 	static boolean missed() { return missed; }
 	public static int clears() { return incoming.total.checked().clears; }

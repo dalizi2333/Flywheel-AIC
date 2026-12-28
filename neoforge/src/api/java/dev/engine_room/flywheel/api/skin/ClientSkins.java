@@ -28,6 +28,12 @@ public final class ClientSkins {
 		void disconnect();
 	}
 
+	/** Opt in to the full FWY1 transport independently of material-only adapters. */
+	public interface AvatarReceiver extends Receiver {
+		@Override
+		void replaceModel(SkinUpdate update, SkinAsset asset);
+	}
+
 	private record Key(Identifier adapter, Identifier target) {}
 	private static final Map<Identifier, Receiver> RECEIVERS = new HashMap<>();
 	private record Delivery(SkinUpdate material, SkinAsset asset) {}
@@ -63,8 +69,12 @@ public final class ClientSkins {
 			});
 			event.register(SkinUpdate.TYPE, (packet, ctx) -> accept(ctx.connection(), packet, null));
 			event.register(SkinModelUpdate.TYPE, (packet, ctx) -> accept(ctx.connection(), packet.material(), packet.asset()));
+			event.register(SkinAvatarUpdate.TYPE, (packet, ctx) -> {
+				if (RECEIVERS.get(packet.adapter()) instanceof AvatarReceiver)
+					accept(ctx.connection(), packet.material(), packet.asset());
+			});
 			event.register(SkinModelReference.TYPE, (packet, ctx) -> {
-				if (!current(ctx.connection(), packet.adapter())) return;
+				if (SkinAvatarUpdate.ADAPTER.equals(packet.adapter()) || !current(ctx.connection(), packet.adapter())) return;
 				var asset = lookup(packet.adapter(), packet.digest());
 				if (asset == null) {
 					withdraw(new SkinUpdate(packet.adapter(), packet.target(), packet.revision(), null, null), true);
@@ -81,6 +91,11 @@ public final class ClientSkins {
 			// Releases cannot be starved by an install backlog or a loading overlay.
 			if (!RELEASES.isEmpty()) RELEASES.entrySet().removeIf(entry -> release(entry.getKey(), entry.getValue()));
 			if (mc.getOverlay() == null) INBOX.drain(2, ClientSkins::publish);
+		});
+		bus.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> {
+			var listener = Minecraft.getInstance().getConnection();
+			if (listener != null && RECEIVERS.get(SkinAvatarUpdate.ADAPTER) instanceof AvatarReceiver &&
+					NetworkRegistry.hasChannel(listener, SkinAvatarReady.TYPE.id())) listener.send(SkinAvatarReady.INSTANCE);
 		});
 		bus.addListener(EventPriority.HIGHEST, ClientPlayerNetworkEvent.LoggingOut.class, event -> {
 			INBOX.clear();
@@ -142,6 +157,19 @@ public final class ClientSkins {
 
 	private static SkinUpdate removal(SkinUpdate update) {
 		return new SkinUpdate(update.adapter(), update.target(), update.revision(), null, null);
+	}
+
+	/**
+	 * Report a failed deferred install on the client thread. The exact asset object and revision must
+	 * still be live. Late worker completions cannot reject a new login or a superseding delivery.
+	 */
+	public static void rejectModel(SkinUpdate update, SkinAsset expected) {
+		var key = new Key(update.adapter(), update.target());
+		if (expected == null || !INBOX.current(key, update.revision()) || !ACTIVE.contains(key)
+				|| ACTIVE.model(key) != expected || RELEASES.containsKey(key)) return;
+		ACTIVE.withdraw(key);
+		RELEASES.put(key, removal(update));
+		reject(update);
 	}
 
 	private static void reject(SkinUpdate update) {

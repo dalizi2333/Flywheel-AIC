@@ -1,15 +1,19 @@
 package dev.engine_room.flywheel.impl;
 
 import java.util.ArrayDeque;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
 
 import com.mojang.logging.LogUtils;
 import org.jetbrains.annotations.Nullable;
 
+import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
@@ -38,6 +42,8 @@ final class ServerSkinBindings {
 	private final Identifier adapter;
 	private final Identifier content;
 	private final ItemSkinViews instances;
+	private final boolean avatars;
+	private final Set<ServerGamePacketListenerImpl> avatarReceivers = Collections.newSetFromMap(new WeakHashMap<>());
 	// A dropped item can return to the same connection after its session entry was discarded.
 	private long wireRevision = 1;
 	private SkinRegistry registry;
@@ -85,7 +91,11 @@ final class ServerSkinBindings {
 	private ServerSkinBindings() {
 		adapter = configuredId("FW_ADAPTER", 128);
 		content = configuredId("FW_TARGET", 192);
-		instances = flag("FW_ITEM_INSTANCES", false)
+		avatars = SkinAvatarUpdate.ADAPTER.equals(adapter);
+		boolean items = flag("FW_ITEM_INSTANCES", false);
+		if (avatars && (items || !SkinAvatarUpdate.TARGET.equals(content)))
+			throw new IllegalArgumentException("ysm:avatar requires FW_TARGET=ysm:active and FW_ITEM_INSTANCES=false");
+		instances = items
 				? new ItemSkinViews(adapter, content, flag("FW_ITEM_OBSERVERS", true)) : null;
 	}
 
@@ -120,6 +130,11 @@ final class ServerSkinBindings {
 		return bridge;
 	}
 
+	// A capability belongs to a connection, never to a UUID. It grants no access by itself.
+	void avatarReady(ServerPlayer player) {
+		if (avatars) avatarReceivers.add(player.connection);
+	}
+
 	// This can only forget the sender's last delivery. Retries must pass the normal database and visibility checks.
 	void rejected(ServerPlayer player, SkinRejection receipt) {
 		if (!adapter.equals(receipt.adapter()) || receipt.revision() < 1) return;
@@ -142,7 +157,8 @@ final class ServerSkinBindings {
 			boolean refill = pending.isEmpty() && !resolving && deliveries.isEmpty();
 			for (var player : server.getPlayerList().getPlayers()) {
 				// Both install and clear must be supported before issuing any lookup.
-				if (!NetworkRegistry.hasChannel(player.connection, SkinModelUpdate.TYPE.id()) ||
+				if (avatars && !avatarReceivers.contains(player.connection)) continue;
+				if (!NetworkRegistry.hasChannel(player.connection, avatars ? SkinAvatarUpdate.TYPE.id() : SkinModelUpdate.TYPE.id()) ||
 						!NetworkRegistry.hasChannel(player.connection, SkinUpdate.TYPE.id())) continue;
 				Map<Identifier, Entity> visible = views == null ? Map.of(content, player) : views.getOrDefault(player, Map.of());
 				for (var entry : visible.entrySet()) {
@@ -215,15 +231,18 @@ final class ServerSkinBindings {
 		if (!state.current(player) || sessions.get(id) != state ||
 				(state.backingOff(System.nanoTime()) && state.failedDigest.equals(row.digest()))) return;
 		// The item may have changed hands while the database page was in flight.
-		if (row.asset() == null || System.nanoTime() - state.renewed > LEASE ||
+		if (row.asset() == null || row.asset().isAvatar() != avatars || System.nanoTime() - state.renewed > LEASE ||
 				(instances != null && !instances.visible(player, state.source, state.target))) {
 			clear(player, state);
 			return;
 		}
 		long revision = ++wireRevision;
-		boolean referenced = state.model.canReference(row.digest()) &&
-				new SkinModelReference(adapter, state.target, revision, row.digest()).sendTo(player);
-		if (referenced || new SkinModelUpdate(adapter, state.target, revision, row.asset()).sendTo(player)) {
+		boolean sent = avatars
+				? new SkinAvatarUpdate(adapter, state.target, revision, row.asset()).sendTo(player)
+				: (state.model.canReference(row.digest()) &&
+						new SkinModelReference(adapter, state.target, revision, row.digest()).sendTo(player))
+						|| new SkinModelUpdate(adapter, state.target, revision, row.asset()).sendTo(player);
+		if (sent) {
 			state.model.sent(row.digest());
 			state.sentRevision = revision;
 			LogUtils.getLogger().debug("Registry applied {} revision {}", state.target, row.revision());
@@ -247,6 +266,7 @@ final class ServerSkinBindings {
 		ticks = 0;
 		if (instances != null) instances.reset();
 		sessions.clear();
+		avatarReceivers.clear();
 		references.clear();
 		pending.clear();
 		deliveries.clear();

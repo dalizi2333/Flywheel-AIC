@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 # Requires Windows System.Drawing. The client's tree is only opened for reading.
-# Test for the specific FWS1 fixture, not filenames, generic magic bytes or unrelated cached mod archives.
+# Test for the specific FWS1 or FWY1 fixture, including decoded images and compressed entries.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Asset,
@@ -34,13 +34,30 @@ public sealed class ClientScan {
     int members;
     public int Files, Entries, Images;
     public long Bytes;
+    public int MeshSample { get; private set; } = Parts;
 
     public ClientScan(byte[] asset, Action<Stream,string> decode) {
-        if (asset.Length < Parts + 129 || asset.Length > 180224 || Encoding.ASCII.GetString(asset,0,4) != "FWS1")
-            throw new InvalidDataException("Expected the server FWS1 fixture");
+        if (asset.Length < Parts + 129 || asset.Length > 180224) throw new InvalidDataException("Unexpected fixture size");
         image = decode;
-        signatures.Add(("FWS1 header and palette", asset.AsSpan(0, 96).ToArray()));
-        signatures.Add(("base64 FWS1", Encoding.ASCII.GetBytes(Convert.ToBase64String(asset,0,72))));
+        string magic = Encoding.ASCII.GetString(asset,0,4);
+        signatures.Add((magic + " header and palette", asset.AsSpan(0, 96).ToArray()));
+        signatures.Add(("base64 " + magic, Encoding.ASCII.GetBytes(Convert.ToBase64String(asset,0,72))));
+        if (magic == "FWY1") {
+            const int geometry = 8 + 4*128*64;
+            if (asset.Length < geometry + 96 || asset[4]!=0 || asset[5]!=128 || asset[6]!=0 || asset[7]!=64)
+                throw new InvalidDataException("Expected the 128x64 Mare-io avatar");
+            Texture(asset,8,128,"palette",64);
+            // Avoid signatures of zero padding, which also matches unrelated archives.
+            for (int i=geometry; i+96<=asset.Length; i+=512) {
+                var sample=asset.AsSpan(i,96).ToArray();
+                if (new HashSet<byte>(sample).Count < 12) continue;
+                signatures.Add(("mesh at " + i, sample));
+                MeshSample=i;
+            }
+            if (MeshSample==Parts) throw new InvalidDataException("No distinctive FWY1 geometry");
+            return;
+        }
+        if (magic != "FWS1") throw new InvalidDataException("Expected the server FWS1 or FWY1 fixture");
         int parts=asset[Parts], cursor=Parts+1;
         if (parts<1 || parts>32) throw new InvalidDataException("Unexpected FWS1 part count");
         for (int i=0;i<parts;i++) {
@@ -75,10 +92,11 @@ public sealed class ClientScan {
         Texture(variant,Icon,32,"variant icon");
     }
 
-    void Texture(byte[] asset,int start,int side,string label) {
+    void Texture(byte[] asset,int start,int side,string label,int height=0) {
         // Pick a single colourful row section. It survives vertical flipping or embedding in an atlas.
+        if (height==0) height=side;
         int best = -1, score = 0;
-        for (int y=0; y<side; y++) for (int x=0; x<=side-16; x++) {
+        for (int y=0; y<height; y++) for (int x=0; x<=side-16; x++) {
             int at = start + 4*(y*side+x);
             var colors = new HashSet<int>();
             for(int i=at; i<at+64; i+=4)
@@ -99,7 +117,7 @@ public sealed class ClientScan {
         var bytes = data.AsSpan(0,count);
         foreach (var sig in decoded ? imageRows : signatures)
             if (bytes.IndexOf(sig.bytes)>=0)
-                throw new InvalidDataException("FWS1 residue (" + sig.label + "): " + path);
+                throw new InvalidDataException("Skin residue (" + sig.label + "): " + path);
     }
 
     public void FileAt(string path) {
@@ -182,10 +200,13 @@ $decode = [Action[IO.Stream,string]] {
     } finally { $bmp.Dispose() }
 }
 $fixture = Get-Item -LiteralPath $Asset -Force
-if ($fixture.PSIsContainer -or $fixture.Length -gt 180224) { throw 'Expected a bounded FWS1 file' }
+if ($fixture.PSIsContainer -or $fixture.Length -gt 180224) { throw 'Expected a bounded FWS1 or FWY1 file' }
 $data = [IO.File]::ReadAllBytes($fixture.FullName)
 $scan = [Flywheel.Protected.ClientScan]::new($data,$decode)
+$magic = [Text.Encoding]::ASCII.GetString($data,0,4)
+$avatar = $magic -ceq 'FWY1'
 if ($Variant) {
+    if ($avatar) { throw 'Variants are for FWS1 probes only' }
     $other = Get-Item -LiteralPath $Variant -Force
     if ($other.Length -ne $fixture.Length) { throw 'Unexpected variant size' }
     $variantData = [IO.File]::ReadAllBytes($other.FullName)
@@ -213,12 +234,12 @@ if ($SelfTest) {
         $sample.Position = 0
         try { $scan.Scan($sample,"test-$expected") }
         catch {
-            if ($_.Exception.ToString().Contains("FWS1 residue ($expected")) { return }
+            if ($_.Exception.ToString().Contains("Skin residue ($expected")) { return }
             throw
         }
         throw "Inspection missed the $expected fixture"
     }
-    Assert-ResidueDetected ([IO.MemoryStream]::new($data)) 'FWS1 header'
+    Assert-ResidueDetected ([IO.MemoryStream]::new($data)) "$magic header"
     if ($Variant) {
         Assert-ResidueDetected ([IO.MemoryStream]::new($variantData,0,96,$false)) 'variant header'
         Write-Output 'PROTECTED_VARIANT_SELF_TEST_PASS'
@@ -226,26 +247,29 @@ if ($SelfTest) {
     $sample = [IO.MemoryStream]::new()
     $sample.SetLength(256KB-23)
     $sample.Position = $sample.Length
-    $sample.Write($data,5124,96)
+    $sample.Write($data,$scan.MeshSample,96)
     Assert-ResidueDetected $sample 'mesh'
     $sample = [IO.MemoryStream]::new()
     $zip = [IO.Compression.ZipArchive]::new($sample,[IO.Compression.ZipArchiveMode]::Create,$true)
     try {
         $gzip = [IO.Compression.GZipStream]::new($zip.CreateEntry('data').Open(),[IO.Compression.CompressionMode]::Compress)
-        try { $gzip.Write($data,4,1024) } finally { $gzip.Dispose() }
+        try {
+            if ($avatar) { $gzip.Write($data,8,4*128*64) } else { $gzip.Write($data,4,1024) }
+        } finally { $gzip.Dispose() }
     } finally { $zip.Dispose() }
     Assert-ResidueDetected $sample 'palette'
     $sample = [IO.MemoryStream]::new()
-    $image = [Drawing.Bitmap]::new(32,32)
+    $width,$height,$start,$tag = if ($avatar) { 128,64,8,'palette' } else { 32,32,1028,'icon' }
+    $image = [Drawing.Bitmap]::new($width,$height)
     try {
-        for ($i=0; $i -lt 1024; $i++) {
-            $at = 1028+4*$i
+        for ($i=0; $i -lt $width*$height; $i++) {
+            $at = $start+4*$i
             $color = [Drawing.Color]::FromArgb($data[$at],$data[$at+1],$data[$at+2],$data[$at+3])
-            $image.SetPixel($i%32,($i -shr 5),$color)
+            $image.SetPixel($i%$width,[Math]::Floor($i/$width),$color)
         }
         $image.Save($sample,[Drawing.Imaging.ImageFormat]::Png)
     } finally { $image.Dispose() }
-    Assert-ResidueDetected $sample 'icon BGRA'
+    Assert-ResidueDetected $sample "$tag BGRA"
     $scan.Scan([IO.MemoryStream]::new([byte[]]::new(2048)),'empty-cache')
     Write-Output 'PROTECTED_INSPECTION_SELF_TEST_PASS positives=4 negatives=1'
 }

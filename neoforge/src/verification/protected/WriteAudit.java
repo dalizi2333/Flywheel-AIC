@@ -10,7 +10,8 @@ class WriteAudit {
 		if (args.length < 2 || args.length > 4) throw new IllegalArgumentException("Expected both clients plus any rejoins");
 		Path run = Path.of(args[0]).toAbsolutePath().getParent().getParent();
 		boolean tracking = Files.isRegularFile(run.resolve("tracking"));
-		boolean instances = Files.isRegularFile(run.resolve("instance")) || Files.isRegularFile(run.resolve("burst"));
+		boolean instances = Files.isRegularFile(run.resolve("instance")) || Files.isRegularFile(run.resolve("burst"))
+				|| Files.isRegularFile(run.resolve("avatar"));
 		var pending = new HashSet<>(Set.of("ViewerA.jfr", "ViewerB.jfr"));
 		if (tracking) pending.add("Rejoin12.jfr");
 		if (Files.isRegularFile(run.resolve("reuse"))) pending.add("Rejoin8.jfr");
@@ -33,6 +34,7 @@ class WriteAudit {
 		if (!role.equals("ViewerA") && !role.equals("ViewerB")) throw new AssertionError("Unknown client");
 		var expected = new HashSet<String>();
 		int last = Files.isRegularFile(file.getParent().getParent().resolve("observers")) ? 9 : 5;
+		if (Files.isRegularFile(file.getParent().getParent().resolve("avatar"))) last = 3;
 		if (tracking) last = role.equals("ViewerA") ? 11 : 12;
 		if (reuse) last = role.equals("ViewerA") ? 7 : 8;
 		if (Files.isRegularFile(file.getParent().getParent().resolve("cluster"))) last = 7;
@@ -59,6 +61,7 @@ class WriteAudit {
 				for (var frame : trace.getFrames()) {
 					var type = frame.getMethod().getType().getName();
 					if (type.startsWith("dev.engine_room.flywheel.api.skin.") ||
+							type.startsWith("com.elfmcys.ysm.client.render.gpu.") ||
 							type.startsWith("com.tacz.guns.client.renderer.item.ItemSkins"))
 						throw new AssertionError("Client file write from " + type + " to " + path);
 				}

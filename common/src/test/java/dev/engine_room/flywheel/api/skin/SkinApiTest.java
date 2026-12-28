@@ -39,6 +39,21 @@ class SkinApiTest {
 	}
 
 	@Test
+	void lateInstallFailureCannotRejectANewerRevision() {
+		var inbox = new RevisionQueue<String, String>(1);
+		assertFalse(inbox.current("avatar", 0));
+		assertTrue(inbox.offer("avatar", 1, "start"));
+		inbox.drain(1, ignored -> {});
+		assertTrue(inbox.current("avatar", 1));
+		assertTrue(inbox.offer("avatar", 2, "replace"));
+		assertFalse(inbox.current("avatar", 1));
+		assertTrue(inbox.cancel("avatar", 3));
+		assertFalse(inbox.current("avatar", 2));
+		inbox.clear();
+		assertFalse(inbox.current("avatar", 3));
+	}
+
+	@Test
 	void drainedTargetsDoNotSpendThePendingBudget() {
 		var inbox = new RevisionQueue<Integer, Integer>(16);
 		var applied = new ArrayList<Integer>();

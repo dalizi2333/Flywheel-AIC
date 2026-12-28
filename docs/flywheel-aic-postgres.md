@@ -16,8 +16,8 @@ Flywheel-AIC 是当前 Flywheel Fork。NeoForge 游戏服务端随世界启动�
 | FW_PG_USER、FW_PG_PASSWORD | 游戏服访问三张表只需 SELECT 权限。管理终端另配能初始化或写入的账号 |
 | FW_PG_ROOT_CERT | 远程强制 sslmode=verify-full。按供应商要求设置根 CA 文件路径，未设时使用驱动默认根证书路径 |
 | FW_REALM | 服组标识，例如 `survival`。1 至 64 位小写字母、数字、点、短横线或下划线 |
-| FW_ADAPTER | `tacz:display` |
-| FW_TARGET | 游戏服使用宿主内容 ID，例如 `fwprobe:gear`。逐实例模式的管理终端使用实例目标 |
+| FW_ADAPTER | `tacz:display` 或 `ysm:avatar`，后者见 [YSM 会话角色](#ysm-会话角色) |
+| FW_TARGET | 角色用 `ysm:active`。物品用宿主内容 ID，例如 `fwprobe:gear`。逐实例模式的管理终端使用实例目标 |
 | FW_ITEM_INSTANCES | 游戏服可设为 `true` 启用逐物品授权。默认 `false`，按内容 ID 下发 |
 | FW_ITEM_OBSERVERS | 仅逐物品模式生效，默认 `true`。按观察者查询地上和其他玩家手中的已标记物品。设为 `false` 限于持有者 |
 | FW_PG_INIT | 默认关闭。仅开发库可设为 true，使首次查询前自动建表，要求 DDL 权限。生产部署建议一次性执行 init |
@@ -44,6 +44,64 @@ Linux 下 classpath 分隔符改为 `:`。源码中的管理工具在 `tools/ass
 - 每个游戏服务端在首个请求到达时延迟创建一个后台线程和一条连接。每页最多 128 个玩家与目标组合，最多取四种缺失资产，合为一条 SQL。按摘要复用最多 32 份模型。下载后复查绑定，游戏线程复核连接后每 tick 最多处理四项待发变化。客户端仍在帧边界切换资源。
 - 数据库失联时丢弃失效连接，下一轮重新连接。约 15 秒未续期则在下一次检查回退，低 TPS 或积压会影响时效。已下发数据无法强制回收。每次配置一组适配器和宿主内容 ID。默认同款物品共用外观，逐实例模式可单独授权。资产防提取、任意骨架和 PBR 通道尚未实现。
 - 已在本地 PostgreSQL 17.12 上测试 NeoForge 内置服和双客户端专服。实际云数据库、证书链和多人负载压测仍待验证。单连接串行查询会累积云数据库网络延迟，规模部署前应测跨区往返和一轮刷新时间。
+
+## YSM 会话角色
+
+适配器 `ysm:avatar` 只绑定当前连接的本机玩家，目标是 `ysm:active`。服务端安装含 PostgreSQL 驱动的 Flywheel-AIC。客户端安装配套 Flywheel-AIC 与 [YSM 26.1.2 分支](https://github.com/dalizi2333/YesSteveModel/tree/codex/26.1.2-gpu-vertices/neoforge)，可不装任何本地模型。一个服务端实例目前只启用一组适配器和目标。两端无需 TaCZ。
+
+### 准备与授权
+
+用有权使用的本地 YSM 目录作为输入。[打包器](../tools/asset-service/PackAvatar.java)读取 `ysm.json` 的宽高、`files.player.model.main`、`arm` 与 `files.player.texture[0].uv`。路径必须在模型目录内。仅打包 Bedrock 1.12.0 单几何、父骨在前、逐面整数 UV 的立方体子集，含可选方块旋转。身体和手臂共用一张 ARGB8 底图。压缩封装的 .ysm、任意网格、动画脚本、物理配置和 PBR 附图不在此格式内。
+
+在仓库根目录使用 JDK 25。先在管理终端设好上表数据库变量和 `FW_REALM`，准备本地 Gson 2.13.2 和 JDBC 文件。Gson 只用于离线打包。游戏服和管理终端应使用相同的适配器、目标和服组。
+
+```powershell
+$env:FW_ADAPTER = 'ysm:avatar'
+$env:FW_TARGET = 'ysm:active'
+$env:FW_ITEM_INSTANCES = 'false'
+$fw = 'neoforge/build/libs/flywheel-neoforge-1.0.7-mc26.1.jar'
+$admin = "$fw;tools/postgresql-42.7.15.jar"
+$id = '380df991-f603-344c-a090-369bad2a924a'  # 替换为玩家 UUID
+java -cp "$fw;tools/gson-2.13.2.jar" tools/asset-service/PackAvatar.java ./model build/fixture/mare-io.fwavatar
+java -cp $admin tools/asset-service/Manage.java init
+java -cp $admin tools/asset-service/Manage.java show $id
+java -cp $admin tools/asset-service/Manage.java equip $id 0 build/fixture/mare-io.fwavatar
+# 观察角色后按实际版本撤权
+java -cp $admin tools/asset-service/Manage.java revoke $id 1
+```
+
+### 传输与资源释放
+
+- [FWY1 解码器](../standalone/api/src/main/java/dev/engine_room/flywheel/api/skin/AvatarGeometry.java)检查骨名、父节点顺序、有限坐标、有效面和纹理范围。身体与手臂合计最多 256 根骨骼、680 个方块，层级深度最多 32。单边最多 256 像素，数据库要求整个包 5,125 至 180,224 字节。客户端的实际骨骼容量还取决于渲染后端。
+- 安装了 `ClientSkins.AvatarReceiver` 的客户端在登录时发送一次无参数能力声明。服务端按连接检查声明和可选通道，再按服组、UUID、目标与摘要查授权。能力声明本身不授予权限。FWY1 使用独立通道，旧 FWS1 物品包仍走原通道。两者不互发。
+- 客户端只接收受限二进制。YSM 后台线程从校验过的内存数据生成几何并准备网格，在帧首上传。撤权或断线会清理任务和图形资源，回到本地模型或原版。迟到的失败回执只有在资产对象、目标和版本仍匹配时才会发出。服务端重试仍须重新查授权。
+
+### 角色双端复测
+
+使用已有的 Mare-io 128×64 测试源目录执行上面的打包命令，然后在 PowerShell 7.4 或更高版本运行。共用探针编译依赖 TaCZ，游戏运行目录不装 TaCZ。探针会在回环地址创建独立服、库和两个客户端。勿把本机数据库凭据带入测试进程。
+
+```powershell
+./neoforge/src/verification/protected/avatar.ps1 `
+    -Asset build/fixture/mare-io.fwavatar `
+    -TaCZJar '../TaCZ_Renovated/build/libs/tacz-1.1.8+neoforge.26.1.2.R3-hotfix4.jar' `
+    -YsmJar '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar' `
+    -PgBin 'C:/Program Files/PostgreSQL/17/bin'
+```
+
+本机实测使用 68 个方块、348 个面、38,705 字节的 FWY1。两端都没有预装这个角色，数据库为 A、B 设置同一个角色绑定，只给 A 授权。以下为 A 的累计收包和各阶段结束帧的第三人称检查。B 四阶段始终提交原版身体，服务端发送和客户端解码的模型、引用及清除包均为零。
+
+| 阶段 | 完整包 / 清除包 | A 的角色 | 身体绘制通过深度测试的样本数 | 角色顶点缓冲 |
+| --- | --- | --- | ---: | ---: |
+| 未授权 | 0 / 0 | 原版 | 0 | 0 |
+| 授权 | 1 / 0 | 会话模型 | 15,123 | 3 |
+| 撤销 | 1 / 1 | 原版 | 0 | 0 |
+| 再授权 | 2 / 1 | 会话模型 | 15,090 | 3 |
+
+[客户端探针](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/AvatarCheck.java)用 `GL_SAMPLES_PASSED` 检查实际可见输出，具体样本数会随画面变化。首次授权后切到第一人称，空手连续 30 帧各提交一次，末帧有 14,405 个样本通过。没有本地模板时，选择器仅生成会话预览，重绘 3 次后关闭并释放。再次授权后重载资源，原纹理及顶点缓冲仍有效，没有额外下发。
+
+撤权和带模型退出均在 `ModelPack.close()` 返回时确认原纹理、身体和双臂的顶点缓冲已删除，随后复核会话状态。退出画面曾复用已删除的纹理和缓冲编号，因此不能只在退出画面出现后检查编号。
+
+两端共通过 12 次目录扫描及 2 份 JFR 文件写入审计。测试包括原始包、几何片段和基础纹理特征。结果只覆盖本机测试目录和能被 JFR 观测的写入，无法阻止修改过的客户端另存数据。此测试没有验证其他玩家的角色替换。
 
 ## 同款枪的逐实例授权
 

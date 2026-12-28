@@ -4,10 +4,8 @@ import dev.engine_room.flywheel.api.skin.SkinDatabase;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.HexFormat;
 import java.util.UUID;
 
 class Manage {
@@ -38,8 +36,11 @@ class Manage {
             try (var in = Files.newInputStream(Path.of(args[3]))) {
                 bytes = in.readNBytes(SkinAsset.MAX_BYTES + 1);
             }
-            SkinAsset.decode(bytes);
-            digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            var asset = SkinAsset.decode(bytes);
+            if (bytes.length < 5125) throw new IllegalArgumentException("Asset below the database minimum of 5125 bytes");
+            if (asset.isAvatar() != adapter.equals("ysm:avatar") || (asset.isAvatar() && !target.equals("ysm:active")))
+                throw new IllegalArgumentException("FWY1 requires ysm:avatar / ysm:active, other adapters require FWS1");
+            digest = asset.digest();
         }
         try (var db = SkinDatabase.connect()) {
             db.setAutoCommit(false);

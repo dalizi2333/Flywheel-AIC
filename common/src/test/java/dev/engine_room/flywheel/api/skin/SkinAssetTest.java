@@ -22,6 +22,8 @@ class SkinAssetTest {
 	void roundTrip() {
 		var bytes = fixture();
 		var model = SkinAsset.decode(bytes);
+		assertFalse(model.isAvatar());
+		assertNull(model.avatar());
 		assertArrayEquals(bytes, model.encoded());
 		bytes[0] = 0;
 		assertEquals(0x46, model.encoded()[0]);

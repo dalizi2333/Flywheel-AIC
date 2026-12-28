@@ -12,8 +12,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * FWS1. A bounded, immutable display asset. Coordinates are local to named host parts.
- * Only fixed-point attributes are accepted. No executable data, paths, or custom shaders.
+ * Bounded immutable FWS1 display mesh or FWY1 avatar. Neither format accepts executable
+ * data, external paths, custom shaders or arbitrary JSON.
  */
 public final class SkinAsset {
 	public static final int MAX_BYTES = 180224;
@@ -22,6 +22,7 @@ public final class SkinAsset {
 	private final String digest;
 	private final SkinPixels palette;
 	private final SkinPixels icon;
+	private final int avatarOffset;
 	private final Map<String, Part> parts = new LinkedHashMap<>();
 	private int vertices;
 
@@ -55,9 +56,18 @@ public final class SkinAsset {
 		digest = sha256(bytes);
 		if (expectedDigest != null && !digest.equals(expectedDigest)) throw new IllegalArgumentException("Skin digest mismatch");
 		var in = new DataInputStream(new ByteArrayInputStream(source));
-		if (in.readInt() != 0x46575331) throw new IllegalArgumentException("Expected FWS1");
-		palette = pixels(in, 16);
-		icon = pixels(in, 32);
+		int magic = in.readInt();
+		if (magic == 0x46575931) {
+			palette = pixels(in, in.readUnsignedShort(), in.readUnsignedShort());
+			icon = null;
+			avatarOffset = bytes.length - in.available();
+			new AvatarGeometry(bytes, avatarOffset, palette).read(false);
+			return;
+		}
+		if (magic != 0x46575331) throw new IllegalArgumentException("Expected FWS1 or FWY1");
+		avatarOffset = 0;
+		palette = pixels(in, 16, 16);
+		icon = pixels(in, 32, 32);
 		int count = in.readUnsignedByte();
 		if (count < 1 || count > 32) throw new IllegalArgumentException("Invalid part count");
 		for (int i = 0; i < count; i++) {
@@ -81,10 +91,26 @@ public final class SkinAsset {
 		if (in.available() != 0) throw new IllegalArgumentException("Trailing bytes in skin");
 	}
 
-	private static SkinPixels pixels(DataInputStream in, int side) throws IOException {
-		int[] values = new int[side * side];
+	private static SkinPixels pixels(DataInputStream in, int width, int height) throws IOException {
+		int count = SkinPixels.pixelCount(width, height);
+		if (in.available() < count * 4) throw new IllegalArgumentException("Truncated skin pixels");
+		int[] values = new int[count];
 		for (int i = 0; i < values.length; i++) values[i] = in.readInt();
-		return new SkinPixels(side, side, values);
+		return new SkinPixels(width, height, values);
+	}
+
+	public record Avatar(String bodyJson, String armJson, float widthScale, float heightScale) {}
+
+	public boolean isAvatar() { return avatarOffset != 0; }
+
+	/** Expand on the model worker. The connection cache retains only the validated binary and pixels. */
+	public Avatar avatar() {
+		if (!isAvatar()) return null;
+		try {
+			return new AvatarGeometry(bytes, avatarOffset, palette).read(true);
+		} catch (IOException impossible) {
+			throw new AssertionError("Validated avatar was truncated", impossible);
+		}
 	}
 
 	public byte[] encoded() { return bytes.clone(); }

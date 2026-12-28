@@ -101,6 +101,11 @@ public final class RevisionQueue<K, V> {
 		}
 	}
 
+	/** Guard asynchronous adapter completions even after the delivered value has left the FIFO. */
+	boolean current(K key, long revision) {
+		return revision > 0 && revisions.getOrDefault(key, 0L) == revision;
+	}
+
 	public void clear() {
 		pending.clear();
 		owners.clear();

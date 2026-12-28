@@ -1,6 +1,8 @@
 package dev.engine_room.flywheel.impl;
 
 import dev.engine_room.flywheel.api.skin.EntitySkins;
+import dev.engine_room.flywheel.api.skin.SkinAvatarReady;
+import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRejection;
@@ -20,6 +22,10 @@ public final class SkinTransport {
 			var channel = event.registrar("1").optional();
 			channel.playToClient(SkinUpdate.TYPE, SkinUpdate.CODEC);
 			channel.playToClient(SkinModelUpdate.TYPE, SkinModelUpdate.CODEC);
+			channel.playToClient(SkinAvatarUpdate.TYPE, SkinAvatarUpdate.CODEC);
+			channel.playToServer(SkinAvatarReady.TYPE, SkinAvatarReady.CODEC, (receipt, ctx) -> {
+				if (bridge != null && ctx.player() instanceof ServerPlayer player) bridge.avatarReady(player);
+			});
 			channel.playToClient(SkinModelReference.TYPE, SkinModelReference.CODEC);
 			channel.playToServer(SkinRejection.TYPE, SkinRejection.CODEC, (receipt, ctx) -> {
 				if (bridge != null && ctx.player() instanceof ServerPlayer player) bridge.rejected(player, receipt);

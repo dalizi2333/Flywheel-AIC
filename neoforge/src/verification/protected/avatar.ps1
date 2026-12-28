@@ -1,0 +1,12 @@
+#Requires -Version 7.4
+# Use the shared isolated PostgreSQL / NeoForge harness. TaCZ is compile-only in this mode.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $Asset,
+    [Parameter(Mandatory)][string] $TaCZJar,
+    [Parameter(Mandatory)][string] $YsmJar,
+    [Parameter(Mandatory)][string] $PgBin,
+    [string] $Gradle, [string[]] $GradleArgs = @()
+)
+$ErrorActionPreference = 'Stop'
+& "$PSScriptRoot/run.ps1" @PSBoundParameters

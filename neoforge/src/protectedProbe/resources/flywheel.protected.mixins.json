@@ -8,7 +8,7 @@
     "MaterialPayloadMixin"
   ],
   "server": ["LookupMixin"],
-  "client": ["WorldSamplesMixin", "InboxMixin"],
+  "client": ["WorldSamplesMixin", "InboxMixin", "AvatarSamplesMixin", "AvatarVanillaMixin", "AvatarCloseMixin"],
   "injectors": {
     "defaultRequire": 1
   }

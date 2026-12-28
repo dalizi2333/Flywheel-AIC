@@ -5,6 +5,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.protectedprobe.Receipt;
@@ -12,7 +13,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 
-@Mixin(value = {SkinModelUpdate.class, SkinModelReference.class}, remap = false)
+@Mixin(value = {SkinModelUpdate.class, SkinModelReference.class, SkinAvatarUpdate.class}, remap = false)
 abstract class ModelPayloadMixin {
 	@Inject(method = "read", at = @At("HEAD"))
 	private static void protectedProbe$start(RegistryFriendlyByteBuf buf, CallbackInfoReturnable<?> result) {

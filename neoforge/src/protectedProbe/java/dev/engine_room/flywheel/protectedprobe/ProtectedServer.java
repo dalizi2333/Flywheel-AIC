@@ -14,6 +14,7 @@ import java.util.UUID;
 import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
 import dev.engine_room.flywheel.api.skin.SkinAsset;
+import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinDatabase;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
@@ -149,7 +150,8 @@ public final class ProtectedServer {
 			throw new IllegalStateException("Disposable loopback cluster required");
 		var bytes = Files.readAllBytes(Path.of("mare-io.fwskin"));
 		var model = SkinAsset.decode(bytes);
-		if (model.vertexCount() != 5784) throw new IllegalArgumentException("Expected Mare-io");
+		if (AVATAR ? !model.isAvatar() : model.isAvatar() || model.vertexCount() != 5784)
+			throw new IllegalArgumentException("Unexpected probe asset");
 		size = bytes.length;
 		digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
 		if (BURST) {
@@ -160,7 +162,7 @@ public final class ProtectedServer {
 			SkinDatabase.initialize(db);
 			db.setAutoCommit(false);
 			try (var asset = db.prepareStatement("INSERT INTO fw_asset VALUES (?,?,?)");
-					var bind = db.prepareStatement("INSERT INTO fw_binding VALUES (?,?,'tacz:display',?,1,?)")) {
+					var bind = db.prepareStatement("INSERT INTO fw_binding VALUES (?,?,?,?,1,?)")) {
 				asset.setString(1, SkinDatabase.realm());
 				asset.setString(2, digest);
 				asset.setBytes(3, bytes);
@@ -169,9 +171,10 @@ public final class ProtectedServer {
 				for (String role : new String[]{A, B}) {
 					bind.setString(1, SkinDatabase.realm());
 					bind.setObject(2, id(role));
-					bind.setString(4, digest);
+					bind.setString(3, AVATAR ? "ysm:avatar" : "tacz:display");
+					bind.setString(5, digest);
 					for (var key : REUSE ? ReuseFixture.keys(role) : List.of(TARGET)) {
-						bind.setString(3, key.toString());
+						bind.setString(4, key.toString());
 						bind.executeUpdate();
 					}
 				}
@@ -194,11 +197,11 @@ public final class ProtectedServer {
 	private static void equip(ServerPlayer viewer, String name) {
 		if (!viewer.getUUID().equals(id(name)) ||
 				REUSE && !NetworkRegistry.hasChannel(viewer.connection, SkinModelReference.TYPE.id()) ||
-				!NetworkRegistry.hasChannel(viewer.connection, SkinModelUpdate.TYPE.id()) ||
+				!NetworkRegistry.hasChannel(viewer.connection, AVATAR ? SkinAvatarUpdate.TYPE.id() : SkinModelUpdate.TYPE.id()) ||
 				!NetworkRegistry.hasChannel(viewer.connection, SkinUpdate.TYPE.id()))
 			throw new AssertionError("Wrong identity or missing install/clear channel for " + name);
 		LogUtils.getLogger().info("PROTECTED_HOST {} uuid={} bothChannels=true", name, viewer.getUUID());
-		if (TRANSFER || BURST) return;
+		if (TRANSFER || BURST || AVATAR) return;
 		var item = GunItemBuilder.create().setId(Identifier.parse("fwprobe:gear")).build();
 		if (item.isEmpty()) throw new AssertionError("Missing TaCZ host");
 		viewer.setMainArm(HumanoidArm.RIGHT);
@@ -279,7 +282,7 @@ public final class ProtectedServer {
 			}
 		} else {
 			if (a != first) throw new AssertionError("Lost A");
-			authorize(next == 1 || next == 4);
+			authorize(active(next));
 		}
 		advance();
 	}

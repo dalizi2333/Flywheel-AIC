@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory)][string] $Asset,
     [Parameter(Mandatory)][string] $TaCZJar,
-    [Parameter(Mandatory)][string] $HostPack,
+    [string] $HostPack,
+    [string] $YsmJar,
     [string] $PgBin,
     [switch] $Instances,
     [switch] $Observers,
@@ -17,6 +18,13 @@ param(
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
+$avatar = [bool]$YsmJar
+if ($avatar) {
+    if ($HostPack -or $Instances -or $Observers -or $Tracking -or $Cluster -or $Realms -or $Burst -or $Retry -or $Reuse) {
+        throw 'The YSM avatar fixture runs independently'
+    }
+    $YsmJar = (Resolve-Path -LiteralPath $YsmJar).Path
+} elseif (!$HostPack) { throw '-HostPack is required for TaCZ probes' }
 if ($Realms) { $Cluster = $true }
 if ($Reuse) {
     if ($Observers -or $Tracking -or $Cluster -or $Burst -or $Retry) { throw '-Reuse requires private inventory instances' }
@@ -35,10 +43,12 @@ if (!$Burst) {
     if (!$PgBin) { throw '-PgBin is required for database probes' }
     $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
 }
-$HostPack = (Resolve-Path -LiteralPath $HostPack).Path
 $Asset = (Resolve-Path -LiteralPath $Asset).Path
 if ($env:FW_PG_PASSWORD) { throw 'Run the isolated probe without database credentials' }
-if (!(Select-String -LiteralPath "$HostPack/FWPROBE.txt" -SimpleMatch '= 264')) { throw 'Expected the 264-vertex gear' }
+if (!$avatar) {
+    $HostPack = (Resolve-Path -LiteralPath $HostPack).Path
+    if (!(Select-String -LiteralPath "$HostPack/FWPROBE.txt" -SimpleMatch '= 264')) { throw 'Expected the 264-vertex gear' }
+}
 $GradleArgs += "-PprotectedTaczJar=$TaCZJar"
 if (!$Burst) { $GradleArgs += '-PwithPostgres' }
 . "$PSScriptRoot/../s2c/prepare.ps1"
@@ -56,10 +66,18 @@ if ($Cluster) {
     . "$PSScriptRoot/cluster.ps1"
     $servers += $secondDir
 }
-foreach ($game in $servers + $clients) {
-    $null = New-Item "$game/mods","$game/tacz" -ItemType Directory -Force
-    Copy-Item -LiteralPath $TaCZJar -Destination "$game/mods"
-    Copy-Item -LiteralPath $HostPack -Destination "$game/tacz/fwprobe" -Recurse
+if ($avatar) {
+    $null = New-Item -ItemType File "$base/avatar"
+    foreach ($dir in $clients) {
+        $null = New-Item "$dir/mods" -ItemType Directory -Force
+        Copy-Item -LiteralPath $YsmJar -Destination "$dir/mods"
+    }
+} else {
+    foreach ($game in $servers + $clients) {
+        $null = New-Item "$game/mods","$game/tacz" -ItemType Directory -Force
+        Copy-Item -LiteralPath $TaCZJar -Destination "$game/mods"
+        Copy-Item -LiteralPath $HostPack -Destination "$game/tacz/fwprobe" -Recurse
+    }
 }
 foreach ($dir in $clients) {
     # TaCZ's @OnlyIn migration notice blocks Quick Play. Keep loader diagnostics in the logs.
@@ -96,7 +114,11 @@ if ($Burst) {
     }
     if ($Observers) { $null = New-Item "$base/observers" -ItemType File }
     if ($Tracking) { $null = New-Item "$base/tracking" -ItemType File }
-    $lastPhase = if ($Reuse) { 8 } elseif ($Cluster) { 7 } elseif ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
+    $lastPhase = if ($avatar) {
+        $vars.FW_ADAPTER = 'ysm:avatar'
+        $vars.FW_TARGET = 'ysm:active'
+        3
+    } elseif ($Reuse) { 8 } elseif ($Cluster) { 7 } elseif ($Tracking) { 12 } elseif ($Observers) { 9 } elseif ($Instances) { 5 } else { 6 }
     if ($Instances) {
         [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
     }
@@ -153,7 +175,7 @@ try {
     $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
     $procs += $viewerB
     foreach ($phase in 0..$lastPhase) {
-        if ((!$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12) -or ($Reuse -and $phase -eq 8)) {
+        if ((!$avatar -and !$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12) -or ($Reuse -and $phase -eq 8)) {
             Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart
             Confirm-ProbeExit $viewerA
             & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
@@ -170,6 +192,7 @@ try {
         foreach ($role in 'ViewerA','ViewerB') {
             # Receipts are cumulative within each JVM. The final reuse phase has a fresh A.
             $count = if ($role -eq 'ViewerB') { 0 }
+                elseif ($avatar) { @(0,1,1,2)[$phase] }
                 elseif ($Reuse) { @(0,1,1,1,1,1,2,3,1)[$phase] }
                 elseif ($Burst) { @(0,24,24,24,48,72)[$phase] }
                 elseif ($phase -eq 0 -or (!$Instances -and $phase -eq 3)) { 0 }
@@ -197,7 +220,7 @@ try {
     & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAsset -Variant $variant -Clients $clients -VerifiedFiles $verified
     $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
     $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
-    if (!$Burst -and !$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
+    if (!$avatar -and !$Burst -and !$Instances) { $recordings += @("$base/ViewerA/Rejoin3.jfr", "$base/ViewerA/Rejoin5.jfr") }
     if ($Tracking) { $recordings += "$base/ViewerA/Rejoin12.jfr" }
     if ($Reuse) { $recordings += "$base/ViewerA/Rejoin8.jfr" }
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
@@ -205,7 +228,7 @@ try {
     $logs = @("$serverDir/Server.log","$base/ViewerA/*.log","$base/ViewerB/ViewerB.log")
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }

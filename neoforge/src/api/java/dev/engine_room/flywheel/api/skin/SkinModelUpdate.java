@@ -16,7 +16,8 @@ public record SkinModelUpdate(Identifier adapter, Identifier target, long revisi
 			StreamCodec.ofMember(SkinModelUpdate::write, SkinModelUpdate::read);
 
 	public SkinModelUpdate {
-		if (revision < 1 || asset == null || adapter.toString().length() > 128 || target.toString().length() > 192)
+		if (revision < 1 || asset == null || asset.isAvatar() || SkinAvatarUpdate.ADAPTER.equals(adapter) ||
+				adapter.toString().length() > 128 || target.toString().length() > 192)
 			throw new IllegalArgumentException("Invalid model update");
 	}
 

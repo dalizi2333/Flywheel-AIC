@@ -27,7 +27,8 @@ public final class ProtectedClient {
 	private double homeZ;
 
 	public ProtectedClient() {
-		if (!MANY) GunCheck.install();
+		if (AVATAR) AvatarCheck.install();
+		else if (!MANY) GunCheck.install();
 		if (CLUSTER) {
 			new ClusterClient();
 			return;
@@ -61,13 +62,13 @@ public final class ProtectedClient {
 
 	private int expectedModels() {
 		if (phase == REJOIN || REUSE && phase == LAST) return 1;
-		if (TRANSFER || BURST) return deliveries(phase);
+		if (TRANSFER || BURST || AVATAR) return deliveries(phase);
 		return phase == 0 || phase == REVOKED_LOGIN ? 0 : 1;
 	}
 
 	private int expectedClears() {
 		if (phase == REJOIN || REUSE && phase == LAST) return 0;
-		if (TRANSFER || BURST) return CLEARS[phase];
+		if (TRANSFER || BURST || AVATAR) return CLEARS[phase];
 		return expectedModels() > 0 && !active(phase) ? 1 : 0;
 	}
 
@@ -89,7 +90,8 @@ public final class ProtectedClient {
 		boolean first = A.equals(role);
 		if (!first) {
 			Receipt.assertEmpty();
-			if (MANY) BurstCheck.released();
+			if (AVATAR) AvatarCheck.denied();
+			else if (MANY) BurstCheck.released();
 			else GunCheck.neverMounted();
 		}
 		if (acknowledged) {
@@ -102,11 +104,13 @@ public final class ProtectedClient {
 						|| Receipt.references() != expectedReferences()))
 					throw new AssertionError("A received a late packet before exit");
 				if (TRACKING && first) GunCheck.requireLiveWorld();
+				if (AVATAR && !AvatarCheck.matches(mc, first)) return;
 				finished = true;
 				// Close the game connection before tearing down the level and exiting the JVM.
 				mc.level.disconnect(ClientLevel.DEFAULT_QUIT_MESSAGE);
 				mc.disconnectWithProgressScreen();
-				if (MANY) BurstCheck.released();
+				if (AVATAR) AvatarCheck.released();
+				else if (MANY) BurstCheck.released();
 				else GunCheck.released();
 				if (!first) Receipt.assertEmpty();
 				LogUtils.getLogger().info("PROTECTED_RELEASE_PASS {} phase={} {}", role, phase, status());
@@ -118,7 +122,7 @@ public final class ProtectedClient {
 			frames = 0;
 			acknowledged = false;
 		}
-		if (!MANY && first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
+		if (!AVATAR && !MANY && first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
 		if (!has("phase" + phase)) return;
 		if (TRACKING && !first && (phase == AWAY || phase == RETURN)) {
 			if (walkPhase != phase) {
@@ -138,7 +142,8 @@ public final class ProtectedClient {
 			throw new AssertionError("Unexpected payload at " + role + " phase " + phase);
 		long now = System.nanoTime();
 		if (Receipt.models() != models || Receipt.clears() != clears || Receipt.references() != refs ||
-				!(MANY ? BurstCheck.matches(mc, first, phase) : GunCheck.matches(holding, installed)
+				!(AVATAR ? AvatarCheck.matches(mc, installed) :
+						MANY ? BurstCheck.matches(mc, first, phase) : GunCheck.matches(holding, installed)
 						&& (!TRANSFER || SlotCheck.matches(role, phase, TARGET))
 						&& (!OBSERVERS || GunCheck.worldMatches(first, phase, installed)))) {
 			frames = 0;
@@ -160,7 +165,7 @@ public final class ProtectedClient {
 		}
 		// Hold stable frames long enough for the server to check a fresh registry page.
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(RETRY && phase == 5 ? 6 : 2)) return;
-		if (!MANY && !installed) GunCheck.released();
+		if (!AVATAR && !MANY && !installed) GunCheck.released();
 		LogUtils.getLogger().info("PROTECTED_PHASE {} phase={} models={} bytes={} clears={} {}",
 				role, phase, models, Receipt.bytes(), clears, status());
 		Files.writeString(DIR.resolve(role + ".receipt" + phase),
@@ -170,6 +175,6 @@ public final class ProtectedClient {
 	}
 
 	private String status() {
-		return MANY ? BurstCheck.status() : GunCheck.status();
+		return AVATAR ? AvatarCheck.status() : MANY ? BurstCheck.status() : GunCheck.status();
 	}
 }
