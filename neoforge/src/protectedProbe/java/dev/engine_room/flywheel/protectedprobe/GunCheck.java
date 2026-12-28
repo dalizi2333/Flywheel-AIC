@@ -41,6 +41,9 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	private static GpuBuffer shaderVbo;
 	private static int shaderRanges, shaderVertices, shaderSamples, shaderUploads, query;
 	private static int shaderProgram, pendingStride;
+	static IrisTransferCheck transfer;
+	private static int handSamples;
+	private static final List<GpuBuffer> transferBuffers = new ArrayList<>();
 
 	public static boolean measureWorld() {
 		return Probe.OBSERVERS;
@@ -58,7 +61,8 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 			if (Probe.PARTS) PartCheck.beginFrame();
 			ground = remote = plain = worldUploads = 0;
 			remoteKey = null;
-			lastSamples = groundSamples = remoteSamples = 0;
+			lastSamples = handSamples = groundSamples = remoteSamples = 0;
+			if (transfer != null) transfer.beginFrame();
 			shaderRanges = shaderVertices = shaderSamples = 0;
 			batched = false;
 		});
@@ -66,6 +70,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 
 	@Override
 	public void drawn(boolean flywheel, int count) {
+		handSamples += lastSamples;
 		lastSamples = 0;
 		draws++;
 		batched = flywheel;
@@ -123,10 +128,16 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 
 	@Override
 	public void shaderUploaded(Identifier key, boolean world, GpuBuffer buffer, int count, int stride) {
-		if (!Probe.SHADERS || !Probe.TARGET.equals(key) || world != Probe.WORKBENCH || count != MARE
+		if (!Probe.SHADERS || !Probe.TARGET.equals(key) || count != MARE
 				|| stride <= DefaultVertexFormat.ENTITY.getVertexSize() || buffer.size() != (long) count * stride
-				|| buffer.isClosed() || ++shaderUploads != 1)
+				|| buffer.isClosed())
 			throw new AssertionError("Unexpected shader upload " + key + " world=" + world + " stride=" + stride);
+		if (transfer != null) {
+			transfer.upload(world, buffer);
+			transferBuffers.add(buffer);
+			return;
+		}
+		if (world != Probe.WORKBENCH || ++shaderUploads != 1) throw new AssertionError("Unexpected shader rebuild");
 		shaderVbo = buffer;
 		pendingStride = stride;
 	}
@@ -135,9 +146,11 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	public void beforeShaderRange(PolyMeshGpuRenderer.DrawEntry entry, int firstVertex) {
 		var model = ItemSkins.model(Probe.TARGET);
 		if (model == null || !Probe.TARGET.equals(entry.display()) || !model.texture.equals(entry.texture())
-				|| (entry.world() != null) != Probe.WORKBENCH || entry.bone().vertexBuffer != shaderVbo
-				|| shaderVbo.isClosed() || firstVertex != shaderVertices || query != 0)
+				|| entry.bone().vertexBuffer.isClosed() || query != 0)
 			throw new AssertionError("Wrong shader range " + firstVertex + " " + status());
+		if (transfer != null) transfer.before(entry, firstVertex);
+		else if ((entry.world() != null) != Probe.WORKBENCH || entry.bone().vertexBuffer != shaderVbo
+				|| firstVertex != shaderVertices) throw new AssertionError("Unexpected range " + firstVertex);
 		// Keep the receiver's upload stack completely free of I/O, including probe logs.
 		if (pendingStride != 0) {
 			com.mojang.logging.LogUtils.getLogger().info("IRIS_UPLOAD world={} vertices={} stride={}",
@@ -151,13 +164,16 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	@Override
 	public void afterShaderRange(PolyMeshGpuRenderer.DrawEntry entry, boolean completed) {
 		glEndQuery(GL_SAMPLES_PASSED);
+		int passed;
 		try {
-			shaderSamples += glGetQueryObjecti(query, GL_QUERY_RESULT);
+			passed = glGetQueryObjecti(query, GL_QUERY_RESULT);
 		} finally {
 			glDeleteQueries(query);
 			query = 0;
 		}
 		if (!completed) return; // Do not mask a failed draw with a stale texture assertion.
+		shaderSamples += passed;
+		if (transfer != null) transfer.after(entry, passed);
 		shaderRanges++;
 		shaderVertices += entry.bone().indexCount / 6 * 4;
 		var texture = Minecraft.getInstance().getTextureManager().getTexture(entry.texture()).getTexture();
@@ -180,6 +196,26 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		} finally {
 			glActiveTexture(active);
 		}
+	}
+
+	static void observeTransfer(Minecraft mc) {
+		transfer.observe(mc, handTotal, ground, remote, handSamples, groundSamples, remoteSamples);
+	}
+
+	@Override
+	public void pendingPickup(Identifier key) {
+		if (transfer == null) return;
+		if (!Probe.TARGET.equals(key)) throw new AssertionError("Unexpected queued pickup " + key);
+		transfer.pending();
+	}
+
+	static boolean transferMatches(boolean first, int phase) {
+		if (!transfer.matches(phase)) return false;
+		if (!first) return matches(false, false) && worldMatches(false, phase, false);
+		return !batched && draws == 3 && uploads == 0 && worldUploads == 0 && shaderRanges == 3
+				&& handTotal == (phase == 3 ? MARE : ORIGINAL)
+				&& ground == (phase == 4 ? MARE : 0) && remote == (phase == 5 ? MARE : 0)
+				&& plain == (phase == 5 ? 0 : ORIGINAL);
 	}
 
 	private static boolean shaderMesh() {
@@ -336,6 +372,9 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	}
 
 	static void released() {
+		for (var buffer : transferBuffers)
+			if (!buffer.isClosed()) throw new AssertionError("Transfer shader VBO still open");
+		transferBuffers.clear();
 		if (shaderVbo != null && !shaderVbo.isClosed()) throw new AssertionError("Session shader VBO still open");
 		if (ItemSkins.model(Probe.TARGET) != null || ItemSkins.revision(Probe.TARGET) != 0)
 			throw new AssertionError("TaCZ skin binding still installed");

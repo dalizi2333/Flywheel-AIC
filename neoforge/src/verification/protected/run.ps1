@@ -390,6 +390,28 @@ try {
         $required += 'IRIS_PROGRAM world='
         if (!$Workbench) {
             $required += 'IRIS_UPLOAD world=false vertices=5784', 'IRIS_HAND_PASS frames=5 vertices=5784', 'IRIS_HAND_RETURN frames=5 vertices=5784'
+            $required += 'IRIS_PROGRAM world=true', 'IRIS_PROGRAM world=false'
+            foreach ($role in 'ViewerA','ViewerB') {
+                $trace = Get-Content -LiteralPath "$base/$role/$role.log"
+                $first = $role -eq 'ViewerA'
+                $vertices = if ($first) { 5784 } else { 264 }
+                $order = if ($first) { 0,1,2 } else { 2,1,0 }
+                $steps = @($trace -match 'IRIS_MOVE_PASS phase=')
+                if ($steps.Count -ne 3) { throw "Missing transfer checkpoints for $role" }
+                for ($i = 0; $i -lt 3; $i++) {
+                    $prefix = "IRIS_MOVE_PASS phase=$($i+3) view=$($order[$i]) vertices=$vertices"
+                    if ($steps[$i] -notmatch "$prefix stable=(\d+) samples=([1-9]\d*) uploads=(\d+)" -or
+                            [int]$Matches[1] -lt 12 -or ([int]$Matches[3] -gt 0) -ne $first) {
+                        throw "Invalid transfer draw for $role at $i"
+                    }
+                }
+                if (!($trace -match 'IRIS_TRANSFER frames=\d+ fallback=0 collector=0 ')) {
+                    throw "Unverified transfer continuity for $role"
+                }
+                if ($first -and !($trace -match 'IRIS_TRANSFER frames=\d+ fallback=0 collector=0 blank=0 ')) {
+                    throw "No visible marked gun in one or more frames on $role"
+                }
+            }
         }
     }
     if ($Workbench) {

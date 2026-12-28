@@ -86,6 +86,10 @@ public final class PartCheck {
 		return WORLD.glassSamples;
 	}
 
+	static boolean markedHand() {
+		return (HAND.mask & 7) != 0;
+	}
+
 	static void report(String role, int phase) {
 		LogUtils.getLogger().info("PART_FRAME {} phase={} hand={} world={}", role, phase, HAND, WORLD);
 		boolean a = Probe.A.equals(role);
@@ -121,6 +125,8 @@ public final class PartCheck {
 	public static boolean draw(RenderType type, RenderPass pass, int base, int first, int count, int instances, MeshData mesh) {
 		if (!Probe.PARTS) return false;
 		boolean panel = WorkbenchCheck.drawing();
+		if (!panel && GunCheck.transfer != null && type == RenderTypes.entityCutout(texture("gear"))
+				&& !IrisCompat.isRenderShadow()) GunCheck.transfer.collector();
 		int id = part(type, panel);
 		if (id < 0 || !panel && IrisCompat.isRenderShadow()) return false;
 		int vertices = mesh.drawState().vertexCount();

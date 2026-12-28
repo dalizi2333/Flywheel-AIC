@@ -26,6 +26,7 @@ public final class ProtectedClient {
 	private boolean acknowledged, finished, walking;
 	private double homeZ;
 	private IrisHandCheck irisHand;
+	private boolean transferStarted;
 
 	public ProtectedClient() {
 		if (WORKBENCH) WorkbenchCheck.install();
@@ -105,6 +106,8 @@ public final class ProtectedClient {
 		}
 		boolean first = A.equals(role);
 		boolean recipient = first || SPLIT && B.equals(role);
+		// Include frames waiting for the other JVM and the directory scans between phases.
+		if (transferStarted && GunCheck.transfer != null) GunCheck.observeTransfer(mc);
 		if (!recipient) {
 			Receipt.assertEmpty();
 			if (!THREE && (AVATAR || COMBINED)) AvatarCheck.denied();
@@ -184,7 +187,9 @@ public final class ProtectedClient {
 				!(SPLIT ? SplitAvatarCheck.matches(mc, role, phase) :
 						SHARED ? SharedAvatarCheck.matches(mc, role, phase) :
 						AVATAR ? AvatarCheck.matches(mc, installed) :
-						MANY ? BurstCheck.matches(mc, first, phase) : GunCheck.matches(holding, installed)
+						MANY ? BurstCheck.matches(mc, first, phase) :
+						GunCheck.transfer != null ? GunCheck.transferMatches(first, phase) && SlotCheck.matches(role, phase, TARGET) :
+						GunCheck.matches(holding, installed)
 						&& (!TRANSFER || SlotCheck.matches(role, phase, TARGET))
 						&& (!OBSERVERS || GunCheck.worldMatches(first, phase, installed))
 						&& (!COMBINED || AvatarCheck.remoteMatches(first, phase)))) {
@@ -203,6 +208,12 @@ public final class ProtectedClient {
 		// Hold the marked gun until both pipelines have drawn the very same grant.
 		if (SHADERS && PARTS && OBSERVERS && !COMBINED && first && phase == 1 && irisHand == null) {
 			irisHand = new IrisHandCheck();
+			frames = 0;
+			return;
+		}
+		if (SHADERS && PARTS && OBSERVERS && !COMBINED && phase == 3 && !transferStarted) {
+			GunCheck.transfer = new IrisTransferCheck(first);
+			transferStarted = true;
 			frames = 0;
 			return;
 		}
@@ -230,6 +241,10 @@ public final class ProtectedClient {
 			Combined.BODY.received(phase);
 		}
 		if (PARTS) PartCheck.report(role, phase);
+		if (transferStarted && GunCheck.transfer != null) {
+			GunCheck.transfer.checkpoint(phase, frames);
+			if (phase == 5) GunCheck.transfer = null;
+		}
 		LogUtils.getLogger().info("PROTECTED_PHASE {} phase={} models={} bytes={} clears={} {}",
 				role, phase, models, Receipt.bytes(), clears, status());
 		Files.writeString(DIR.resolve(role + ".receipt" + phase), COMBINED ?
