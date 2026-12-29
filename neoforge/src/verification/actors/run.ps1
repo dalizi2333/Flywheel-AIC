@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string[]] $Mods,
-    [Parameter(Mandatory)][string] $Sources,
+    [Parameter(Mandatory)][string[]] $Sources,
     [string[]] $ClientMods = @(),
     [string] $Gradle,
     [string[]] $GradleArgs = @(),
@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 if (Get-ChildItem Env: | Where-Object Name -match '^FW_(PG_|REALM$|ADAPTER$|TARGET$|ITEM_|AVATAR_|PLAYER_)') {
     throw 'Use a clean environment to avoid contacting a configured database'
 }
-$Sources = (Resolve-Path -LiteralPath $Sources).Path
+$Sources = @($Sources | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
 $Mods = @($Mods | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
 $ClientMods = @($ClientMods | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
 if (@(($Mods + $ClientMods) | ForEach-Object { Split-Path $_ -Leaf } | Group-Object | Where-Object Count -gt 1)) {
@@ -59,7 +59,7 @@ foreach ($role in 'Server','ViewerA') {
         @('-cp',('"' + $cp.Replace('\','/') + '"')) | Set-Content -Encoding utf8 "$base/compile.txt"
     } elseif ($ServerConfig) { Copy-Item -LiteralPath $ServerConfig -Destination "$dir/config" }
 }
-$files = @(Get-ChildItem -LiteralPath "$PSScriptRoot/java",$Sources -File -Filter '*.java' | ForEach-Object FullName)
+$files = @(Get-ChildItem -LiteralPath (@("$PSScriptRoot/java") + $Sources) -File -Filter '*.java' | ForEach-Object FullName)
 & javac -proc:none -encoding UTF-8 "@$base/compile.txt" -d $classes @files
 if ($LASTEXITCODE) { throw "Could not compile $testId" }
 & jar --create --file "$base/$testId.jar" -C $classes .
@@ -97,7 +97,7 @@ try {
     foreach ($role in 'Server','ViewerA') {
         $lines = Get-Content "$base/$role/$role.log"
         if ($lines -match 'ACTOR_FAIL|Encountered an unexpected exception') { throw "See $role.log" }
-        $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC' }
+        $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC|BLADE_|MAID_' }
     }
     Write-Host "ACTOR_RUN_PASS mode=$Mode test=$test"
 } finally {

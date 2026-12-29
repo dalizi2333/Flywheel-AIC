@@ -8,6 +8,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 
@@ -84,6 +85,11 @@ public final class ActorRenderer implements AutoCloseable {
 
 	/** Returns the number of indexed draws. A fully hidden page requires no buffer update or draw. */
 	public int draw(ActorMesh mesh, ActorPose pose, long frame, RenderPipeline source, AbstractTexture texture) {
+		return draw(mesh, pose, frame, source, texture, IDENTITY);
+	}
+
+	/** Draw animated UVs without modifying the shared geometry. The matrix is copied during this call. */
+	public int draw(ActorMesh mesh, ActorPose pose, long frame, RenderPipeline source, AbstractTexture texture, Matrix4fc uvTransform) {
 		if (closed || mesh.vertices.isClosed() || mesh.partCount() != pose.size()) {
 			throw new IllegalStateException("Closed renderer or invalid actor pose");
 		}
@@ -97,16 +103,16 @@ public final class ActorRenderer implements AutoCloseable {
 			int first = i * ActorPose.PAGE;
 			if (!pose.preparePage(first)) continue;
 			int base = mesh.starts[i];
-			drawPage(mesh, pose, pipeline, texture, first, base, mesh.starts[i + 1] - base);
+			drawPage(mesh, pose, pipeline, texture, uvTransform, first, base, mesh.starts[i + 1] - base);
 			draws++;
 		}
 		return draws;
 	}
 
-	private void drawPage(ActorMesh mesh, ActorPose pose, RenderPipeline pipeline, AbstractTexture texture, int first, int base, int count) {
+	private void drawPage(ActorMesh mesh, ActorPose pose, RenderPipeline pipeline, AbstractTexture texture, Matrix4fc uvTransform, int first, int base, int count) {
 		// A fresh uniform identity is necessary when the operator reuses a mutable pose scratch.
 		var palette = stream.writeUniform(buffer -> pose.write(buffer, first));
-		var transforms = RenderSystem.getDynamicUniforms().writeTransform(new Matrix4f(RenderSystem.getModelViewMatrix()), WHITE, ZERO, IDENTITY);
+		var transforms = RenderSystem.getDynamicUniforms().writeTransform(new Matrix4f(RenderSystem.getModelViewMatrix()), WHITE, ZERO, uvTransform);
 		var indices = RenderSystem.getSequentialBuffer(VertexFormat.Mode.QUADS);
 		int length = VertexFormat.Mode.QUADS.indexCount(count);
 		var elements = indices.getBuffer(length);

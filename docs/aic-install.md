@@ -10,9 +10,10 @@
 | TaCZ Renovated AIC | `tacz`、`tacz_aic` | 使用枪械时两端安装 |
 | YSM-AIC | `ysm_aic` | 使用模型时两端安装，与 `ysm`、`yes_steve_model` 互斥 |
 | DokiMobs AIC | `dokimobs`、`dokimobs_aic` | 两端，另装上游 Eyelib |
+| SlashBlade Resharped AIC | `slashblade_aic` | 两端，与 `slashblade` 互斥。官方 PAL 仅客户端可选 |
 | Vanillin AIC | `vanillin`、`vanillin_aic` | 仅客户端可选 |
 
-上游兼容 ID `flywheel` 仍为 `1.0.7`。扩展 ID `flywheel_aic` 为 `1.0.7.2`，最后一位记录 AIC 接口修订。[角色和逐枪衣橱](appearance-selection.md)需要 `1.0.7.1` 以上，[生物网格绘制](actor-rendering.md)需要 `1.0.7.2` 以上。Vanillin 最低版本保持原值。
+上游兼容 ID `flywheel` 仍为 `1.0.7`。扩展 ID `flywheel_aic` 为 `1.0.7.3`，最后一位记录 AIC 接口修订。[角色和逐枪衣橱](appearance-selection.md)需要 `1.0.7.1` 以上，[生物网格绘制](actor-rendering.md)需要 `1.0.7.2` 以上，动画 UV 需要 `1.0.7.3` 以上。Vanillin 最低版本保持原值。
 
 [玩家动作联动](player-animation.md)可在客户端安装官方 Player Animation Library。使用 Better Combat 时，请同时满足其双端依赖。Flywheel-AIC 不内置这些模组。
 
@@ -41,10 +42,10 @@ side = "BOTH"
 $checks = "./neoforge/src/verification/distribution"
 & "$checks/audit.ps1" -Backend $fw -Downstream $tacz,$ysm,$vanillin
 & "$checks/load.ps1" -UpstreamJar $official -YsmJar $ysm -TaCZJar $tacz
-& "$checks/load.ps1" -UpstreamJar $official -YsmJar $ysm -TaCZJar $tacz -AdditionalHosts $doki -Libraries $eyelib
+& "$checks/load.ps1" -UpstreamJar $official -YsmJar $ysm -TaCZJar $tacz -AdditionalHosts $doki,$blade -Libraries $eyelib
 java "$checks/HostAbi.java" $cleanDoki $doki
 java "$checks/HostAbi.java" $cleanTaCZ $tacz com/tacz/guns/api/
 java "$checks/HostAbi.java" $cleanTaCZ $tacz
 ```
 
-`audit.ps1` 检查依赖、ID、嵌套归档和常见的复制类路径。它不能证明任意重命名的字节码来源。`load.ps1` 从实际 mods 文件加载三个发行包，并用一个单独的测试模组检查同文件容器、启动次数、客户端标题页和专服就绪。每端各测五种拒绝情形，包括缺后端、只有官方 Flywheel、只有旧版扩展 ID，以及两个旧 YSM 标识各自存在。旧扩展用官方包配合只声明 `flywheel_aic` 1.0.7 的空模组模拟。后两项用临时空模组声明冲突 ID。接口检查只对比同版可见类和成员签名，游戏行为还需要[会话与绘制验收](session-skins.md)。
+`audit.ps1` 检查依赖、ID、嵌套归档和常见的复制类路径。它不能证明任意重命名的字节码来源。`load.ps1` 从实际 mods 文件加载后端和所选下游，并用一个单独的测试模组检查同文件容器、启动次数、客户端标题页和专服就绪。每端各测五种拒绝情形，包括缺后端、只有官方 Flywheel、只有旧版扩展 ID，以及两个旧 YSM 标识各自存在。旧扩展用官方包配合只声明 `flywheel_aic` 1.0.7 的空模组模拟。后两项用临时空模组声明冲突 ID。接口检查只对比同版可见类和成员签名，游戏行为还需要[会话与绘制验收](session-skins.md)。

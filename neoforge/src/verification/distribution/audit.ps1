@@ -60,7 +60,7 @@ foreach ($file in @($Backend) + $Downstream) {
         }
         if ($isBackend) {
             if (($ids -join ',') -ne 'flywheel,flywheel_aic' -or
-                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.2"' -or
+                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.3"' -or
                     !$zip.GetEntry('dev/engine_room/flywheel/backend/actor/ActorRenderer.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/api/skin/AppearanceMenu.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/impl/SkinTransport.class')) {
@@ -71,9 +71,11 @@ foreach ($file in @($Backend) + $Downstream) {
                     ($ids -contains 'tacz' -and $ids -notcontains 'tacz_aic') -or
                     ($ids -contains 'vanillin' -and $ids -notcontains 'vanillin_aic') -or
                     ($ids -contains 'ysm') -or ($ids -contains 'yes_steve_model') -or
+                    ($ids -contains 'slashblade') -or
+                    ($ids -contains 'slashblade_aic' -and $ids.Count -ne 1) -or
                     ($ids -contains 'ysm_aic' -and $ids.Count -ne 1)) { throw "Incorrect host IDs in $file" }
             $side = if ($ids -contains 'vanillin') { 'CLIENT' } else { 'BOTH' }
-            $range = if ($ids -contains 'vanillin') { '[1.0.7,1.1)' } elseif ($ids -contains 'dokimobs_aic') { '[1.0.7.2,1.1)' } else { '[1.0.7.1,1.1)' }
+            $range = if ($ids -contains 'vanillin') { '[1.0.7,1.1)' } elseif ($ids -contains 'slashblade_aic') { '[1.0.7.3,1.1)' } elseif ($ids -contains 'dokimobs_aic') { '[1.0.7.2,1.1)' } else { '[1.0.7.1,1.1)' }
             $required = @($toml -split '(?m)^\s*\[\[' | Where-Object {
                 $_ -match '^dependencies\."?([^"\]]+)"?\]\]' -and $Matches[1] -in $ids -and
                 $_ -match '(?m)^\s*modId\s*=\s*"flywheel_aic"' -and $_ -match '(?m)^\s*type\s*=\s*"required"' -and

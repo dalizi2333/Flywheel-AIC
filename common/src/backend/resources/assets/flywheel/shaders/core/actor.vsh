@@ -54,11 +54,12 @@ void main() {
     gl_Position = ProjMat * (ModelViewMat * vec4(world, 1.0));
     sphericalVertexDistance = fog_spherical_distance(world);
     cylindricalVertexDistance = fog_cylindrical_distance(world);
-    texCoord0 = UV0;
+    texCoord0 = (TextureMat * vec4(UV0, 0.0, 1.0)).xy;
 
     vec4 surface = tint * Color;
 #ifdef PER_FACE_LIGHTING
     vec3 direction = palette[slot].normal * Normal;
+    direction *= inversesqrt(max(1e-20, dot(direction, direction)));
     vec2 incident = minecraft_compute_light(Light0_Direction, Light1_Direction, direction);
     vertexPerFaceColorFront = minecraft_mix_light_separate(incident, surface);
     vertexPerFaceColorBack = minecraft_mix_light_separate(-incident, surface);
@@ -66,6 +67,7 @@ void main() {
     vertexColor = surface;
 #else
     vec3 direction = palette[slot].normal * Normal;
+    direction *= inversesqrt(max(1e-20, dot(direction, direction)));
     vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, direction, surface);
 #endif
 #ifndef NO_OVERLAY

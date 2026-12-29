@@ -28,7 +28,9 @@ public final class ClientScene {
 	private final Matrix3f normal = new Matrix3f();
 	private ActorMesh mesh;
 	private ActorRenderer renderer;
-	private DynamicTexture white;
+	private DynamicTexture white, split;
+	private final Matrix4f uv = new Matrix4f();
+	private int[] reference;
 	private int ticks, phase;
 	private volatile int[] pixels;
 	private boolean pending, closed;
@@ -52,6 +54,10 @@ public final class ClientScene {
 		white = new DynamicTexture("Actor test", 1, 1, true);
 		white.getPixels().setPixel(0, 0, -1);
 		white.upload();
+		split = new DynamicTexture("Actor test UV", 2, 1, true);
+		split.getPixels().setPixel(0, 0, 0);
+		split.getPixels().setPixel(1, 0, -1);
+		split.upload();
 		renderer = new ActorRenderer();
 		check(renderer.supports(RenderPipelines.ENTITY_CUTOUT), "Missing two-sided entity shader");
 		check(!renderer.supports(RenderPipelines.ENTITY_CUTOUT_DISSOLVE), "Unsupported shader accepted");
@@ -70,9 +76,16 @@ public final class ClientScene {
 			pose.reset(COUNT, 1, 1, 1, 1, 0xF000F0, OverlayTexture.NO_OVERLAY);
 			slot(127, -1, phase != 2);
 			slot(128, 0, phase != 1);
-			slot(256, 1, phase == 0 || phase == 1);
-			int draws = renderer.draw(mesh, pose, ticks, RenderPipelines.ENTITY_CUTOUT, white);
-			check(draws == 3 - phase, "Wrong number of pages " + draws);
+			slot(256, 1, phase != 2);
+			int draws;
+			if (phase == 3 || phase == 4) {
+				float offset = phase == 3 ? .25f : .75f;
+				draws = renderer.draw(mesh, pose, ticks, RenderPipelines.ENTITY_CUTOUT, split,
+						uv.translation(offset, 0, 0).scale(0, 1, 1));
+			} else {
+				draws = renderer.draw(mesh, pose, ticks, RenderPipelines.ENTITY_CUTOUT, phase == 5 ? split : white);
+			}
+			check(draws == (phase < 3 ? 3 - phase : 3), "Wrong number of pages " + draws);
 			pose.reset(COUNT, 1, 1, 1, 1, 0, 0);
 			pose.show(127);
 			check(renderer.draw(mesh, pose, ticks, RenderPipelines.ENTITY_CUTOUT, white) == 0, "Old page reused");
@@ -98,20 +111,24 @@ public final class ClientScene {
 		}
 		if (pixels == null) return false;
 		LOG.info("AIC_SCENE page={} rgb={}", phase, Arrays.toString(pixels));
+		if (phase == 0) reference = pixels.clone();
 		for (int i = 0; i < 3; i++) {
-			boolean expected = i == 0 ? phase != 2 : i == 1 ? phase != 1 : phase != 2;
+			boolean expected = phase != 3 && (i == 1 ? phase != 1 : phase != 2);
+			if (phase == 4) check(Math.abs(pixels[i] - reference[i]) < 50, "White UV sample " + i);
+			if (phase == 5) check(Math.abs(2 * pixels[i] - reference[i]) < 200, "UV matrix leaked " + i);
 			check(expected ? pixels[i] > 500 : pixels[i] < 50, "Page " + i + " visibility at phase " + phase);
 		}
 		check(pixels[3] < 50, "Stale slot or vertex offset");
 		pixels = null;
 		pending = false;
-		if (++phase < 3) return false;
+		if (++phase < 6) return false;
 		closed = true;
 		mesh.close();
 		mesh.close();
 		renderer.close();
 		renderer.close();
 		white.close();
+		split.close();
 		return true;
 	}
 
