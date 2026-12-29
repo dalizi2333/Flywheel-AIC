@@ -149,7 +149,7 @@ final class HotAvatarCheck {
 	static boolean matches(Minecraft mc, String role, int phase) {
 		if (failure != null) throw failure;
 		if (mc.player == null || mc.level == null || mc.screen != null || mc.getOverlay() != null) return false;
-		if (mc.options.getCameraType() != CameraType.FIRST_PERSON || ModList.get().isLoaded("tacz") || !ModList.get().isLoaded("ysm"))
+		if (mc.options.getCameraType() != CameraType.FIRST_PERSON || ModList.get().isLoaded("tacz") || !ModList.get().isLoaded("ysm_aic"))
 			throw new AssertionError("Expected first person and YSM only");
 		checkLocal();
 		boolean expected = visible(role, phase) != '-';

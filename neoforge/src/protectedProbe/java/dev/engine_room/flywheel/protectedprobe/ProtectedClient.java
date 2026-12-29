@@ -42,7 +42,10 @@ public final class ProtectedClient {
 	public ProtectedClient(IEventBus bus) {
 		bus.addListener(FMLLoadCompleteEvent.class, event -> checkLibrary());
 		NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> {
-			if (!recorded) recordLocalProducts();
+			if (!recorded) {
+				ArmCheck.exercise();
+				recordLocalProducts();
+			}
 			recorded = true;
 		});
 		if (net.neoforged.fml.ModList.get().isLoaded("colorwheel")) ColorwheelCheck.install();

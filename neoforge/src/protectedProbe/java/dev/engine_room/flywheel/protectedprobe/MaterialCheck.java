@@ -13,7 +13,7 @@ import org.lwjgl.system.MemoryStack;
 import com.mojang.blaze3d.opengl.GlTexture;
 import com.mojang.logging.LogUtils;
 import com.tacz.guns.client.renderer.item.ItemSkins;
-import com.tacz.guns.compat.meshloader.render.PolyMeshGpuRenderer.DrawEntry;
+import cn.sh1rocu.tacz.compat.meshloader.render.PolyMeshGpuRenderer.DrawEntry;
 import dev.engine_room.flywheel.api.skin.SkinPixels;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;

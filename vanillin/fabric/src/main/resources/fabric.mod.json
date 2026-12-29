@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "${mod_id}",
+  "provides": ["vanillin_aic"],
   "name": "${mod_name}",
   "version": "${mod_version}",
   "description": "${mod_description}",
@@ -29,6 +30,7 @@
     "fabricloader": ">=${fabric_loader_version}",
     "fabric-api": ">=${fabric_api_version}",
     "flywheel": "${flywheel_semver_version_range}",
+    "flywheel_aic": ">=1.0.7 <1.1.0",
     "java": ">=${java_version}"
   }
 }

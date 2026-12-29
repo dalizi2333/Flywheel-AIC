@@ -170,7 +170,7 @@ public final class SubmissionProbe {
 		int draw = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING), read = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
 		try {
 			if (original == null) {
-				var type = Class.forName("com.tacz.guns.compat.meshloader.render.FlywheelParts");
+				var type = Class.forName("cn.sh1rocu.tacz.compat.meshloader.render.FlywheelParts");
 				var method = type.getDeclaredMethod("submit", RigidPartMesh.class, Matrix4fc[].class, int.class,
 						GpuTextureView.class, GpuTextureView.class, GpuTextureView.class, GpuTextureView.class,
 						GpuSampler.class, GpuSampler.class, String.class, boolean.class);

@@ -14,7 +14,7 @@ import dev.engine_room.flywheel.backend.item.RigidPartMesh;
 import dev.engine_room.flywheel.protectedprobe.SubmissionProbe;
 
 @Pseudo
-@Mixin(targets = "com.tacz.guns.compat.meshloader.render.FlywheelParts", remap = false)
+@Mixin(targets = "cn.sh1rocu.tacz.compat.meshloader.render.FlywheelParts", remap = false)
 abstract class SubmissionMixin {
 	@Inject(method = "submit", at = @At("HEAD"), cancellable = true, require = 0)
 	private static void protectedProbe$frame(RigidPartMesh selected, Matrix4fc[] poses, int frame,

@@ -30,5 +30,5 @@ dependencies {
 
     compileOnly(project(path = platform, configuration = "apiClasses"))
 
-    jarJar(runtimeOnly(project(path = platform, configuration = "flywheel"))!!)
+    runtimeOnly(project(path = platform, configuration = "flywheel"))
 }

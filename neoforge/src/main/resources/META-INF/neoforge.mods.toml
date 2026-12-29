@@ -14,6 +14,14 @@ authors = "${mod_authors}"
 displayURL = "${mod_homepage}"
 displayTest = "IGNORE_ALL_VERSION"
 
+[[mods]]
+modId = "flywheel_aic"
+version = "${mod_version}"
+displayName = "Flywheel-AIC"
+description = "Shared render extensions and session assets for Flywheel-AIC hosts."
+authors = "${mod_authors}"
+displayTest = "IGNORE_ALL_VERSION"
+
 [[accessTransformers]]
 file = "META-INF/accesstransformer.cfg"
 
@@ -28,10 +36,10 @@ config = "flywheel.impl.neoforge.mixins.json"
 modId = "minecraft"
 type = "required"
 versionRange = "[${minecraft_version}]"
-side = "CLIENT"
+side = "BOTH"
 
 [[dependencies."${mod_id}"]]
 modId = "neoforge"
 type = "required"
 versionRange = "[${neoforge_version},)"
-side = "CLIENT"
+side = "BOTH"

@@ -160,7 +160,7 @@ public final class AvatarCheck {
 	}
 
 	static boolean remoteMatches(boolean active, boolean away) {
-		if (!ModList.get().isLoaded("ysm") || !ModList.get().isLoaded("tacz"))
+		if (!ModList.get().isLoaded("ysm_aic") || !ModList.get().isLoaded("tacz"))
 			throw new AssertionError("Expected both YSM and TaCZ");
 		checkLocal();
 		if (!active) {
@@ -232,7 +232,7 @@ public final class AvatarCheck {
 			reload = null;
 			LogUtils.getLogger().info("AVATAR_RELOAD revision={} complete=true", revision);
 		}
-		if (ModList.get().isLoaded("tacz") || !ModList.get().isLoaded("ysm"))
+		if (ModList.get().isLoaded("tacz") || !ModList.get().isLoaded("ysm_aic"))
 			throw new AssertionError("Expected a YSM-only fixture");
 		if (mc.options.getCameraType() != CameraType.THIRD_PERSON_FRONT) {
 			mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT);

@@ -17,8 +17,8 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
-/** The optional transport also runs on a dedicated server. Rendering stays in the client entry point. */
-@Mod("flywheel")
+/** The extension owns the common entry point. Only the original client entry point starts rendering. */
+@Mod("flywheel_aic")
 public final class SkinTransport {
 	public SkinTransport(IEventBus bus) {
 		EntitySkins.install(bus);

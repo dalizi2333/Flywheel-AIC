@@ -84,7 +84,7 @@ class WriteAudit {
 					var type = frame.getMethod().getType().getName();
 					if (type.startsWith("dev.engine_room.flywheel.api.skin.") ||
 							type.startsWith("com.elfmcys.ysm.client.render.gpu.") ||
-							type.startsWith("com.tacz.guns.compat.meshloader.render.ShaderMesh") ||
+							type.startsWith("cn.sh1rocu.tacz.compat.meshloader.render.ShaderMesh") ||
 							type.startsWith("com.tacz.guns.client.renderer.item.ItemSkins"))
 						throw new AssertionError("Client file write from " + type + " to " + path);
 				}

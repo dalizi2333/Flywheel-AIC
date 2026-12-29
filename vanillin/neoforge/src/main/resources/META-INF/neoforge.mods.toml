@@ -14,6 +14,14 @@ authors = "${mod_authors}"
 displayURL = "${mod_homepage}"
 displayTest = "IGNORE_ALL_VERSION"
 
+[[mods]]
+modId = "vanillin_aic"
+version = "${mod_version}"
+displayName = "Vanillin for Flywheel-AIC"
+description = "Identifies the standalone Vanillin build for Flywheel-AIC."
+authors = "${mod_authors}"
+displayTest = "IGNORE_ALL_VERSION"
+
 [[mixins]]
 config = "vanillin.mixins.json"
 [[mixins]]
@@ -35,4 +43,11 @@ side = "CLIENT"
 modId = "flywheel"
 type = "required"
 versionRange = "${flywheel_maven_version_range}"
+side = "CLIENT"
+
+[[dependencies."${mod_id}"]]
+modId = "flywheel_aic"
+type = "required"
+versionRange = "[1.0.7,1.1)"
+ordering = "AFTER"
 side = "CLIENT"

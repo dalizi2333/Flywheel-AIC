@@ -33,5 +33,5 @@ dependencies {
 
     compileOnly(project(path = platform, configuration = "apiClasses"))
 
-    include(runtimeOnly(project(path = platform, configuration = "flywheel"))!!)
+    runtimeOnly(project(path = platform, configuration = "flywheel"))
 }

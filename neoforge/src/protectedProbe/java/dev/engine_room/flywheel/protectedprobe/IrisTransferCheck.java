@@ -6,7 +6,7 @@ import java.util.IdentityHashMap;
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.logging.LogUtils;
 import com.tacz.guns.client.renderer.item.ItemSkins;
-import com.tacz.guns.compat.meshloader.render.PolyMeshGpuRenderer.DrawEntry;
+import cn.sh1rocu.tacz.compat.meshloader.render.PolyMeshGpuRenderer.DrawEntry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;

@@ -11,7 +11,7 @@ import dev.engine_room.flywheel.protectedprobe.PartCheck;
 @Pseudo
 @Mixin(targets = "com.tacz.guns.client.gui.GunSmithTableScreen", remap = false)
 abstract class WorkbenchClockMixin {
-	@Redirect(method = "renderLeftModel", at = @At(value = "INVOKE", target = "Ljava/lang/System;currentTimeMillis()J"))
+	@Redirect(method = "renderLeftModel", at = @At(value = "INVOKE", target = "Lcom/tacz/guns/util/time/ClientGunTime;nowMillis()J"))
 	private long protectedProbe$clock() {
 		return PartCheck.clock();
 	}

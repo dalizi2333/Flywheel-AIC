@@ -13,7 +13,7 @@
 
 ### Flywheel-AIC
 
-[Desktop libraries and companion forks](standalone/MODULES.md) · [Stage](standalone/README.md) · [Minecraft development plan](log/26.1.2-gpu-item-vertices-plan.md) · [Session skins](docs/session-skins.md) · [SQLite and PostgreSQL](docs/asset-database.md)
+[Install Flywheel-AIC and verify standalone mods](docs/aic-install.md) · [Desktop libraries and companion forks](standalone/MODULES.md) · [Stage](standalone/README.md) · [Minecraft development plan](log/26.1.2-gpu-item-vertices-plan.md) · [Session skins](docs/session-skins.md) · [SQLite and PostgreSQL](docs/asset-database.md)
 
 Build the Java 21 renderer independently with `./gradlew -p standalone desktopLibraries`. The Minecraft build uses Java 25 and includes the shared renderer sources. Desktop hosts manage their own GL context. The standalone libraries do not require a Minecraft installation.
 
@@ -32,7 +32,9 @@ to ingest that data.
 To accommodate the developer and leave more in the hands of the engine, Flywheel provides a custom shader loading and
 templating system to hide the details of the CPU/GPU interface.
 
-### Getting Started (For Developers)
+### Upstream Flywheel dependencies
+
+The coordinates below are for upstream Flywheel. Mods using the AIC APIs need the standalone Flywheel-AIC JAR and a required `flywheel_aic` dependency as shown in the [AIC guide](docs/aic-install.md).
 
 Add the following repo and dependency to your `build.gradle`:
 

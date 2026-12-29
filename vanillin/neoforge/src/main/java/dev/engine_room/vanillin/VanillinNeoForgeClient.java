@@ -13,6 +13,12 @@ import net.neoforged.neoforge.common.NeoForge;
 
 @Mod(value = Vanillin.ID, dist = Dist.CLIENT)
 public class VanillinNeoForgeClient {
+	/** Identity only. Vanillin owns the sole registration of visuals and listeners. */
+	@Mod(value = "vanillin_aic", dist = Dist.CLIENT)
+	public static final class Aic {
+	}
+
+
 	public VanillinNeoForgeClient() {
 		var modLoadingContext = ModLoadingContext.get();
 

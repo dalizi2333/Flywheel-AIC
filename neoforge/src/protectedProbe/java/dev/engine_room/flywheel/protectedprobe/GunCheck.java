@@ -12,7 +12,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.textures.GpuTexture;
 import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.client.renderer.item.ItemSkins;
-import com.tacz.guns.compat.meshloader.render.PolyMeshGpuRenderer;
+import cn.sh1rocu.tacz.compat.meshloader.render.PolyMeshGpuRenderer;
 
 import dev.engine_room.flywheel.api.skin.SkinPixels;
 import dev.engine_room.flywheel.backend.item.RigidPartMesh;
