@@ -29,7 +29,8 @@ public record SkinModelUpdate(Identifier adapter, Identifier target, long revisi
 	}
 
 	public boolean sendTo(ServerPlayer recipient) {
-		if (!NetworkRegistry.hasChannel(recipient.connection, TYPE.id())) return false;
+		if (!NetworkRegistry.hasChannel(recipient.connection, TYPE.id())
+				|| !SkinItemMaterialReady.supports(recipient, adapter, asset)) return false;
 		PacketDistributor.sendToPlayer(recipient, this);
 		return true;
 	}

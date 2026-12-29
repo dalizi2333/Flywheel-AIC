@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 # Requires Windows System.Drawing. The client's tree is only opened for reading.
-# Test for the specific FWS1, FWY1 or FWY2 fixture, including decoded images and compressed entries.
+# Test for the specific FWS1, FWS2, FWY1 or FWY2 fixture, including decoded images and compressed entries.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Asset,
@@ -71,7 +71,7 @@ public sealed class ClientScan {
             } else if (end!=asset.Length) throw new InvalidDataException("Trailing FWY1 bytes");
             return;
         }
-        if (magic != "FWS1") throw new InvalidDataException("Expected the server FWS1, FWY1 or FWY2 fixture");
+        if (magic != "FWS1" && magic != "FWS2") throw new InvalidDataException("Expected an FWS or FWY fixture");
         int parts=asset[Parts], cursor=Parts+1;
         if (parts<1 || parts>32) throw new InvalidDataException("Unexpected FWS1 part count");
         for (int i=0;i<parts;i++) {
@@ -86,11 +86,16 @@ public sealed class ClientScan {
             signatures.Add(("mesh part "+i, asset.AsSpan(cursor,Math.Min(64,length)).ToArray()));
             cursor+=length;
         }
-        if (cursor!=asset.Length) throw new InvalidDataException("Trailing FWS1 bytes");
+        if (magic == "FWS2") {
+            if (cursor+2048!=asset.Length) throw new InvalidDataException("Invalid FWS2 material length");
+            PbrStart=cursor;
+            Texture(asset,cursor,16,"normal",16,true);
+            Texture(asset,cursor+1024,16,"specular",16,true);
+        } else if (cursor!=asset.Length) throw new InvalidDataException("Trailing FWS1 bytes");
         // Keep overlapping reads bounded. Test the start, spaced interior slices and tail separately.
-        for (int i = Parts; i + 64 <= asset.Length; i += 1024)
+        for (int i = Parts; i + 64 <= cursor; i += 1024)
             signatures.Add(("mesh at " + i, asset.AsSpan(i,64).ToArray()));
-        signatures.Add(("mesh tail", asset.AsSpan(asset.Length-64).ToArray()));
+        signatures.Add(("mesh tail", asset.AsSpan(cursor-64,64).ToArray()));
         Texture(asset,4,16,"palette");
         Texture(asset,Icon,32,"icon");
     }
@@ -257,13 +262,13 @@ $decode = [Action[IO.Stream,string]] {
     } finally { $bmp.Dispose() }
 }
 $fixture = Get-Item -LiteralPath $Asset -Force
-if ($fixture.PSIsContainer -or $fixture.Length -gt 180224) { throw 'Expected a bounded FWS1, FWY1 or FWY2 file' }
+if ($fixture.PSIsContainer -or $fixture.Length -gt 180224) { throw 'Expected a bounded FWS or FWY file' }
 $data = [IO.File]::ReadAllBytes($fixture.FullName)
 $scan = [Flywheel.Protected.ClientScan]::new($data,$decode)
 $magic = [Text.Encoding]::ASCII.GetString($data,0,4)
 $avatar = $magic -cin 'FWY1','FWY2'
 if ($Variant) {
-    if ($avatar) { throw 'Variants are for FWS1 probes only' }
+    if ($magic -cne 'FWS1') { throw 'Variants are for FWS1 probes only' }
     $other = Get-Item -LiteralPath $Variant -Force
     if ($other.Length -ne $fixture.Length) { throw 'Unexpected variant size' }
     $variantData = [IO.File]::ReadAllBytes($other.FullName)
@@ -342,21 +347,23 @@ if ($SelfTest) {
         } finally { $image.Dispose() }
         Assert-ResidueDetected $sample "$tag BGRA"
     }
-    function Assert-MaterialResidue([byte[]] $pixels, [int] $start) {
+    function Assert-MaterialResidue([byte[]] $pixels, [int] $start, [int] $width, [int] $height) {
         foreach ($tag in 'normal','specular') {
-            Assert-ResidueDetected ([IO.MemoryStream]::new($pixels,$start,4*128*64,$false)) "$tag ARGB"
-            Assert-ImageResidue $pixels $start 128 64 $tag
-            $start += 4*128*64
+            Assert-ResidueDetected ([IO.MemoryStream]::new($pixels,$start,4*$width*$height,$false)) "$tag ARGB"
+            Assert-ImageResidue $pixels $start $width $height $tag
+            $start += 4*$width*$height
         }
     }
     function Test-PbrSignatures([byte[]] $fixtureBytes, [int] $start) {
         if (!$start) { return }
-        Assert-MaterialResidue $fixtureBytes $start
+        $item = [Text.Encoding]::ASCII.GetString($fixtureBytes,0,4) -ceq 'FWS2'
+        $w, $h = if ($item) { 16,16 } else { 128,64 }
+        Assert-MaterialResidue $fixtureBytes $start $w $h
         # Repeat both checks without a single opaque texel in either map.
         $low = $fixtureBytes.Clone()
-        for ($at=$start; $at -lt $start+8*128*64; $at+=4) { $low[$at] = 1 }
+        for ($at=$start; $at -lt $start+8*$w*$h; $at+=4) { $low[$at] = 1 }
         $scan = [Flywheel.Protected.ClientScan]::new($low,$decode)
-        Assert-MaterialResidue $low $start
+        Assert-MaterialResidue $low $start $w $h
         Write-Output 'PROTECTED_PBR_SELF_TEST_PASS raw=4 png=4'
     }
     if ($avatar) { Assert-ImageResidue $data 8 128 64 'palette' }

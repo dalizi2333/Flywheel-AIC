@@ -19,8 +19,13 @@ class FixtureTextures {
 		}
 		ImageIO.write(gear, "png", out.resolve("gear.png").toFile());
 		part(out, "muzzle", 0xffbd5123, 0xffffc34b);
+		part(out, "brake", 0xff008384, 0xff32edd7);
 		part(out, "grip", 0xff512b38, 0xffec894b);
 		part(out, "scope", 0xff3a2330, 0xffffd96e);
+		BufferedImage optic = new BufferedImage(64, 32, BufferedImage.TYPE_INT_ARGB);
+		for (int y = 0; y < 32; y++)
+			for (int x = 0; x < 64; x++) optic.setRGB(x, y, y < 8 ? 0xff261832 : 0xffff164d);
+		ImageIO.write(optic, "png", out.resolve("optic.png").toFile());
 	}
 
 	private static void part(Path out, String name, int base, int trim) throws IOException {

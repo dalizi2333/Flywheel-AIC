@@ -2,6 +2,8 @@ package dev.engine_room.flywheel.impl;
 
 import java.util.concurrent.CompletableFuture;
 
+import org.jetbrains.annotations.Nullable;
+
 import com.mojang.logging.LogUtils;
 
 import dev.engine_room.flywheel.api.skin.LocalSkinLibrary;
@@ -23,13 +25,14 @@ final class SessionSkinDemo {
 	private Identifier target;
 	private CompletableFuture<SkinAsset> asset;
 
-	static void install() {
-		if (System.getProperty(PREFIX + "port") == null) return;
+	static @Nullable SessionSkinDemo install() {
+		if (System.getProperty(PREFIX + "port") == null) return null;
 		var demo = new SessionSkinDemo();
 		var bus = NeoForge.EVENT_BUS;
 		bus.addListener(ServerStartedEvent.class, demo::start);
 		bus.addListener(PlayerEvent.PlayerLoggedInEvent.class, demo::join);
 		bus.addListener(ServerStoppingEvent.class, demo::stop);
+		return demo;
 	}
 
 	private void start(ServerStartedEvent event) {
@@ -54,11 +57,18 @@ final class SessionSkinDemo {
 	}
 
 	private void join(PlayerEvent.PlayerLoggedInEvent event) {
-		if (asset == null || !(event.getEntity() instanceof ServerPlayer player)) return;
+		if (event.getEntity() instanceof ServerPlayer player) send(player, false);
+	}
+
+	// A cached FWS2 can be ready before the client handshake. Route it exclusively through
+	// the one-shot capability event. Legacy FWS1 still goes out on login without that event.
+	void send(ServerPlayer player, boolean materialReady) {
+		if (asset == null) return;
 		var active = server;
 		var prepared = asset;
 		var id = player.getUUID();
 		prepared.thenAcceptAsync(model -> {
+			if ((model.material() != null) != materialReady) return;
 			if (server != active || active.getPlayerList().getPlayer(id) != player) return;
 			if (new SkinModelUpdate(adapter, target, 2, model).sendTo(player))
 				LogUtils.getLogger().info("Sent demo skin for {} ({} vertices)", target, model.vertexCount());

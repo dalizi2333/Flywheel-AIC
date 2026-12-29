@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 <#
 .SYNOPSIS
-Produces a disposable copy of the public TaCZ gear with three independent attachments and a translucent lens.
+Produces a disposable copy of the public TaCZ gear with five items for three attachment slots and a translucent lens.
 The probe equips the parts using IGun.installAttachment. No protected model is read or added to this pack.
 #>
 [CmdletBinding()]
@@ -113,7 +113,56 @@ foreach ($kind in $parts.Keys) {
         name = "fwprobe.$kind.name"; type = $kind; display = $id; data = $part.data
     })
 }
-Write-FixtureJson "$data/tacz_tags/attachments/allow_attachments/gear.json" @($parts.Keys | ForEach-Object { "fwprobe:$_" })
+# A visibly different single-box muzzle for interactive swaps. It shares the mount, not the material.
+$brake = Get-Content -LiteralPath "$art/geo_models/muzzle.json" -Raw | ConvertFrom-Json -AsHashtable
+$brake.'minecraft:geometry'[0].description.identifier = 'geometry.fwprobe_brake'
+$brake.'minecraft:geometry'[0].bones[0].cubes = @(New-PartCube @(-3,-1.25,-1.25) @(3,2.5,2.5))
+Write-FixtureJson "$art/geo_models/brake.json" $brake
+Write-FixtureJson "$art/display/attachments/brake.json" ([ordered]@{
+    model = 'fwprobe:brake'; texture = 'fwprobe:brake'; slot = 'fwprobe:brake'
+})
+Write-FixtureJson "$data/index/attachments/brake.json" ([ordered]@{
+    name = 'fwprobe.brake.name'; type = 'muzzle'; display = 'fwprobe:brake'; data = $parts.muzzle.data
+})
+# Removable 4x optic. A square aperture gives a precise depth-test footprint. The cross
+# extends beyond it so leaking reticle fragments are visible to the sample counter.
+$optic = Get-Content -LiteralPath "$art/geo_models/scope.json" -Raw | ConvertFrom-Json -AsHashtable
+$opticGeo = $optic.'minecraft:geometry'[0]
+$opticGeo.description.identifier = 'geometry.fwprobe_optic'
+$opticGeo.bones = @(
+    [ordered]@{ name = 'scope_body'; pivot = @(0,0,0); cubes = @(
+        New-PartCube @(-1.75,0,-2) @(3.5,0.65,4)
+        New-PartCube @(-1.75,3.35,-2) @(3.5,0.65,4)
+        New-PartCube @(-1.75,0.65,-2) @(0.4,2.7,4)
+        New-PartCube @(1.35,0.65,-2) @(0.4,2.7,4)
+    ) }
+    [ordered]@{ name = 'ocular'; pivot = @(0,2,2); cubes = @(
+        New-PartCube @(-1.35,0.65,2) @(2.7,2.7,0.02)
+    ) }
+    [ordered]@{ name = 'ocular_ring'; pivot = @(0,2,2.1); cubes = @(
+        New-PartCube @(-1.6,0.4,2.1) @(3.2,0.25,0.1)
+        New-PartCube @(-1.6,3.35,2.1) @(3.2,0.25,0.1)
+        New-PartCube @(-1.6,0.65,2.1) @(0.25,2.7,0.1)
+        New-PartCube @(1.35,0.65,2.1) @(0.25,2.7,0.1)
+    ) }
+    [ordered]@{ name = 'division'; pivot = @(0,2,-26) }
+    [ordered]@{ name = 'division_illuminated'; parent = 'division'; pivot = @(0,2,-26); cubes = @(
+        New-PartCube @(-8,1.9,-26) @(16,0.2,0.02) 8
+        New-PartCube @(-0.1,-6,-26) @(0.2,16,0.02) 8
+    ) }
+    [ordered]@{ name = 'scope_view'; pivot = @(0,2,10) }
+)
+$opticGeo.description.texture_width = 64
+$opticGeo.description.texture_height = 32
+Write-FixtureJson "$art/geo_models/optic.json" $optic
+Write-FixtureJson "$art/display/attachments/optic.json" ([ordered]@{
+    model = 'fwprobe:optic'; texture = 'fwprobe:optic'; slot = 'fwprobe:optic'
+    scope = $true; zoom = @(4.0); fov = 45
+})
+Write-FixtureJson "$data/index/attachments/optic.json" ([ordered]@{
+    name = 'fwprobe.optic.name'; type = 'scope'; display = 'fwprobe:optic'; data = 'tacz:scope_acog_ta31_data'
+})
+Write-FixtureJson "$data/tacz_tags/attachments/allow_attachments/gear.json" (@($parts.Keys | ForEach-Object { "fwprobe:$_" }) + 'fwprobe:brake' + 'fwprobe:optic')
 
 # Reuse the public axle's box winding for a separate poly_mesh with 24 vertices.
 # Fill the 2 x 2 opening in the scope. The lens is on the host, even without the frame.
@@ -135,10 +184,13 @@ Write-FixtureJson "$art/display/guns/gear.json" $display
 foreach ($lang in 'en_us','zh_cn') {
     $names = Get-Content -LiteralPath "$source/lang/$lang.json" -Raw | ConvertFrom-Json -AsHashtable
     $names['fwprobe.muzzle.name'] = if ($lang -eq 'zh_cn') { '测试枪口' } else { 'Test muzzle' }
+    $names['fwprobe.brake.name'] = if ($lang -eq 'zh_cn') { '替换制退器' } else { 'Test brake' }
+    $names['fwprobe.optic.name'] = if ($lang -eq 'zh_cn') { '四倍测试镜' } else { 'Test 4x optic' }
     $names['fwprobe.grip.name'] = if ($lang -eq 'zh_cn') { '测试握把' } else { 'Test grip' }
     $names['fwprobe.scope.name'] = if ($lang -eq 'zh_cn') { '测试瞄具' } else { 'Test sight' }
     Write-FixtureJson "$art/lang/$lang.json" $names
 }
 @($marker, 'fwprobe:gear', 'Opaque QUADS vertices = 264', 'Translucent QUADS vertices = 24',
-    'Muzzle = 48, grip = 72, scope = 96') | Set-Content -LiteralPath "$Destination/FWPROBE.txt"
+    'Muzzle = 48, grip = 72, scope = 96', 'Alternate muzzle = fwprobe:brake (24), 4x optic = fwprobe:optic') |
+    Set-Content -LiteralPath "$Destination/FWPROBE.txt"
 $Destination

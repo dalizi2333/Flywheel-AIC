@@ -95,6 +95,7 @@ final class BurstCheck {
 			throw new AssertionError("Retained textures replaced");
 		base = palette;
 		icon = slot;
+		MaterialCheck.mounted(anchor);
 		for (var key : active) {
 			var model = ItemSkins.model(key);
 			if (anchor.asset != model.asset || !anchor.texture.equals(model.texture))
@@ -124,6 +125,7 @@ final class BurstCheck {
 		checkRevokedHandle();
 		base.assertClosed();
 		icon.assertClosed();
+		MaterialCheck.released();
 		if (!hand.isClosed() || !world.isClosed()) throw new AssertionError("Shared burst VBO still open");
 		base = icon = null;
 		hand = world = null;

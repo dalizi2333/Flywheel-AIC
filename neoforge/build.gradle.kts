@@ -201,6 +201,18 @@ neoForge {
             sourceSet.set(compat)
             loadedMods.set(setOf(flywheel, auditMod))
         }
+        // Reuse the real client tasks and locked classpaths. Never enter a normal development save.
+        providers.gradleProperty("s3Check").orNull?.let { id ->
+            require(id.matches(Regex("[a-zA-Z0-9_-]{1,48}")))
+            configureEach {
+                if (name in setOf("client", "clientVanilla", "clientShaders", "clientJei", "clientRei", "clientEmi")) {
+                    gameDirectory.set(layout.projectDirectory.dir("run/s3/$id/$name"))
+                    loadedMods.set(setOf(flywheel, modelMod, benchmarkMod))
+                    systemProperty("flywheel.test.s3", name)
+                    systemProperty("flywheel.experimental.gpuItems", "true")
+                }
+            }
+        }
     }
 }
 

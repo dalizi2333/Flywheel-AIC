@@ -20,10 +20,14 @@ final class Probe {
 	static final boolean TRANSFER = has("instance");
 	static final boolean AVATAR = has("avatar");
 	static final boolean MIXED = has("mixed-avatar");
+	static final boolean MIXED_ITEM = has("mixed-item");
 	// The rejoining process repeats the regular selector check, without another live revoke.
 	static final boolean SELECTOR = has("selector") && !(MIXED && has("detached4"));
 	static final boolean WORKBENCH = has("workbench");
 	static final boolean PARTS = has("parts");
+	static final boolean REFIT = has("refit");
+	static final boolean OPTICS = has("optics");
+	static final boolean MATERIAL = has("item-material");
 	static final boolean SHADERS = has("shaderpack");
 	static final int MENUS = SHADERS ? 4 : 3;
 	static final boolean SHARED = has("shared-avatars");
@@ -46,7 +50,7 @@ final class Probe {
 	static final UUID ITEM = TRANSFER ? UUID.fromString(read("instance")) : null;
 	static final UUID SECOND = CLUSTER ? UUID.fromString(read("other")) : null;
 	static final Identifier OTHER = CLUSTER ? ItemSkinInstance.key(SECOND) : null;
-	static final String HASH_X = CLUSTER || MANY || COMBINED || THREE || MIXED ? read("hash-x") : "";
+	static final String HASH_X = CLUSTER || MANY || COMBINED || THREE || MIXED || MIXED_ITEM ? read("hash-x") : "";
 	static final String HASH_Y = CLUSTER || COMBINED || SPLIT || HOT ? read("hash-y") : "";
 	// Cluster grants to A. X in A's hand, Y in B's hand. Switch servers after phases 2 and 5.
 	static final int[] MASK = REALMS ? new int[]{3, 2, 3, 0, 1, 0, 3, 2} : new int[]{3, 2, 3, 1, 3, 2, 2, 3};

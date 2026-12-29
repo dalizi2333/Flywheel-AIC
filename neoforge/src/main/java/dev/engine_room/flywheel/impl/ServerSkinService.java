@@ -67,10 +67,7 @@ final class ServerSkinService {
 	}
 
 	static @Nullable ServerSkinService install() {
-		if (System.getenv("FW_PG_HOST") == null) {
-			SessionSkinDemo.install();
-			return null;
-		}
+		if (System.getenv("FW_PG_HOST") == null) return null;
 		var service = new ServerSkinService();
 		var bus = NeoForge.EVENT_BUS;
 		bus.addListener(ServerStartedEvent.class, event -> service.start());

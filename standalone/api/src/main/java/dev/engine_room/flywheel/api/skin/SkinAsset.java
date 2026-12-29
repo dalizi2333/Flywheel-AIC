@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Bounded immutable FWS1 display mesh or FWY1/FWY2 avatar. No format accepts executable
+ * Bounded immutable FWS1/FWS2 display mesh or FWY1/FWY2 avatar. No format accepts executable
  * data, external paths, custom shaders or arbitrary JSON.
  */
 public final class SkinAsset {
@@ -22,6 +22,7 @@ public final class SkinAsset {
 	private final String digest;
 	private final SkinPixels palette;
 	private final SkinPixels icon;
+	private final ItemMaterial material;
 	private final int avatarOffset;
 	private final AvatarEffects effects;
 	private final Map<String, Part> parts = new LinkedHashMap<>();
@@ -61,11 +62,13 @@ public final class SkinAsset {
 		if (magic == 0x46575931 || magic == 0x46575932) {
 			palette = pixels(in, in.readUnsignedShort(), in.readUnsignedShort());
 			icon = null;
+			material = null;
 			avatarOffset = bytes.length - in.available();
 			effects = new AvatarGeometry(bytes, avatarOffset, palette).validate(magic == 0x46575932);
 			return;
 		}
-		if (magic != 0x46575331) throw new IllegalArgumentException("Expected FWS1, FWY1 or FWY2");
+		if (magic != 0x46575331 && magic != 0x46575332)
+			throw new IllegalArgumentException("Expected FWS1, FWS2, FWY1 or FWY2");
 		effects = null;
 		avatarOffset = 0;
 		palette = pixels(in, 16, 16);
@@ -90,8 +93,20 @@ public final class SkinAsset {
 			}
 			parts.put(name, new Part(source, offset, size));
 		}
+		material = magic == 0x46575332 ? new ItemMaterial(pixels(in, 16, 16), pixels(in, 16, 16)) : null;
 		if (in.available() != 0) throw new IllegalArgumentException("Trailing bytes in skin");
 	}
+
+	/** Linear ARGB8 LabPBR maps sharing the rigid mesh's 16 by 16 albedo UVs. */
+	public record ItemMaterial(SkinPixels normal, SkinPixels specular) {
+		public ItemMaterial {
+			if (normal.width() != 16 || normal.height() != 16 || specular.width() != 16 || specular.height() != 16)
+				throw new IllegalArgumentException("Expected two 16x16 item material maps");
+		}
+	}
+
+	/** Only FWS2 carries a complete pair. A null value preserves the host's material defaults. */
+	public ItemMaterial material() { return material; }
 
 	static SkinPixels pixels(DataInputStream in, int width, int height) throws IOException {
 		int count = SkinPixels.pixelCount(width, height);

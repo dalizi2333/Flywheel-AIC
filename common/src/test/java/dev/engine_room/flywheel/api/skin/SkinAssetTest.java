@@ -24,6 +24,7 @@ class SkinAssetTest {
 		var model = SkinAsset.decode(bytes);
 		assertFalse(model.isAvatar());
 		assertNull(model.avatar());
+		assertNull(model.material());
 		assertArrayEquals(bytes, model.encoded());
 		bytes[0] = 0;
 		assertEquals(0x46, model.encoded()[0]);
@@ -31,6 +32,60 @@ class SkinAssetTest {
 		var vertices = new java.util.ArrayList<float[]>();
 		model.part("a").write((x, y, z, u, v) -> vertices.add(new float[]{x, y, z, u, v}));
 		assertArrayEquals(new float[]{-1, .5f, 0, 0, 1}, vertices.getFirst());
+	}
+
+	@Test
+	void itemMaterialHasTwoAtomicMapsAndCountsAgainstBothBudgets() {
+		var original = fixture();
+		var data = ByteBuffer.allocate(original.length + 2048).put(original).putInt(0, 0x46575332);
+		for (int i = 0; i < 256; i++) data.putInt(0xff8080ff);
+		for (int i = 0; i < 256; i++) data.putInt(0x30abe700 + i);
+		var bytes = data.array();
+		var model = SkinAsset.decode(bytes);
+		assertFalse(model.isAvatar());
+		assertNull(model.effects());
+		assertEquals(4, model.part("a").vertexCount());
+		assertEquals(0xff8080ff, model.material().normal().argb(0, 0));
+		assertEquals(0x30abe7ff, model.material().specular().argb(15, 15));
+		assertEquals(bytes.length + HEADER - 4 + 2048, SkinResidency.payload(model.palette(), model.icon(), model));
+		int budget = bytes.length + 2 * (HEADER - 4 + 2048) + SkinResidency.BINDING_BYTES;
+		assertFalse(new SkinResidency<Integer>(budget - 1).reserve(1, "guns", model.palette(), model.icon(), model));
+		assertTrue(new SkinResidency<Integer>(budget).reserve(1, "guns", model.palette(), model.icon(), model));
+		for (int cut : new int[]{original.length, original.length + 1024, bytes.length - 1, bytes.length + 1})
+			assertThrows(IllegalArgumentException.class, () -> SkinAsset.decode(Arrays.copyOf(bytes, cut)));
+		bytes[bytes.length - 1] = 1;
+		assertThrows(IllegalArgumentException.class, () -> SkinAsset.verified(bytes, model.digest()));
+		assertEquals(0x30abe7ff, model.material().specular().argb(15, 15));
+		bytes[3] = '1';
+		assertThrows(IllegalArgumentException.class, () -> SkinAsset.decode(bytes));
+	}
+
+	@Test
+	void changingOnlySpecularDoesNotAliasTheOriginalItem() {
+		var original = fixture();
+		var bytes = ByteBuffer.allocate(original.length + 2048).put(original).putInt(0, 0x46575332).array();
+		var matte = SkinAsset.decode(bytes);
+		var duplicate = SkinAsset.decode(bytes);
+		bytes[original.length + 1024 + 1] = (byte) 255;
+		var polished = SkinAsset.decode(bytes);
+		assertNotEquals(matte.digest(), polished.digest());
+		assertEquals(0, matte.material().specular().argb(0, 0));
+		assertEquals(0x00ff0000, polished.material().specular().argb(0, 0));
+
+		int oneModel = bytes.length + 2 * (HEADER - 4 + 2048);
+		var pool = new SkinResidency<Integer>(oneModel + 2 * SkinResidency.BINDING_BYTES);
+		pool.grant(1, "guns", matte);
+		assertSame(matte, pool.canonical("guns", duplicate));
+		assertSame(polished, pool.canonical("guns", polished));
+		assertTrue(pool.reserve(1, "guns", matte.palette(), matte.icon(), matte));
+		assertTrue(pool.reserve(2, "guns", duplicate.palette(), duplicate.icon(), duplicate));
+		assertFalse(pool.reserve(1, "guns", polished.palette(), polished.icon(), polished));
+		assertSame(matte, pool.model(1));
+		pool.remove(2);
+		pool.grant(1, "guns", polished);
+		assertNull(pool.lookup("guns", matte.digest()));
+		assertTrue(pool.reserve(1, "guns", polished.palette(), polished.icon(), polished));
+		assertSame(polished, pool.model(1));
 	}
 
 	@Test

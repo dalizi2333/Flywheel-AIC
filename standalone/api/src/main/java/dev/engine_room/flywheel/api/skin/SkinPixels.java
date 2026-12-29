@@ -1,6 +1,6 @@
 package dev.engine_room.flywheel.api.skin;
 
-/** Immutable, row-major ARGB8 in sRGB. No file system paths or executable content. */
+/** Immutable row-major ARGB8. Color is sRGB, material channels are raw linear data. */
 public final class SkinPixels {
 	public static final int LIMIT = 256;
 	private final int width;

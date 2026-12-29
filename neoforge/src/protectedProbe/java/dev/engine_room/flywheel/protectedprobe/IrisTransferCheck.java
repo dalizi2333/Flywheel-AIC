@@ -143,6 +143,10 @@ final class IrisTransferCheck {
 		return armed && visible == 1 << expected(phase);
 	}
 
+	int uploads() {
+		return buffers.size();
+	}
+
 	void checkpoint(int phase, int stable) {
 		int view = expected(phase);
 		LogUtils.getLogger().info("IRIS_MOVE_PASS phase={} view={} vertices={} stable={} samples={} uploads={}",

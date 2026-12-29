@@ -4,7 +4,9 @@
   "package": "dev.engine_room.flywheel.impl.mixin.neoforge",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "ModelBlockRendererMixin"
+    "ModelBlockRendererMixin",
+    "SessionMaterialMixin",
+    "IrisSamplerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

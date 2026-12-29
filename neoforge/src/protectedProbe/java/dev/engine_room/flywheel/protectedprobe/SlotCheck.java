@@ -53,7 +53,11 @@ final class SlotCheck {
 		var marked = inventory.getItem(1 - plainSlot);
 		boolean carried = Probe.COMBINED ? !a : a ? phase <= 3 : phase >= 5;
 		boolean onGround = !Probe.COMBINED && phase == 4;
-		if (!carried && !marked.isEmpty()) return false;
+		// After pickup A's first free slot is the gun's former slot. The normal unload packet
+		// returns the spare optic there. Continue to reject every other unexpected stack.
+		if (!carried && !marked.isEmpty() && !(Probe.OPTICS && a && phase >= 5
+				&& marked.getCount() == 1 && marked.getItem() instanceof com.tacz.guns.api.item.IAttachment
+				&& "optic".equals(RefitCheck.id(marked)))) return false;
 		if (phase >= 4) {
 			int dropped = 0;
 			for (var entity : mc.level.entitiesForRendering()) {
@@ -108,6 +112,7 @@ final class SlotCheck {
 				if (skinned == null) skinned = icon;
 				if (!skinned.equals(icon)) throw new AssertionError("Instance GUI identity or icon changed on swap");
 			} else if (!base.equals(icon)) throw new AssertionError("Unentitled instance did not use the host icon and key");
+			if (Probe.REFIT && !AtlasCheck.matches(role, phase, plain, base, marked, icon)) return false;
 		}
 		if (logged != phase) {
 			logged = phase;

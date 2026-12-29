@@ -7,9 +7,13 @@ param(
     [string] $HostPack,
     [string] $YsmJar,
     [string] $LegacyYsmJar,
+    [string] $LegacyTaCZJar,
     [switch] $Selector,
     [switch] $Workbench,
     [switch] $Parts,
+    [switch] $Refit,
+    [switch] $Optics,
+    [switch] $RequirePbrSamplers,
     [string] $IrisFixture,
     [string] $AvatarAsset,
     [string] $PgBin,
@@ -37,6 +41,7 @@ if ($Parts -and !$Workbench -and !($Observers -and $Instances -and !$YsmJar -and
     throw '-Parts requires -Combined -Workbench or -Instances -Observers'
 }
 if ($IrisFixture -and !$Parts) { throw '-IrisFixture requires -Parts' }
+if (($Refit -or $Optics) -and (!$Parts -or $Workbench)) { throw '-Refit and -Optics require -Parts -Instances -Observers' }
 if (($LegacyYsmJar -or $Selector) -and (!$avatar -or $threeViewers)) {
     throw '-LegacyYsmJar and -Selector require the two-client avatar fixture'
 }
@@ -76,6 +81,13 @@ if ($Tracking -and $Cluster) { throw 'Select either -Tracking or -Cluster' }
 if ($Tracking -or $Cluster) { $Instances = $Observers = $true }
 if ($Observers -and !$Instances) { throw '-Observers requires -Instances' }
 $TaCZJar = (Resolve-Path -LiteralPath $TaCZJar).Path
+if ($LegacyTaCZJar) {
+    if (!$Instances -or !$Observers -or $Tracking -or $Cluster -or $Retry -or $Burst -or $Reuse -or $Parts -or $YsmJar) {
+        throw '-LegacyTaCZJar requires the plain -Instances -Observers fixture'
+    }
+    $LegacyTaCZJar = (Resolve-Path -LiteralPath $LegacyTaCZJar).Path
+    if ((Get-FileHash $TaCZJar).Hash -eq (Get-FileHash $LegacyTaCZJar).Hash) { throw 'Expected a distinct legacy TaCZ jar' }
+}
 if (!$Burst) {
     if (!$PgBin) { throw '-PgBin is required for database probes' }
     $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
@@ -100,6 +112,10 @@ $serverDir = "$base/Server"
 $clients = @($viewers | ForEach-Object { "$base/$_" })
 $serverAsset = "$serverDir/mare-io.fwskin"
 Copy-Item -LiteralPath $Asset -Destination $serverAsset
+$material = [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAsset -AsByteStream -TotalCount 4)) -ceq 'FWS2'
+if ($material) { $null = New-Item -ItemType File "$base/item-material" }
+if ($LegacyTaCZJar -and !$material) { throw '-LegacyTaCZJar requires FWS2' }
+if ($RequirePbrSamplers -and (!$material -or !$IrisFixture)) { throw 'RequirePbrSamplers needs FWS2 and IrisFixture' }
 $verified = @{}
 $digest = (Get-FileHash -LiteralPath $serverAsset).Hash.ToLowerInvariant()
 $length = (Get-Item -LiteralPath $serverAsset).Length
@@ -112,8 +128,8 @@ if ($Cluster) {
 if ($Combined -or $twoAvatars) {
     $serverAvatar = if ($twoAvatars) { "$serverDir/second.fwavatar" } else { "$serverDir/mare-io.fwavatar" }
     Copy-Item -LiteralPath $AvatarAsset -Destination $serverAvatar
-    if ($Combined -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAsset -AsByteStream -TotalCount 4)) -cne 'FWS1') {
-        throw 'Expected FWS1 for -Combined -Asset'
+    if ($Combined -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAsset -AsByteStream -TotalCount 4)) -cnotin 'FWS1','FWS2') {
+        throw 'Expected FWS1 or FWS2 for -Combined -Asset'
     }
     $avatarDigest = (Get-FileHash -LiteralPath $serverAvatar).Hash.ToLowerInvariant()
     $avatarLength = (Get-Item -LiteralPath $serverAvatar).Length
@@ -125,6 +141,10 @@ if ($Combined -or $twoAvatars) {
     if ($HotSwap) { $port | Set-Content -Encoding ascii "$base/primary.port" }
 }
 if ($avatar) { $null = New-Item -ItemType File "$base/avatar" }
+if ($LegacyTaCZJar) {
+    $null = New-Item -ItemType File "$base/mixed-item"
+    $digest | Set-Content -Encoding ascii "$base/hash-x"
+}
 if ($LegacyYsmJar) {
     $null = New-Item -ItemType File "$base/mixed-avatar"
     $digest | Set-Content -Encoding ascii "$base/hash-x"
@@ -133,6 +153,13 @@ if ($Selector) { $null = New-Item -ItemType File "$base/selector" }
 if ($Workbench) { $null = New-Item -ItemType File "$base/workbench" }
 if ($Parts) {
     $null = New-Item -ItemType File "$base/parts"
+    if ($Refit) { $null = New-Item -ItemType File "$base/refit" }
+    if ($Optics) {
+        $null = New-Item -ItemType File "$base/optics"
+        @('[key]', 'HoldToAim = false', '[render]', 'ScopePipEnable = true', 'ScopePipAllowShaderPacks = true', 'ScopePipRerender = true',
+            'ScopePipRerenderInterval = 1', 'ScopePipIsolatePipeline = true') |
+            Set-Content -Encoding ascii "$base/ViewerA/config/tacz-client.toml"
+    }
     & "$PSScriptRoot/parts.ps1" -HostPack $HostPack -Destination "$base/fixture/fwprobe"
     $HostPack = "$base/fixture/fwprobe"
 }
@@ -167,7 +194,8 @@ if ($YsmJar) {
 if (!$avatar) {
     foreach ($game in $servers + $clients) {
         $null = New-Item "$game/mods","$game/tacz" -ItemType Directory -Force
-        Copy-Item -LiteralPath $TaCZJar -Destination "$game/mods"
+        $jar = if ($LegacyTaCZJar -and (Split-Path $game -Leaf) -eq 'ViewerB') { $LegacyTaCZJar } else { $TaCZJar }
+        Copy-Item -LiteralPath $jar -Destination "$game/mods"
         Copy-Item -LiteralPath $HostPack -Destination "$game/tacz/fwprobe" -Recurse
     }
 }
@@ -280,10 +308,18 @@ try {
         Wait-ProbeFiles 'second.ready'
     }
     Wait-ProbeFiles 'server.ready'
+    if ($Optics) {
+        # A drives the real scope controls. Let its window open last.
+        $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
+        $procs += $viewerB
+        Start-Sleep -Seconds 3
+    }
     $viewerA = Start-ViewerProbeProcess ViewerA -Isolate
     $procs += $viewerA
-    $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
-    $procs += $viewerB
+    if (!$Optics) {
+        $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
+        $procs += $viewerB
+    }
     if ($threeViewers) {
         $viewerC = Start-ViewerProbeProcess ViewerC -Isolate
         $procs += $viewerC
@@ -385,6 +421,32 @@ try {
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     $required = @()
+    if ($LegacyTaCZJar -and !(Select-String -LiteralPath "$serverDir/Server.log" -SimpleMatch 'MIXED_ITEM phase=9 authorizedB=true materialA=true materialB=false sentB=0' -Quiet)) {
+        throw 'Missing FWS2 legacy client capability check'
+    }
+    if ($material -and !$Cluster -and !$Burst) {
+        $required += 'ITEM_MAPS_PASS normal=256 specular=256 debugDump=0', 'ITEM_MAPS_RELEASE closed=2'
+        if ($IrisFixture) { $required += 'ITEM_MAPS_IRIS live=true pending=false','ITEM_MAPS_IRIS live=false pending=false' }
+        if ($RequirePbrSamplers) {
+            $contexts = @('THIRD_PERSON_RIGHT_HAND')
+            if (!$Workbench) { $contexts += 'hand', 'GROUND' }
+            if ($Optics) { $contexts += 'scope' }
+            foreach ($view in $contexts) { $required += "ITEM_MAPS_PROGRAM view=$view normals=true specular=true" }
+        }
+    }
+    if ($Optics) { $required += 'OPTIC_PASS held=true', 'OPTIC_PASS held=false' }
+    if ($Refit) {
+        foreach ($role in 'ViewerA','ViewerB') {
+            $events = @(Select-String -LiteralPath "$base/$role/$role.log" -SimpleMatch "REFIT_PASS $role ")
+            if ($events.Count -ne 7) { throw "Missing refit checkpoints for $role" }
+            $phases = if ($role -eq 'ViewerA') { 0,1,3,5,7,8,9 } else { 5,7,8,9 }
+            foreach ($stage in $phases) {
+                if (!(Select-String -LiteralPath "$base/$role/$role.log" -SimpleMatch "ATLAS_PASS $role phase=$stage frames=6 " -Quiet)) {
+                    throw "Missing HUD redraw check for $role phase $stage"
+                }
+            }
+        }
+    }
     if ($IrisFixture) {
         $required += "WORKBENCH_SHADER_TOGGLE enabled=true pack=$pack", "WORKBENCH_SHADER_TOGGLE enabled=false pack=$pack"
         $required += 'IRIS_PROGRAM world='

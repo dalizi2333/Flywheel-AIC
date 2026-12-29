@@ -66,6 +66,8 @@ final class GunTransfer {
 		a.getInventory().setItem(1, plain);
 		b.getInventory().setItem(0, plain.copy());
 		b.getInventory().setItem(1, ItemStack.EMPTY);
+		if (Probe.REFIT) b.getInventory().setItem(2, AttachmentItemBuilder.create().setId(Identifier.parse("fwprobe:brake")).build());
+		if (Probe.OPTICS) a.getInventory().setItem(2, AttachmentItemBuilder.create().setId(Identifier.parse("fwprobe:optic")).build());
 		sync(a, 0);
 		sync(b, 0);
 		ownership(a, 0);

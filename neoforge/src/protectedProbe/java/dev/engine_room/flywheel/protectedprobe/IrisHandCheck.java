@@ -36,6 +36,10 @@ final class IrisHandCheck {
 			return;
 		}
 		if (++stable < 5) return;
+		if (Probe.OPTICS && shaders && OpticCheck.start(net.minecraft.client.Minecraft.getInstance(), true)) {
+			stable = 0;
+			return;
+		}
 		LogUtils.getLogger().info("{} frames={} vertices={} revision={} {} {}",
 				shaders ? "IRIS_HAND_PASS" : "IRIS_HAND_RETURN", stable, GunCheck.MARE, revision,
 				GunCheck.status(), PartCheck.layers());

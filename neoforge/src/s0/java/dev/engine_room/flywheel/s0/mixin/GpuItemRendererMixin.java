@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import dev.engine_room.flywheel.backend.item.GpuItemRenderer;
 import dev.engine_room.flywheel.s0.FrameStats;
+import dev.engine_room.flywheel.s0.CompatibilityCheck;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 
 @Mixin(GpuItemRenderer.class)
@@ -22,7 +23,8 @@ abstract class GpuItemRendererMixin {
 	}
 
 	@Inject(method = "draw", at = @At("RETURN"))
-	private static void s0$end(CallbackInfoReturnable<Boolean> cir) {
+	private static void s0$end(SubmitNodeStorage.ItemSubmit item, CallbackInfoReturnable<Boolean> cir) {
+		CompatibilityCheck.item(item, cir.getReturnValueZ());
 		if (FrameStats.current != null) {
 			FrameStats.current.endItem(cir.getReturnValueZ());
 		}

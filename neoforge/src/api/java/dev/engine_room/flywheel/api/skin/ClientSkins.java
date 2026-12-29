@@ -21,6 +21,8 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 public final class ClientSkins {
 	public interface Receiver {
 		void replace(SkinUpdate update);
+		/** Advertise FWS2 only when replaceModel handles the complete pair of item maps. */
+		default boolean supportsItemMaterials() { return false; }
 		/** Material-only receivers must not keep a reusable binding for a model they never installed. */
 		default void replaceModel(SkinUpdate update, SkinAsset asset) {
 			throw new UnsupportedOperationException("Receiver does not support model replacements");
@@ -133,6 +135,11 @@ public final class ClientSkins {
 		});
 		bus.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> {
 			var listener = Minecraft.getInstance().getConnection();
+			if (listener != null && NetworkRegistry.hasChannel(listener, SkinItemMaterialReady.TYPE.id())) {
+				var items = RECEIVERS.entrySet().stream().filter(e -> e.getValue().supportsItemMaterials())
+						.map(Map.Entry::getKey).collect(java.util.stream.Collectors.toSet());
+				if (!items.isEmpty()) listener.send(new SkinItemMaterialReady(items));
+			}
 			if (listener != null && RECEIVERS.get(SkinAvatarUpdate.ADAPTER) instanceof AvatarReceiver avatar
 					&& avatar.supportsEffects() && NetworkRegistry.hasChannel(listener, SkinAvatarEffectsReady.TYPE.id()))
 				listener.send(SkinAvatarEffectsReady.INSTANCE);
@@ -175,6 +182,10 @@ public final class ClientSkins {
 
 	private static void accept(Connection source, SkinUpdate update, SkinAsset asset, long previousRevision) {
 		if (!current(source, update.adapter())) return;
+		if (asset != null && asset.material() != null && !RECEIVERS.get(update.adapter()).supportsItemMaterials()) {
+			withdraw(removal(update), true);
+			return;
+		}
 		if (asset != null && asset.effects() != null
 				&& !(RECEIVERS.get(update.adapter()) instanceof AvatarReceiver avatar && avatar.supportsEffects())) {
 			withdraw(removal(update), true);

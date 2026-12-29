@@ -20,7 +20,7 @@ import net.minecraft.resources.Identifier;
 
 /** Only observes the public fixture's three cuboid attachments and the host's glass. */
 public final class PartCheck {
-	private static final int[] COUNTS = {48, 72, 96, 24};
+	private static final int[] COUNTS = {48, 72, 96, 24, 24};
 	private static final String[] NAMES = {"muzzle", "grip", "scope"};
 	private static final Vector3f[] CENTERS = new Vector3f[4];
 	private static final int[] PASSED = new int[4];
@@ -36,18 +36,18 @@ public final class PartCheck {
 	}
 
 	private static final class Frame {
-		int mask, glassSamples, lenses;
+		int mask, glassSamples, lenses, brakes;
 		final int[] pieces = new int[3];
 		boolean opaque, late;
 
 		void reset() {
 			Arrays.fill(pieces, 0);
-			mask = glassSamples = lenses = 0;
+			mask = glassSamples = lenses = brakes = 0;
 			opaque = late = false;
 		}
 
 		boolean matches(int expected, int glassCount) {
-			if (mask != expected || late || opaque != (expected != 0) || lenses != glassCount) return false;
+			if (mask != expected || late || opaque != (expected != 0) || lenses != glassCount || brakes != (expected >> 4)) return false;
 			for (int i = 0; i < pieces.length; i++)
 				if (pieces[i] != ((expected >> i) & 1)) return false;
 			return true;
@@ -90,6 +90,14 @@ public final class PartCheck {
 		return (HAND.mask & 7) != 0;
 	}
 
+	static boolean refit(boolean observer, int mask) {
+		return HAND.matches(observer ? 8 : mask, 1) && WORLD.matches(observer ? mask : 8, 1);
+	}
+
+	static boolean scopeOrder() {
+		return HAND.opaque && !HAND.late && HAND.lenses == 1;
+	}
+
 	static void report(String role, int phase) {
 		LogUtils.getLogger().info("PART_FRAME {} phase={} hand={} world={}", role, phase, HAND, WORLD);
 		boolean a = Probe.A.equals(role);
@@ -113,6 +121,7 @@ public final class PartCheck {
 
 	private static int part(RenderType type, boolean panel) {
 		if (type == (panel ? glass : RenderTypes.entityTranslucent(texture("gear")))) return 3;
+		if (!panel && Probe.REFIT && type == RenderTypes.entityCutout(texture("brake"))) return 4;
 		for (int i = 0; i < NAMES.length; i++)
 			if (type == RenderTypes.entityCutout(texture(NAMES[i]))) return i;
 		return -1;
@@ -124,6 +133,8 @@ public final class PartCheck {
 
 	public static boolean draw(RenderType type, RenderPass pass, int base, int first, int count, int instances, MeshData mesh) {
 		if (!Probe.PARTS) return false;
+		if (OpticCheck.narrow()) return false;
+		if (OpticCheck.running() && OpticCheck.reticle(type, pass, base, first, count, instances)) return true;
 		boolean panel = WorkbenchCheck.drawing();
 		if (!panel && GunCheck.transfer != null && type == RenderTypes.entityCutout(texture("gear"))
 				&& !IrisCompat.isRenderShadow()) GunCheck.transfer.collector();
@@ -163,7 +174,8 @@ public final class PartCheck {
 			if (id == 3) {
 				frame.glassSamples += samples;
 				frame.lenses += vertices / COUNTS[3];
-			} else frame.pieces[id] += vertices / COUNTS[id];
+			} else if (id == 4) frame.brakes += vertices / COUNTS[id];
+			else frame.pieces[id] += vertices / COUNTS[id];
 		}
 		return true;
 	}

@@ -11,6 +11,7 @@ import com.mojang.logging.LogUtils;
 import org.jetbrains.annotations.Nullable;
 
 import dev.engine_room.flywheel.api.skin.SkinAvatarEffectsReady;
+import dev.engine_room.flywheel.api.skin.SkinItemMaterialReady;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
@@ -179,7 +180,8 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 			if (state == null) continue;
 			snapshot.put(id, new Lookup(state, state.sentRevision));
 			// Still poll grants and revisions, but avoid loading the same unsupported blob each page.
-			if (state.unsupportedDigest != null && SkinAvatarEffectsReady.receivedFrom(state.viewer))
+			if (state.unsupportedDigest != null && (avatars != null ? SkinAvatarEffectsReady.receivedFrom(state.viewer)
+					: SkinItemMaterialReady.receivedFrom(state.viewer, adapter)))
 				state.unsupportedDigest = null;
 			installed.put(id, state.unsupportedDigest != null ? state.unsupportedDigest :
 					state.backingOff(System.nanoTime()) ? state.failedDigest : state.model.digest());
@@ -224,7 +226,8 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 		if (!state.current(player) || !state.connection.isAcceptingMessages() || sessions.get(id) != state ||
 				(state.backingOff(System.nanoTime()) && state.failedDigest.equals(row.digest()))) return;
 		// The item may have changed hands or the player may have moved while SQL was in flight.
-		if (row.asset() != null && avatars != null && !SkinAvatarEffectsReady.supports(player, row.asset())) {
+		if (row.asset() != null && (avatars != null ? !SkinAvatarEffectsReady.supports(player, row.asset())
+				: !SkinItemMaterialReady.supports(player, adapter, row.asset()))) {
 			clear(player, state);
 			state.unsupportedDigest = row.digest();
 			return;

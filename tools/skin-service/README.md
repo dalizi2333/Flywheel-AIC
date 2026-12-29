@@ -21,6 +21,8 @@ node library/serve.mjs library/mare-io.fwskin
 
 ## 源码复测
 
+可选 `node tools/skin-service/make-mare.mjs build/mare-pbr.fwskin --pbr` 生成 65,034 字节的 [FWS2](../../docs/session-skins.md#fws2-物品材质)。它复用原有几何与图标，增加两张 16×16 LabPBR 材质图。省略 `--pbr` 保持 FWS1。使用生成器输出的对应摘要。公开演示只在登录时向声明相应能力的适配器发送 FWS2。测试按观察者授权、撤权、重装附件和开镜时使用 [专服探针](../../docs/s3-acceptance.md)。
+
 在 Flywheel 项目构建 `:flywheel-neoforge:jar` 后执行以下命令。服务启动时将指定文件读入内存，输出端口和目录。可通过 `GET /v1/catalog` 查看摘要。更换文件后重启服务并更新受信配置。正式接入不能把不可信目录提供的摘要当作授权。
 
 ```powershell

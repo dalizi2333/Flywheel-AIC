@@ -4,6 +4,7 @@ import dev.engine_room.flywheel.api.skin.EntitySkins;
 import dev.engine_room.flywheel.api.skin.SkinAvatarEffectsReady;
 import dev.engine_room.flywheel.api.skin.SkinAvatarReady;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
+import dev.engine_room.flywheel.api.skin.SkinItemMaterialReady;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRejection;
@@ -22,10 +23,15 @@ public final class SkinTransport {
 	public SkinTransport(IEventBus bus) {
 		EntitySkins.install(bus);
 		var bridge = ServerSkinService.install();
+		var demo = bridge == null ? SessionSkinDemo.install() : null;
 		bus.addListener(RegisterPayloadHandlersEvent.class, event -> {
 			var channel = event.registrar("1").optional();
 			channel.playToClient(SkinUpdate.TYPE, SkinUpdate.CODEC);
 			channel.playToClient(SkinModelUpdate.TYPE, SkinModelUpdate.CODEC);
+			channel.playToServer(SkinItemMaterialReady.TYPE, SkinItemMaterialReady.CODEC, (receipt, ctx) -> {
+				if (receipt.received(ctx) && demo != null && ctx.player() instanceof ServerPlayer player)
+					demo.send(player, true);
+			});
 			channel.playToClient(SkinAvatarUpdate.TYPE, SkinAvatarUpdate.CODEC);
 			channel.playToServer(SkinAvatarEffectsReady.TYPE, SkinAvatarEffectsReady.CODEC, SkinAvatarEffectsReady::received);
 			channel.playToServer(SkinAvatarReady.TYPE, SkinAvatarReady.CODEC, (receipt, ctx) -> {

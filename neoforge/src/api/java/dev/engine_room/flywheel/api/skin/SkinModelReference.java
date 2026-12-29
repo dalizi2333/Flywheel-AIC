@@ -10,7 +10,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
-/** Another independently authorized target using an FWS1, FWY1 or FWY2 sent on this adapter and connection. */
+/** Another independently authorized target using an FWS or FWY sent on this adapter and connection. */
 public record SkinModelReference(Identifier adapter, Identifier target, long revision, String digest)
 		implements CustomPacketPayload {
 	public static final Type<SkinModelReference> TYPE = new Type<>(Identifier.fromNamespaceAndPath("flywheel", "skin_ref_v1"));

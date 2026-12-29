@@ -11,7 +11,9 @@ const colors = {
   cream:0xfff5da, snow:0xfffafa, silk:0xe2c4c0, pink:0xff9383, skin:0xffd4b6, glow:0xfff49b,
   amber:0xff820d, blue:0x64d8de, night:0x1c3852
 };
-const palette=[], groups = {rim:[],plate:[],axle:[]};
+const pbr = process.argv[3] === '--pbr';
+assert(process.argv.length <= 3 || (pbr && process.argv.length === 4), 'Usage: make-mare.mjs output.fwskin [--pbr]');
+const palette=[], materials=[], groups = {rim:[],plate:[],axle:[]};
 const shade = (name,f) => [16,8,0].reduce((v,s)=> v | Math.min(255,Math.round((colors[name]>>s&255)*f))<<s,0);
 const faces=[[0,2,3,1],[4,5,7,6],[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3]];
 let part='rim';
@@ -25,7 +27,10 @@ function box(x,y,z,w,h,d,name,angle=0) {
   for(let i=0;i<6;i++) {
     const rgb=shade(name,[1,1,.76,.86,.61,1.10][i]);
     let slot=palette.indexOf(rgb);
-    if(slot<0)slot=palette.push(rgb)-1;
+    if(slot<0){
+      slot=palette.push(rgb)-1;
+      materials.push({name,face:i});
+    }
     const u=(slot%16+.5)/16, v=(Math.floor(slot/16)+.5)/16;
     groups[part].push(faces[i].map(k=>[...corners[k],u,v]));
   }
@@ -130,7 +135,7 @@ const data=Buffer.alloc(180224);
 let off=0;
 const byte=x=>off=data.writeUInt8(x,off), word=x=>off=data.writeUInt16BE(x,off);
 const int=x=>off=data.writeUInt32BE(x>>>0,off);
-int(0x46575331);
+int(pbr ? 0x46575332 : 0x46575331);
 assert(palette.length<=256);
 for(let i=0;i<256;i++)int(0xff000000|(palette[i]??0));
 for(let v of icon)int(v);
@@ -143,6 +148,24 @@ for(const [name,faces] of Object.entries(groups)){
    for(let q of [x,-y,z-pivot])off=data.writeInt16BE(Math.round(q*64),off);
    word(Math.round(u*65535));word(Math.round(v*65535));
  }
+}
+if (pbr) {
+  // The original palette UVs select one swatch per face. Keep the same albedo, icon and mesh.
+  // LabPBR: XY, AO, height in _n. Smoothness, F0 / metal id, porosity, emission in _s.
+  const metal = {gold:231, brass:255, copper:234, night:230, ink:230};
+  for (let i=0;i<256;i++) {
+    const {name,face}=materials[i]??{};
+    const bevel = name in metal ? 14 : 5;
+    const dx = face===2 ? -bevel : face===3 ? bevel : 0;
+    const dy = face===4 ? bevel : face===5 ? -bevel : 0;
+    int(0xff000000 | (128+dx)<<16 | (128+dy)<<8 | (face===4 ? 218 : 255));
+  }
+  for (let i=0;i<256;i++) {
+    const {name}=materials[i]??{};
+    const glow = name==='glow' ? 214 : name==='amber' ? 108 : 0;
+    const smooth = name==='gold' ? 226 : name in metal ? 182 : name==='silk' ? 109 : 52;
+    int(glow<<24 | smooth<<16 | (metal[name]??10)<<8);
+  }
 }
 const asset=data.subarray(0,off);
 assert(quads<=4096);

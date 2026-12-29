@@ -3,7 +3,7 @@ package dev.engine_room.flywheel.api.skin;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Client-thread accounting. A model owns one FWS1 array, decoded pixels and a texture pair per adapter. */
+/** Client-thread accounting. Each adapter shares the encoded model, decoded pixels and textures. */
 final class SkinResidency<K> {
 	// Reserve space for per-target adapter/GUI state even for a shared model or a one-pixel image.
 	static final int BINDING_BYTES = 1024;
@@ -44,6 +44,7 @@ final class SkinResidency<K> {
 	}
 
 	private static int extraTextures(SkinAsset model) {
+		if (model.material() != null) return pixels(model.material().normal()) + pixels(model.material().specular());
 		return model.effects() == null ? 0 : model.effects().textureBytes();
 	}
 

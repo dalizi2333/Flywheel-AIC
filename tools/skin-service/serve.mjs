@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Read-only localhost development catalog. Accepts explicit FWS1 files only, never request paths.
+// Read-only localhost development catalog. Accepts explicit FWS1/FWS2 fixtures only, never request paths.
 import { readFileSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { createServer } from 'node:http';
@@ -12,7 +12,8 @@ for (const file of files) {
   if (!file.endsWith('.fwskin') || !statSync(file).isFile() || statSync(file).size > 180224)
     throw Error('Expected a bounded .fwskin file');
   const body = readFileSync(file);
-  if (body.length > 180224 || body.toString('ascii', 0, 4) !== 'FWS1') throw Error('Invalid FWS1 file');
+  if (body.length > 180224 || !['FWS1', 'FWS2'].includes(body.toString('latin1', 0, 4)))
+    throw Error('Invalid FWS1/FWS2 file');
   const sha256 = createHash('sha256').update(body).digest('hex');
   records.set('/v1/assets/' + sha256, body);
   catalog.push({ name: basename(file, '.fwskin'), bytes: body.length, sha256 });

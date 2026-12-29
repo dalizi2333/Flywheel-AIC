@@ -17,6 +17,7 @@ import dev.engine_room.flywheel.api.skin.SkinAsset;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinAvatarEffectsReady;
 import dev.engine_room.flywheel.api.skin.SkinDatabase;
+import dev.engine_room.flywheel.api.skin.SkinItemMaterialReady;
 import dev.engine_room.flywheel.api.skin.SkinModelReference;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarUpdate;
@@ -140,10 +141,11 @@ public final class ProtectedServer {
 			var row = entry.getValue();
 			if (SUBJECT_B.equals(row.subject())) {
 				foundB = true;
-				if (MIXED) {
+				if (MIXED || MIXED_ITEM) {
 					invalid |= !HASH_X.equals(row.digest()) || row.revision() != 1;
 					if (row.asset() != null) {
-						invalid |= row.asset().effects() == null || !HASH_X.equals(row.asset().digest());
+						invalid |= (MIXED ? row.asset().effects() == null : row.asset().material() == null)
+								|| !HASH_X.equals(row.asset().digest());
 						legacyResolved = true;
 					}
 				} else invalid |= row.digest() != null || row.asset() != null || row.revision() != 1;
@@ -176,8 +178,8 @@ public final class ProtectedServer {
 			avatarSize = seedBinding(Path.of("mare-io.fwavatar"), true);
 		}
 		size = seedBinding(Path.of("mare-io.fwskin"), false);
-		// Explicitly authorize the legacy receiver. Permission alone must not cause an FWY2 send.
-		if (MIXED) authorize(true, digest, SUBJECT_B);
+		// Explicitly authorize the legacy receiver. Permission alone must not cause an FWY2/FWS2 send.
+		if (MIXED || MIXED_ITEM) authorize(true, digest, SUBJECT_B);
 	}
 
 	private int seedBinding(Path file, boolean remote) throws Exception {
@@ -379,6 +381,14 @@ public final class ProtectedServer {
 	private void verifyLookups() {
 		synchronized (ProtectedServer.class) {
 			if (invalid) throw new AssertionError("Wrong binding or grant to B");
+			if (MIXED_ITEM) {
+				var adapter = Identifier.parse("tacz:display");
+				if (!legacyResolved || !SkinItemMaterialReady.receivedFrom(first, adapter)
+						|| SkinItemMaterialReady.receivedFrom(second, adapter))
+					throw new AssertionError("Expected two registry lookups, only A with FWS2 renderer support");
+				LogUtils.getLogger().info("MIXED_ITEM phase={} authorizedB=true materialA=true materialB=false sentB={}",
+						phase, Receipt.sentBytes(B));
+			}
 			if (MIXED) {
 				if (!legacyResolved || !SkinAvatarEffectsReady.receivedFrom(first) || SkinAvatarEffectsReady.receivedFrom(second))
 					throw new AssertionError("Expected two registry lookups, only A with FWY2 renderer support");

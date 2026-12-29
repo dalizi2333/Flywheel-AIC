@@ -26,9 +26,11 @@ public final class ProtectedClient {
 	private boolean acknowledged, finished, walking;
 	private double homeZ;
 	private IrisHandCheck irisHand;
+	private RefitCheck refit;
 	private boolean transferStarted;
 
 	public ProtectedClient() {
+		if (REFIT) AtlasCheck.install();
 		if (WORKBENCH) WorkbenchCheck.install();
 		if (AVATAR || COMBINED) AvatarCheck.install();
 		if (HOT) {
@@ -45,6 +47,7 @@ public final class ProtectedClient {
 			if (finished) return;
 			var mc = Minecraft.getInstance();
 			try {
+				if (REFIT) AtlasCheck.finishFrame();
 				step(mc);
 			} catch (Exception | AssertionError e) {
 				finished = true;
@@ -173,8 +176,16 @@ public final class ProtectedClient {
 		int refs = first ? expectedReferences() : 0;
 		if (Receipt.models() > models || Receipt.clears() > clears || Receipt.references() > refs)
 			throw new AssertionError("Unexpected payload at " + role + " phase " + phase);
+		if (OPTICS && OpticCheck.running()) {
+			OpticCheck.tick(mc);
+			return;
+		}
 		if (irisHand != null && irisHand.running()) {
 			irisHand.tick();
+			return;
+		}
+		if (refit != null && !refit.done()) {
+			refit.tick(mc);
 			return;
 		}
 		// A menu can hide normal hand and world draws. Check those before opening and after closing.
@@ -228,6 +239,15 @@ public final class ProtectedClient {
 		}
 		// Hold stable frames long enough for the server to check a fresh registry page.
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(RETRY && phase == 5 ? 6 : 2)) return;
+		if (REFIT && phase == 5 && refit == null) {
+			refit = new RefitCheck(first);
+			frames = 0;
+			return;
+		}
+		if (OPTICS && first && (phase == 5 || !SHADERS && phase == 1) && OpticCheck.start(mc, phase == 1)) {
+			frames = 0;
+			return;
+		}
 		if (SELECTOR && first && phase == 1 && !SelectorCheck.awaitRevoke(mc)) return;
 		if (!AVATAR && !MANY && !installed) GunCheck.released();
 		if (SPLIT) SharedResidency.verify(installed ? 1 : 0);

@@ -51,6 +51,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 
 	public static void samples(int count) {
 		lastSamples = count;
+		if (OpticCheck.running()) OpticCheck.rigid(count);
 	}
 
 	static void install() {
@@ -59,6 +60,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 			if (PolyMeshGpuRenderer.observer == null) PolyMeshGpuRenderer.observer = INSTANCE;
 			draws = vertices = uploads = handTotal = 0;
 			if (Probe.PARTS) PartCheck.beginFrame();
+			if (OpticCheck.running()) OpticCheck.beginFrame();
 			ground = remote = plain = worldUploads = 0;
 			remoteKey = null;
 			lastSamples = handSamples = groundSamples = remoteSamples = 0;
@@ -100,6 +102,11 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 
 	@Override
 	public void worldDrawn(ItemDisplayContext context, Identifier key, boolean replacement, int count) {
+		if (OpticCheck.narrow()) {
+			OpticCheck.world(context, key, replacement, count, lastSamples);
+			lastSamples = 0;
+			return;
+		}
 		if (Probe.PARTS) PartCheck.opaque(false);
 		if (!Probe.OBSERVERS) return;
 		int samples = lastSamples;
@@ -148,7 +155,8 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (model == null || !Probe.TARGET.equals(entry.display()) || !model.texture.equals(entry.texture())
 				|| entry.bone().vertexBuffer.isClosed() || query != 0)
 			throw new AssertionError("Wrong shader range " + firstVertex + " " + status());
-		if (transfer != null) transfer.before(entry, firstVertex);
+		if (OpticCheck.narrow()) OpticCheck.before(entry, firstVertex);
+		else if (transfer != null) transfer.before(entry, firstVertex);
 		else if ((entry.world() != null) != Probe.WORKBENCH || entry.bone().vertexBuffer != shaderVbo
 				|| firstVertex != shaderVertices) throw new AssertionError("Unexpected range " + firstVertex);
 		// Keep the receiver's upload stack completely free of I/O, including probe logs.
@@ -172,10 +180,14 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 			query = 0;
 		}
 		if (!completed) return; // Do not mask a failed draw with a stale texture assertion.
-		shaderSamples += passed;
-		if (transfer != null) transfer.after(entry, passed);
-		shaderRanges++;
-		shaderVertices += entry.bone().indexCount / 6 * 4;
+		if (OpticCheck.narrow()) OpticCheck.after(entry, passed);
+		else {
+			shaderSamples += passed;
+			if (transfer != null) transfer.after(entry, passed);
+			shaderRanges++;
+			shaderVertices += entry.bone().indexCount / 6 * 4;
+			if (OpticCheck.running() && entry.world() == null) OpticCheck.handRange(passed);
+		}
 		var texture = Minecraft.getInstance().getTextureManager().getTexture(entry.texture()).getTexture();
 		int active = glGetInteger(GL_ACTIVE_TEXTURE);
 		try {
@@ -185,6 +197,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 			int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
 			if (bound != gl.glId() || program == 0)
 				throw new AssertionError("Iris albedo expected=" + gl.glId() + " bound=" + bound + " program=" + program);
+			MaterialCheck.range(program, entry);
 			if (shaderProgram != program) {
 				int normal = glGetUniformLocation(program, "iris_NormalMat");
 				int inverse = glGetUniformLocation(program, "iris_ModelViewMatInverse");
@@ -227,6 +240,22 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		var player = Minecraft.getInstance().player;
 		return !batched && draws == 3 && handTotal == MARE && shaderMesh() && player != null
 				&& Probe.TARGET.equals(ItemSkins.modelKey(player.getMainHandItem())) && vbo != null && vbo.isClosed();
+	}
+
+	static int replacementUploads() {
+		return mareUploads + totalWorldUploads + shaderUploads + (transfer == null ? 0 : transfer.uploads());
+	}
+
+	static boolean scoped(boolean held) {
+		if (handTotal != (held ? MARE : ORIGINAL) || (held ? plain : remote) != (held ? ORIGINAL : MARE)) return false;
+		if (Probe.SHADERS) return !batched && draws == 3 && shaderVertices == MARE && shaderRanges == 3 && shaderSamples > 0;
+		return batched && draws == 1 && handSamples > 0 && remoteSamples > 0 && worldUploads == 0 && uploads == 0;
+	}
+
+	static boolean refit(boolean observer) {
+		if (observer && transfer != null) return transferMatches(true, 5);
+		return batched && draws == 1 && handTotal == ORIGINAL && handSamples > 0
+				&& uploads == 0 && worldMatches(observer, 5, observer);
 	}
 
 	static boolean returnHand() {
@@ -307,6 +336,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (model == null || ItemSkins.revision(Probe.TARGET) <= 0 || model.asset.vertexCount() != MARE) return false;
 
 		if (base == null || checkedUploads != mareUploads) {
+			MaterialCheck.mounted(model);
 			var next = image(model.texture, model.asset.palette());
 			var nextIcon = image(model.texture.withSuffix("_icon"), model.asset.icon());
 			if (base != null && next.gpu != base.gpu) base.assertClosed();
@@ -372,6 +402,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	}
 
 	static void released() {
+		MaterialCheck.released();
 		for (var buffer : transferBuffers)
 			if (!buffer.isClosed()) throw new AssertionError("Transfer shader VBO still open");
 		transferBuffers.clear();

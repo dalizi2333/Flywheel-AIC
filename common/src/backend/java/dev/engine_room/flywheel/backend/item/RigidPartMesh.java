@@ -22,6 +22,7 @@ import com.mojang.blaze3d.vertex.VertexFormatElement;
 
 import dev.engine_room.flywheel.lib.util.IdentifierUtil;
 import net.minecraft.client.renderer.DynamicUniformStorage;
+import net.minecraft.resources.Identifier;
 
 /**
  * Experimental resident cutout mesh for a set of independently posed rigid parts.
@@ -32,24 +33,30 @@ import net.minecraft.client.renderer.DynamicUniformStorage;
 public final class RigidPartMesh implements AutoCloseable {
 	public static final int MAX_PARTS = PartRanges.MAX_PARTS;
 	private static final int MATRIX_BYTES = 64;
-	private static final RenderPipeline PIPELINE = RenderPipeline.builder()
-			.withLocation(IdentifierUtil.id("pipeline/rigid_part_cutout"))
-			.withVertexShader(IdentifierUtil.id("core/rigid_part_cutout"))
-			.withFragmentShader("core/entity")
-			.withShaderDefine("NO_CARDINAL_LIGHTING")
-			.withShaderDefine("NO_OVERLAY")
-			.withShaderDefine("ALPHA_CUTOUT", 0.1f)
-			.withUniform("DynamicTransforms", UniformType.UNIFORM_BUFFER)
-			.withUniform("Projection", UniformType.UNIFORM_BUFFER)
-			.withUniform("Fog", UniformType.UNIFORM_BUFFER)
-			.withUniform("FlwPartTransforms", UniformType.UNIFORM_BUFFER)
-			.withSampler("Sampler0")
-			.withSampler("Sampler2")
-			.withCull(false)
-			.withVertexFormat(DefaultVertexFormat.ENTITY, VertexFormat.Mode.QUADS)
-			.withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, true))
-			.withColorTargetState(new ColorTargetState(java.util.Optional.empty(), ColorTargetState.WRITE_COLOR))
+	private static final RenderPipeline PIPELINE = cutoutBuilder(IdentifierUtil.id("pipeline/rigid_part_cutout"),
+			Identifier.parse("minecraft:core/entity"))
 			.build();
+
+	/** Derive a host material (e.g. a lens mask) without changing the vertex layout or rebaking the mesh. */
+	public static RenderPipeline.Builder cutoutBuilder(Identifier location, Identifier fragment) {
+		return RenderPipeline.builder()
+				.withLocation(location)
+				.withVertexShader(IdentifierUtil.id("core/rigid_part_cutout"))
+				.withFragmentShader(fragment)
+				.withShaderDefine("NO_CARDINAL_LIGHTING")
+				.withShaderDefine("NO_OVERLAY")
+				.withShaderDefine("ALPHA_CUTOUT", 0.1f)
+				.withUniform("DynamicTransforms", UniformType.UNIFORM_BUFFER)
+				.withUniform("Projection", UniformType.UNIFORM_BUFFER)
+				.withUniform("Fog", UniformType.UNIFORM_BUFFER)
+				.withUniform("FlwPartTransforms", UniformType.UNIFORM_BUFFER)
+				.withSampler("Sampler0")
+				.withSampler("Sampler2")
+				.withCull(false)
+				.withVertexFormat(DefaultVertexFormat.ENTITY, VertexFormat.Mode.QUADS)
+				.withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, true))
+				.withColorTargetState(new ColorTargetState(java.util.Optional.empty(), ColorTargetState.WRITE_COLOR));
+	}
 
 	private final GpuBuffer vertices;
 	private final int[] starts;

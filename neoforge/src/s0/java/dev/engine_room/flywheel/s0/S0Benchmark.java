@@ -36,7 +36,7 @@ import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 
-/** Standalone development client. Only the runS0 configuration loads this mod. */
+/** Development-only clients. S3 uses only the hooks and assets, never the benchmark workload. */
 @Mod("flywheel_s0")
 public final class S0Benchmark {
 	private static final Logger LOGGER = LoggerFactory.getLogger("Flywheel S0");
@@ -66,6 +66,10 @@ public final class S0Benchmark {
 	private List<BakedQuad> mesh;
 
 	public S0Benchmark() {
+		if (System.getProperty("flywheel.test.s3") != null) {
+			new CompatibilityCheck(System.getProperty("flywheel.test.s3"));
+			return;
+		}
 		if (!Boolean.getBoolean("flywheel.test.s0")) {
 			return;
 		}

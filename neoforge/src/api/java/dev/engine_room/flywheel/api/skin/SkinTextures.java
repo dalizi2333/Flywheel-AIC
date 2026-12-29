@@ -1,9 +1,13 @@
 package dev.engine_room.flywheel.api.skin;
 
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 
+import com.mojang.blaze3d.platform.NativeImage;
+
+import dev.engine_room.flywheel.api.internal.SessionMaterialLink;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
@@ -16,7 +20,7 @@ public final class SkinTextures implements ClientSkins.Receiver {
 	public record Binding(Identifier base, Identifier icon, Object iconIdentity, long revision) {}
 
 	// Canonical model deliveries share the same immutable pixel objects. GUI identities remain per target.
-	private record Material(SkinPixels base, SkinPixels icon) {}
+	private record Material(SkinPixels base, SkinPixels icon, SkinAsset.ItemMaterial maps) {}
 	private record Installation(Shared textures, Binding binding) {}
 
 	private static final class Shared {
@@ -24,26 +28,41 @@ public final class SkinTextures implements ClientSkins.Receiver {
 		final int slot;
 		final Identifier base;
 		final Identifier icon;
+		final ArrayDeque<Identifier> owned = new ArrayDeque<>(4);
+		Runnable detach;
 		int references;
 
 		Shared(Material material, int slot, String path) {
 			this.material = material;
 			this.slot = slot;
-			base = upload(path, material.base());
 			try {
-				icon = material.icon() == null ? base : upload(path + "_icon", material.icon());
-			} catch (RuntimeException failure) {
-				Minecraft.getInstance().getTextureManager().release(base);
+				base = acquire(path, material.base());
+				icon = material.icon() == null ? base : acquire(path + "_icon", material.icon());
+				if (material.maps() != null) {
+					var normal = acquire(path + "_n", material.maps().normal());
+					var specular = acquire(path + "_s", material.maps().specular());
+					var manager = Minecraft.getInstance().getTextureManager();
+					detach = SessionMaterialLink.INSTANCE.attach(manager.getTexture(base),
+							manager.getTexture(normal), manager.getTexture(specular));
+				}
+			} catch (RuntimeException | LinkageError failure) {
+				release();
 				throw failure;
 			}
+		}
+
+		private Identifier acquire(String path, SkinPixels pixels) {
+			var id = upload(path, pixels);
+			owned.addFirst(id);
+			return id;
 		}
 
 		void release() {
 			var textures = Minecraft.getInstance().getTextureManager();
 			try {
-				textures.release(base);
+				if (detach != null) detach.run();
 			} finally {
-				if (!icon.equals(base)) textures.release(icon);
+				while (!owned.isEmpty()) textures.release(owned.removeFirst());
 			}
 		}
 	}
@@ -62,12 +81,23 @@ public final class SkinTextures implements ClientSkins.Receiver {
 
 	@Override
 	public void replace(SkinUpdate update) {
+		install(update, null);
+	}
+
+	/** Install all maps before publishing the new binding. Never attach model maps to an unrelated recolor. */
+	public void installItem(SkinUpdate update, SkinAsset asset) {
+		if (asset.isAvatar() || asset.palette() != update.base() || asset.icon() != update.icon())
+			throw new IllegalArgumentException("Mismatched item material");
+		install(update, asset.material());
+	}
+
+	private void install(SkinUpdate update, SkinAsset.ItemMaterial maps) {
 		Installation old;
 		if (update.base() == null) {
 			old = active.remove(update.target());
 		} else {
 			// Acquire before releasing the old pair. Recycle names to bound RenderType caches across churn.
-			var material = new Material(update.base(), update.icon());
+			var material = new Material(update.base(), update.icon(), maps);
 			var textures = shared.computeIfAbsent(material, this::allocate);
 			textures.references++;
 			var binding = new Binding(textures.base, textures.icon, new Object(), update.revision());
@@ -85,9 +115,9 @@ public final class SkinTextures implements ClientSkins.Receiver {
 		int slot = free.isEmpty() ? nextSlot++ : free.removeFirst();
 		try {
 			return new Shared(material, slot, "session/" + pool + "/" + slot);
-		} catch (RuntimeException failure) {
+		} catch (RuntimeException | LinkageError failure) {
 			free.addLast(slot);
-			throw failure;
+			throw new IllegalStateException("Cannot upload session material", failure);
 		}
 	}
 
@@ -96,7 +126,7 @@ public final class SkinTextures implements ClientSkins.Receiver {
 		var image = ClientSkins.image(pixels);
 		DynamicTexture texture = null;
 		try {
-			texture = new DynamicTexture(id::toString, image);
+			texture = new SessionTexture(id, image);
 			Minecraft.getInstance().getTextureManager().register(id, texture);
 			return id;
 		} catch (RuntimeException failure) {
@@ -104,6 +134,15 @@ public final class SkinTextures implements ClientSkins.Receiver {
 			else image.close();
 			throw failure;
 		}
+	}
+
+	/** TextureManager's debug atlas dump must not serialize session pixels. */
+	private static final class SessionTexture extends DynamicTexture {
+		SessionTexture(Identifier id, NativeImage image) {
+			super(id::toString, image);
+		}
+
+		@Override public void dumpContents(Identifier id, Path directory) {}
 	}
 
 	@Override
