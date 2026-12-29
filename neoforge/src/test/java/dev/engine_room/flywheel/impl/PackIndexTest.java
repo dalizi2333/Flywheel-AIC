@@ -111,6 +111,32 @@ class PackIndexTest {
 	}
 
 	@Test
+	void badOptionalModelCanOnlyReuseVerifiedHitsFromBeforeTheRollback() throws Exception {
+		var good = source("keep", 1, 2);
+		var old = source("change", 1, 3);
+		var removed = source("remove", 2, 3);
+		var initial = index().synchronize(List.of(good, old, removed));
+		var sources = new ArrayList<>(List.of(good, source("change", 4, 4)));
+		for (int i = 0; i < 36; i++) sources.add(source("new-" + i, i, 2));
+		sources.add(new PackSource("broken", "v1", "v1", good.files(), () -> {
+			throw new IllegalArgumentException("untrusted model message");
+		}));
+		var failure = assertThrows(PackIndex.EntryFailure.class, () -> index().synchronize(sources));
+		assertEquals("broken", failure.id());
+		assertFalse(failure.getMessage().contains("untrusted"));
+		assertEquals(Map.of("keep", initial.handles().get("keep")), failure.verified());
+		assertArrayEquals(new byte[]{1, 2}, index().read(failure.verified().get("keep")));
+		assertEquals(initial.handles(), PackIndex.published(game, "demo").handles());
+
+		var unreadable = new PackSource("missing", "v1", "v1",
+				Map.of("a", () -> { throw new IOException("private path"); }), () -> new byte[]{1});
+		var io = assertThrows(PackIndex.EntryFailure.class, () -> index().synchronize(List.of(good, unreadable)));
+		assertEquals("missing", io.id());
+		assertTrue(io.verified().isEmpty());
+		assertEquals(initial.handles(), PackIndex.published(game, "demo").handles());
+	}
+
+	@Test
 	void corruptBlobAndInvalidDatabaseAreRebuiltOnlyInDisposableIndex() throws Exception {
 		var inputs = List.of(source("a", 1, 2), source("b", 2, 3));
 		var first = index().synchronize(inputs);

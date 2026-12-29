@@ -11,7 +11,7 @@
 | 独立服务器 | 默认使用该实例的 SQLite。多个进程需要共享资产时，可显式开启 PostgreSQL 并使用相同服组 |
 | 管理工具 | `--local 游戏目录` 操作指定实例的 SQLite。省略时只按环境变量连 PostgreSQL，连不上就报告失败。工具不会猜测专服当前使用哪一份库 |
 
-库中保存模型、按观察者授予的摘要权限和展示目标的绑定。安装新库不会扫描已有 YSM 模型目录。默认目标是玩家自己的 `ysm:active`，其他玩家外观和逐物品展示请按[适配器设置](flywheel-aic-postgres.md#启用)开启。库存数据由物品宿主管理。
+库中保存模型、按观察者授予的摘要权限和展示目标的绑定。[本机模型扫描和数据包编译](minecraft-asset-hosting.md)使用独立的可重建索引，不会把现有模型目录自动导入授权库。默认目标是玩家自己的 `ysm:active`，其他玩家外观和逐物品展示请按[适配器设置](flywheel-aic-postgres.md#启用)开启。库存数据由物品宿主管理。
 
 ## 可选的外部库
 
@@ -61,7 +61,7 @@ java -cp $cp $tool --local $game show $id
 java -cp $cp $tool --local $game revoke $id 1
 ```
 
-新绑定从版本 0 开始。每次修改传入上次 `show` 返回的版本，成功后加一。只取消当前目标用 `unbind`，移除该观察者对整个摘要的授权及相关绑定用 `revoke`。两者都保留主人导入的模型。只有显式 `equip` 才导入文件。角色支持已打包的 FWY1/FWY2，物品使用 FWS1/FWS2，具体大小与能力检查沿用[会话协议](session-skins.md)。在专服使用其他服组时，管理终端需设置相同的 `FW_REALM`。工具不读取服务器 TOML。
+新绑定从版本 0 开始。每次修改传入上次 `show` 返回的版本，成功后加一。只取消当前目标用 `unbind`，移除该观察者对整个摘要的授权及相关绑定用 `revoke`。两者都保留主人导入的模型。显式 `equip` 导入文件，[`equip-index`](minecraft-asset-hosting.md#明确导入与授权) 可导入已确认摘要的数据包产物。角色支持已打包的 FWY1/FWY2，物品使用 FWS1/FWS2，具体大小与能力检查沿用[会话协议](session-skins.md)。在专服使用其他服组时，管理终端需设置相同的 `FW_REALM`。工具不读取服务器 TOML。
 
 ## 本机复测
 

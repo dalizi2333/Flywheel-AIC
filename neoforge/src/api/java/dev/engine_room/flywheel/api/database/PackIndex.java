@@ -44,6 +44,25 @@ public final class PackIndex {
 	/** No source closures, decoded structures or GPU resources escape in an index result. */
 	public record Handle(String id, String format, String digest) {}
 
+	/**
+	 * A source could not be read or compiled. The transaction rolled back. Only unchanged
+	 * products verified in the same scan may be reused by a local, optional model selector.
+	 * A server must keep its previously published snapshot, including items absent from this scan.
+	 */
+	public static final class EntryFailure extends IOException {
+		private final String id;
+		private final Map<String, Handle> verified;
+
+		private EntryFailure(String id, Map<String, Handle> verified, Throwable cause) {
+			super("Failed to read or compile a local asset", cause);
+			this.id = id;
+			this.verified = Map.copyOf(verified);
+		}
+
+		public String id() { return id; }
+		public Map<String, Handle> verified() { return verified; }
+	}
+
 	public record Check(Map<String, Status> entries, Set<String> removed) {
 		public Check {
 			entries = Map.copyOf(entries);
@@ -127,6 +146,39 @@ public final class PackIndex {
 		return file;
 	}
 
+	/** Last committed non-live view for operator tools. Handles are still checked on each read. */
+	public record Published(PackIndex index, Map<String, Handle> handles) {
+		public Published {
+			handles = Map.copyOf(handles);
+		}
+	}
+
+	/** Read metadata only. Never creates a missing catalog or compiles source files. */
+	public static Published published(Path game, String scope) throws IOException {
+		var file = new PackIndex(game, scope, "unpublished").file;
+		if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) throw new IOException("Missing pack index");
+		try (var db = LocalAssetDatabase.connect(file); var sql = db.createStatement()) {
+			sql.execute("PRAGMA query_only=ON");
+			sql.execute("PRAGMA trusted_schema=OFF");
+			try (var version = sql.executeQuery("PRAGMA user_version")) {
+				if (!version.next() || version.getInt(1) != 1) throw new IOException("Unknown pack index format");
+			}
+			var handles = new LinkedHashMap<String, Handle>();
+			String generation = null;
+			try (var result = sql.executeQuery("SELECT id,format,digest,generation FROM product ORDER BY id")) {
+				while (result.next()) {
+					if (generation == null) generation = result.getString(4);
+					if (!generation.equals(result.getString(4))) throw new IOException("Inconsistent pack generation");
+					var handle = new Handle(result.getString(1), result.getString(2), result.getString(3));
+					handles.put(handle.id, handle);
+				}
+			}
+			return new Published(new PackIndex(game, scope, generation == null ? "empty" : generation), handles);
+		} catch (SQLException failure) {
+			throw new IOException("Cannot read published pack metadata", failure);
+		}
+	}
+
 	/** Dry run. Never invokes an adapter compiler or retires a removed entry. */
 	public Check inspect(Collection<PackSource> sources) throws IOException {
 		return update(sources, false, null).check;
@@ -190,7 +242,15 @@ public final class PackIndex {
 				var check = compare(db, scan, handles, staging);
 				if (publish) {
 					var pending = scan.sources.values().stream().filter(s -> !handles.containsKey(s.id())).toList();
-					if (!pending.isEmpty()) compile(db, scan, pending, handles, staging);
+					if (!pending.isEmpty()) {
+						try {
+							compile(db, scan, pending, handles, staging);
+						} catch (EntryFailure failed) {
+							// Rollback also discards handles created in earlier SQL batches.
+							handles.keySet().removeIf(id -> check.entries.get(id) != Status.HIT);
+							throw new EntryFailure(failed.id, handles, failed.getCause());
+						}
+					}
 					if (!check.removed.isEmpty()) {
 						try (var remove = db.prepareStatement("DELETE FROM product WHERE id=?")) {
 							for (var id : check.removed) {
@@ -333,6 +393,42 @@ public final class PackIndex {
 		}
 	}
 
+	/**
+	 * Resolve a bounded group of immutable handles in one SQL statement. Changed, corrupt and
+	 * oversized products are misses. The caller may fall back to its authoritative store.
+	 */
+	public Map<String, byte[]> readBatch(Collection<Handle> handles, int maxBytesEach) throws IOException {
+		if (handles.isEmpty()) return Map.of();
+		if (handles.size() > 128 || maxBytesEach < 1 || (long) maxBytesEach * handles.size() > PackSource.MAX_BYTES)
+			throw new IllegalArgumentException("Invalid pack read budget");
+		var expected = new LinkedHashMap<String, Handle>();
+		for (var handle : handles) {
+			if (expected.putIfAbsent(handle.id, handle) != null) throw new IllegalArgumentException("Duplicate product id");
+		}
+		var result = new HashMap<String, byte[]>();
+		var sql = """
+				SELECT id,generation,source,parser,format,digest,length(body),body FROM product
+				WHERE generation=? AND length(body) BETWEEN 1 AND ? AND id IN (
+				""" + String.join(",", java.util.Collections.nCopies(expected.size(), "?")) + ")";
+		try (var db = open(); var query = db.prepareStatement(sql)) {
+			query.setString(1, generation);
+			query.setInt(2, maxBytesEach);
+			int i = 3;
+			for (var key : expected.keySet()) query.setString(i++, key);
+			try (var rows = query.executeQuery()) {
+				while (rows.next()) {
+					var handle = expected.get(rows.getString(1));
+					if (handle == null || !handle.format.equals(rows.getString(5)) || !handle.digest.equals(rows.getString(6))) continue;
+					var body = checked(rows, handle.digest);
+					if (body != null) result.put(handle.id, body);
+				}
+			}
+			return Map.copyOf(result);
+		} catch (SQLException failure) {
+			throw new IOException("Cannot read compiled pack group", failure);
+		}
+	}
+
 	private Connection open() throws SQLException, IOException {
 		if (Files.isSymbolicLink(file)) throw new IOException("Refusing a redirected pack index");
 		var db = LocalAssetDatabase.connect(file);
@@ -381,6 +477,8 @@ public final class PackIndex {
 							limit.acquire();
 							try {
 								return task.run(source);
+							} catch (IOException | RuntimeException failed) {
+								throw new EntryFailure(source.id(), Map.of(), failed);
 							} finally {
 								limit.release();
 							}

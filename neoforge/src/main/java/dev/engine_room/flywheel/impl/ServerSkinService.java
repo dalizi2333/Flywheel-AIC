@@ -13,6 +13,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.OnDatapackSyncEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -24,6 +25,7 @@ final class ServerSkinService {
 	private final ServerSkinBindings players;
 	private final SkinDispatch<MinecraftServer> dispatch;
 	private SkinRegistry registry;
+	private ServerPackLoader packs;
 	private int ticks;
 
 	private ServerSkinService() {
@@ -75,6 +77,10 @@ final class ServerSkinService {
 		var service = new ServerSkinService();
 		var bus = NeoForge.EVENT_BUS;
 		bus.addListener(ServerStartedEvent.class, event -> service.start(event.getServer()));
+		bus.addListener(OnDatapackSyncEvent.class, event -> {
+			if (event.getPlayer() == null && service.packs != null)
+				service.packs.refresh(event.getPlayerList().getServer().getResourceManager());
+		});
 		bus.addListener(ServerTickEvent.Post.class, event -> service.tick(event.getServer()));
 		bus.addListener(ServerStoppingEvent.class, event -> service.stop());
 		return service;
@@ -84,6 +90,8 @@ final class ServerSkinService {
 		var log = LogUtils.getLogger();
 		registry = AssetDatabaseConfig.start(FMLPaths.GAMEDIR.get(), FMLPaths.CONFIGDIR.get(),
 				server.isDedicatedServer(), System.getenv(), log::error);
+		packs = new ServerPackLoader(registry, FMLPaths.GAMEDIR.get());
+		packs.refresh(server.getResourceManager());
 		for (var adapter : adapters) adapter.start(registry);
 		registry.startup().whenComplete((startup, failure) -> {
 			if (failure != null) {
@@ -96,6 +104,8 @@ final class ServerSkinService {
 
 	private void stop() {
 		for (var adapter : adapters) adapter.stop();
+		if (packs != null) packs.close();
+		packs = null;
 		if (registry != null) registry.close();
 		registry = null;
 		ticks = 0;

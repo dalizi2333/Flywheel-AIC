@@ -1,7 +1,11 @@
 package dev.engine_room.flywheel.api.skin;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -30,6 +34,9 @@ final class JdbcSkinStore implements AutoCloseable {
 	private @Nullable SkinDatabase.Postgres remote;
 	private Connection connection;
 	private boolean initialized;
+	private String generation = UUID.randomUUID().toString();
+	volatile @Nullable ServerProducts products;
+	volatile long productLoads;
 
 	// Explicit operator/benchmark mode remains PostgreSQL-only and lazy.
 	JdbcSkinStore() {
@@ -56,6 +63,7 @@ final class JdbcSkinStore implements AutoCloseable {
 			try {
 				open();
 				SkinDatabase.checkReader(connection);
+				identifyLibrary();
 				return new Startup(Backend.POSTGRESQL, null);
 			} catch (SQLException | IOException | RuntimeException | LinkageError failed) {
 				disconnect();
@@ -66,11 +74,51 @@ final class JdbcSkinStore implements AutoCloseable {
 		}
 		try {
 			open();
+			identifyLibrary();
 			return new Startup(reason == null ? Backend.SQLITE : Backend.SQLITE_FALLBACK, reason);
 		} catch (SQLException | IOException | RuntimeException | LinkageError failed) {
 			disconnect();
 			throw new CompletionException(failed);
 		}
+	}
+
+	// A replacement of the authority library invalidates rebuildable products. A restricted cloud
+	// role may hide pg_database. Recompile on its next boot instead of failing database startup.
+	private void identifyLibrary() {
+		try {
+			String identity;
+			if (sqlite()) {
+				// NTFS may reuse a creation timestamp after a rename. Store identity in the
+				// authority itself, never in a sidecar that can outlive a replacement database.
+				try (var sql = connection.createStatement()) {
+					sql.execute("""
+							CREATE TABLE IF NOT EXISTS fw_library (
+								singleton INTEGER PRIMARY KEY CHECK (singleton=1), id TEXT NOT NULL
+							) STRICT
+							""");
+					sql.execute("INSERT OR IGNORE INTO fw_library VALUES (1, lower(hex(randomblob(16))))");
+					try (var row = sql.executeQuery("SELECT id FROM fw_library WHERE singleton=1")) {
+						if (!row.next() || !row.getString(1).matches("[0-9a-f]{32}")) return;
+						identity = "sqlite/" + row.getString(1);
+					}
+				}
+			} else {
+				try (var sql = connection.createStatement(); var row = sql.executeQuery("""
+						SELECT oid, 'fw_asset'::regclass::oid FROM pg_catalog.pg_database WHERE datname=current_database()
+						""")) {
+					if (!row.next()) return;
+					identity = connection.getMetaData().getURL() + "/" + row.getLong(1) + "/" + row.getLong(2);
+				}
+			}
+			generation = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+					.digest((realm + "/" + identity).getBytes(StandardCharsets.UTF_8)));
+		} catch (SQLException | NoSuchAlgorithmException | RuntimeException unavailable) {
+			// Leave the one-run token in place. Do not log database URLs.
+		}
+	}
+
+	String generation() {
+		return generation;
 	}
 
 	private boolean sqlite() {
@@ -144,31 +192,44 @@ final class JdbcSkinStore implements AutoCloseable {
 		});
 	}
 
-	CompletableFuture<Map<String, SkinAsset>> load(Map<String, UUID> items) {
+	CompletableFuture<Map<String, SkinAsset>> load(Map<String, UUID> requested) {
 		return read(db -> {
-			if (sqlite()) return SqliteSkinQueries.load(db, realm, items);
-			try (var statement = db.prepareStatement("""
-					SELECT a.digest, a.body FROM unnest(?::text[], ?::uuid[]) AS wanted(hash,id)
-					JOIN fw_entitlement e ON e.realm=? AND e.subject=wanted.id AND e.digest=wanted.hash
-					JOIN fw_asset a ON a.realm=e.realm AND a.digest=e.digest
-					WHERE octet_length(a.body) <= ? AND EXISTS (
-					    SELECT 1 FROM fw_binding b WHERE b.realm=e.realm AND b.subject=e.subject AND b.digest=e.digest
-					)
-					""")) {
-				statement.setArray(1, db.createArrayOf("text", items.keySet().toArray()));
-				statement.setArray(2, db.createArrayOf("uuid", items.values().toArray()));
-				statement.setString(3, realm);
-				statement.setInt(4, SkinAsset.MAX_BYTES);
-				var assets = new HashMap<String, SkinAsset>();
-				try (var result = statement.executeQuery()) {
-					while (result.next()) {
-						String digest = result.getString(1);
-						assets.put(digest, SkinAsset.verified(result.getBytes(2), digest));
-					}
-				}
-				return assets;
-			}
+			var snapshot = products;
+			var loaded = snapshot == null ? Map.<String, SkinAsset>of() : snapshot.load(requested.keySet());
+			if (loaded.isEmpty()) return loadArchived(db, requested);
+			productLoads += loaded.size();
+			if (loaded.size() == requested.size()) return loaded;
+			var rest = new HashMap<>(requested);
+			loaded.keySet().forEach(rest::remove);
+			var result = new HashMap<>(loaded);
+			result.putAll(loadArchived(db, rest));
+			return result;
 		});
+	}
+
+	private Map<String, SkinAsset> loadArchived(Connection db, Map<String, UUID> items) throws SQLException {
+		if (sqlite()) return SqliteSkinQueries.load(db, realm, items);
+		try (var statement = db.prepareStatement("""
+				SELECT a.digest, a.body FROM unnest(?::text[], ?::uuid[]) AS wanted(hash,id)
+				JOIN fw_entitlement e ON e.realm=? AND e.subject=wanted.id AND e.digest=wanted.hash
+				JOIN fw_asset a ON a.realm=e.realm AND a.digest=e.digest
+				WHERE octet_length(a.body) <= ? AND EXISTS (
+				    SELECT 1 FROM fw_binding b WHERE b.realm=e.realm AND b.subject=e.subject AND b.digest=e.digest
+				)
+				""")) {
+			statement.setArray(1, db.createArrayOf("text", items.keySet().toArray()));
+			statement.setArray(2, db.createArrayOf("uuid", items.values().toArray()));
+			statement.setString(3, realm);
+			statement.setInt(4, SkinAsset.MAX_BYTES);
+			var assets = new HashMap<String, SkinAsset>();
+			try (var result = statement.executeQuery()) {
+				while (result.next()) {
+					String digest = result.getString(1);
+					assets.put(digest, SkinAsset.verified(result.getBytes(2), digest));
+				}
+			}
+			return assets;
+		}
 	}
 
 	private void disconnect() {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Mare-io · Sunshine Derby. Original decorative voxel item for the three-part render fixture.
 // Artwork uses a warm chestnut mane, white blaze, sunflowers, ribbons and a pixel crab charm.
-import {writeFileSync} from 'node:fs';
+import {mkdirSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 
@@ -12,7 +13,9 @@ const colors = {
   amber:0xff820d, blue:0x64d8de, night:0x1c3852
 };
 const pbr = process.argv[3] === '--pbr';
-assert(process.argv.length <= 3 || (pbr && process.argv.length === 4), 'Usage: make-mare.mjs output.fwskin [--pbr]');
+const source = process.argv[4] === '--source' && process.argv[5];
+assert(process.argv.length <= 3 || (pbr && (process.argv.length === 4 || (source && process.argv.length === 6))),
+    'Usage: make-mare.mjs output.fwskin [--pbr [--source directory]]');
 const palette=[], materials=[], groups = {rim:[],plate:[],axle:[]};
 const shade = (name,f) => [16,8,0].reduce((v,s)=> v | Math.min(255,Math.round((colors[name]>>s&255)*f))<<s,0);
 const faces=[[0,2,3,1],[4,5,7,6],[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3]];
@@ -168,6 +171,51 @@ if (pbr) {
   }
 }
 const asset=data.subarray(0,off);
+if (source) {
+  // Generate the same original test geometry as a TaCZ server pack. Do not copy the network asset.
+  const {deflateSync,crc32} = await import('node:zlib');
+  mkdirSync(source,{recursive:true});
+  const save=(name,bytes)=>writeFileSync(join(source,name),bytes);
+  function chunk(type,body) {
+    const result=Buffer.alloc(body.length+12);
+    result.writeUInt32BE(body.length);
+    result.write(type,4,'ascii');
+    body.copy(result,8);
+    result.writeUInt32BE(crc32(result.subarray(4,-4)),result.length-4);
+    return result;
+  }
+  function png(name,start,side){
+    const header=Buffer.alloc(13);
+    header.writeUInt32BE(side);header.writeUInt32BE(side,4);
+    header[8]=8;header[9]=6;
+    const pixels=Buffer.alloc(side*(1+side*4));
+    for(let i=0;i<side*side;i++){
+      const argb=data.readUInt32BE(start+4*i);
+      pixels.writeUInt32BE((argb<<8 | argb>>>24)>>>0,4*i+1+Math.floor(i/side));
+    }
+    save(name,Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
+      chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))]));
+  }
+  png('palette.png',4,16);
+  png('icon.png',1028,32);
+  png('normal.png',off-2048,16);
+  png('specular.png',off-1024,16);
+  const bones=Object.entries(groups).map(([name,quads])=>{
+    const pivot=[0,0,{rim:0,plate:.5,axle:1}[name]], positions=[], uvs=[];
+    // TaCZ mirrors Y, reverses winding and flips V while baking Bedrock poly_mesh.
+    const polys=quads.map(face=>face.toReversed().map(([x,y,z,u,v])=>{
+      const i=positions.length;
+      positions.push([x,y,z]);
+      uvs.push([u,1-v]);
+      return [i,0,i];
+    }));
+    return {name,pivot,poly_mesh:{normalized_uvs:true,positions,uvs,polys}};
+  });
+  const description={identifier:'geometry.mare',texture_width:16,texture_height:16};
+  save('model.json',JSON.stringify({format_version:'1.12.0','minecraft:geometry':[{description,bones}]}));
+  save('skin.json',JSON.stringify({version:1,model:'model.json',palette:'palette.png',icon:'icon.png',
+    normal:'normal.png',specular:'specular.png'},null,2));
+}
 assert(quads<=4096);
 writeFileSync(process.argv[2]??'mare-io.fwskin',asset);
 console.log(JSON.stringify({vertices:quads*4,quads,palette:palette.length,bytes:off,sha256:createHash('sha256').update(asset).digest('hex')}));

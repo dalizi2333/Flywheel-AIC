@@ -14,6 +14,8 @@ import java.util.regex.Pattern;
 
 import org.jetbrains.annotations.Nullable;
 
+import dev.engine_room.flywheel.api.database.PackIndex;
+
 /** One bounded page at a time on the game's single JDBC worker. */
 public final class SkinRegistry implements AutoCloseable {
 	public static final int PAGE = 128;
@@ -69,6 +71,21 @@ public final class SkinRegistry implements AutoCloseable {
 
 	public CompletableFuture<Startup> startup() {
 		return store.startup.copy();
+	}
+
+	/** Opaque local cache generation for the selected authority. Never use as an authorization token. */
+	public CompletableFuture<String> productGeneration() {
+		return startup().thenApply(started -> store.generation());
+	}
+
+	/** Publish a complete set of server-local products. Authentication and final grant rechecks stay in SQL. */
+	public void products(PackIndex index, PackIndex.Snapshot snapshot) {
+		store.products = new ServerProducts(index, snapshot);
+	}
+
+	/** Number of bodies read by digest from local compilation after a SQL grant, excluding memory hits. */
+	public long productLoads() {
+		return store.productLoads;
 	}
 
 	private SkinRegistry(JdbcSkinStore store) {
@@ -129,7 +146,7 @@ public final class SkinRegistry implements AutoCloseable {
 			String digest = candidates.get(Math.floorMod(cursor++, candidates.size()));
 			selected.put(digest, missing.get(digest));
 		}
-		// The data query rechecks grants. Resolve again before publishing after a slow download.
+		// Recheck every grant after any slow load, including authorized server-local index hits.
 		return store.load(selected).thenCompose(loaded -> lookup(query, snapshot).thenApply(current -> {
 			loaded.forEach((digest, asset) -> {
 				ready.put(digest, asset);

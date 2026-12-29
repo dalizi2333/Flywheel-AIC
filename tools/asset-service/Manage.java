@@ -1,5 +1,6 @@
 // Standalone JDK 25 operator utility. No Minecraft session or HTTP server required.
 import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
+import dev.engine_room.flywheel.api.database.PackIndex;
 import dev.engine_room.flywheel.api.skin.AvatarTarget;
 import dev.engine_room.flywheel.api.skin.SkinAsset;
 import dev.engine_room.flywheel.api.skin.SkinDatabase;
@@ -24,9 +25,15 @@ class Manage {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[0].equals("catalog")) {
+            var published = PackIndex.published(Path.of(args[1]), "server_compiled");
+            published.handles().keySet().stream().sorted().forEach(id ->
+                    System.out.println(id + " " + published.handles().get(id).digest()));
+            return;
+        }
         Path local = null;
         if (args.length > 0 && args[0].equals("--local")) {
-            if (args.length < 3) throw new IllegalArgumentException("--local gameDirectory init|show|equip|unbind|revoke ...");
+            if (args.length < 3) throw new IllegalArgumentException("--local gameDirectory init|show|equip|equip-index|unbind|revoke ...");
             local = LocalAssetDatabase.file(Path.of(args[1]));
             args = Arrays.copyOfRange(args, 2, args.length);
         }
@@ -37,8 +44,9 @@ class Manage {
         }
         if (!((args.length == 2 && args[0].equals("show")) ||
               (args.length == 4 && args[0].equals("equip")) ||
+              (args.length == 6 && args[0].equals("equip-index")) ||
               (args.length == 3 && (args[0].equals("revoke") || args[0].equals("unbind")))))
-            throw new IllegalArgumentException("init | show UUID | equip UUID expectedRevision file | unbind UUID expectedRevision | revoke UUID expectedRevision");
+            throw new IllegalArgumentException("catalog serverDirectory | init | show UUID | equip UUID expectedRevision file | equip-index UUID expectedRevision serverDirectory id digest | unbind UUID expectedRevision | revoke UUID expectedRevision");
         boolean revoke = args[0].equals("revoke");
         var realm = local != null && System.getenv("FW_REALM") == null ? "default" : SkinDatabase.realm();
         var player = UUID.fromString(args[1]);
@@ -51,9 +59,18 @@ class Manage {
             throw new IllegalArgumentException("Use ysm:active for this viewer or ysm:player/<other player UUID>");
         byte[] bytes = null;
         String digest = null;
-        if (args[0].equals("equip")) {
-            try (var in = Files.newInputStream(Path.of(args[3]))) {
-                bytes = in.readNBytes(SkinAsset.MAX_BYTES + 1);
+        if (args[0].equals("equip") || args[0].equals("equip-index")) {
+            if (args[0].equals("equip-index")) {
+                var published = PackIndex.published(Path.of(args[3]), "server_compiled");
+                var handle = published.handles().get(args[4]);
+                if (handle == null || !handle.digest().equals(args[5]))
+                    throw new IllegalArgumentException("Published product missing or changed, read catalog first");
+                bytes = published.index().readBatch(java.util.List.of(handle), SkinAsset.MAX_BYTES).get(handle.id());
+                if (bytes == null) throw new IllegalArgumentException("Stale or damaged product");
+            } else {
+                try (var in = Files.newInputStream(Path.of(args[3]))) {
+                    bytes = in.readNBytes(SkinAsset.MAX_BYTES + 1);
+                }
             }
             var asset = SkinAsset.decode(bytes);
             if (bytes.length < 5125) throw new IllegalArgumentException("Asset below the database minimum of 5125 bytes");

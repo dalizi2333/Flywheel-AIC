@@ -3,6 +3,8 @@ package dev.engine_room.flywheel.impl;
 import static dev.engine_room.flywheel.api.skin.SkinRegistry.Backend.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,7 +21,10 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import dev.engine_room.flywheel.api.asset.ServerAssetPacks;
 import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
+import dev.engine_room.flywheel.api.database.PackIndex;
+import dev.engine_room.flywheel.api.database.PackSource;
 import dev.engine_room.flywheel.api.skin.AvatarTarget;
 import dev.engine_room.flywheel.api.skin.SkinAsset;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
@@ -197,6 +202,91 @@ class AssetDatabaseTest {
 		try (var registry = start(true, Map.of("FW_REALM", "other"))) {
 			assertEquals(0, registry.resolveTargets(AvatarTarget.ADAPTER, Map.of(VIEW, "")).get().get(VIEW).revision());
 		}
+	}
+
+	@Test
+	void localProductHitsRequireAuthorizationAndNeverResurrectGrants() throws Exception {
+		var file = LocalAssetDatabase.file(game());
+		var body = fixture(3);
+		var page = Map.of(VIEW, "", new Target(B, TARGET), "");
+		String id = "test:ready/actor.fwavatar";
+		var sources = ServerAssetPacks.sources(Map.of(id, () -> new ByteArrayInputStream(body.encoded())));
+		String generation;
+		try (var registry = start(true, Map.of())) {
+			generation = registry.productGeneration().get();
+			var index = new PackIndex(game(), "server_compiled", generation);
+			var cold = index.synchronize(sources);
+			assertEquals(0, cold.check().hits());
+			registry.products(index, cold);
+			assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, page).get().get(VIEW).asset());
+			assertEquals(0, registry.productLoads());
+			try (var db = LocalAssetDatabase.open(file)) {
+				insert(db, "INSERT INTO fw_asset VALUES ('default',?,?)", body.digest(), body.encoded());
+				insert(db, "INSERT INTO fw_entitlement VALUES ('default',?,?)", A.toString(), body.digest());
+				for (var player : new UUID[]{A, B})
+					insert(db, "INSERT INTO fw_binding VALUES ('default',?,'ysm:avatar',?,7,?)", player.toString(), TARGET, body.digest());
+			}
+			var rows = registry.resolveTargets(AvatarTarget.ADAPTER, page).get();
+			assertEquals(body.digest(), rows.get(VIEW).asset().digest());
+			assertNull(rows.get(new Target(B, TARGET)).asset());
+			assertEquals(1, registry.productLoads());
+		}
+		try (var registry = start(true, Map.of())) {
+			assertEquals(generation, registry.productGeneration().get());
+			var index = new PackIndex(game(), "server_compiled", generation);
+			var warm = index.synchronize(sources);
+			assertEquals(1, warm.check().hits());
+			registry.products(index, warm);
+			assertEquals(1, index.synchronize(java.util.List.of()).check().removed().size());
+			assertTrue(index.readBatch(warm.handles().values(), SkinAsset.MAX_BYTES).isEmpty());
+			assertEquals(body.digest(), registry.resolveTargets(AvatarTarget.ADAPTER, page).get().get(VIEW).asset().digest());
+			assertEquals(0, registry.productLoads());
+			registry.products(index, index.synchronize(sources));
+			try (var db = LocalAssetDatabase.open(file)) {
+				insert(db, "DELETE FROM fw_entitlement WHERE digest=?", body.digest());
+			}
+			assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, page).get().get(VIEW).asset());
+		}
+		Files.move(file, file.resolveSibling("backup.sqlite"));
+		try (var registry = start(true, Map.of())) {
+			var changed = registry.productGeneration().get();
+			assertNotEquals(generation, changed);
+			var index = new PackIndex(game(), "server_compiled", changed);
+			var rebuilt = index.synchronize(sources);
+			assertEquals(PackIndex.Status.EXPIRED, rebuilt.check().entries().get(id));
+			registry.products(index, rebuilt);
+			assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, page).get().get(VIEW).asset());
+			assertEquals(0, registry.productLoads());
+		}
+	}
+
+	@Test
+	void registeredCodecsSeeOnlyTheirLocalTreeAndMustMatchTheirOutputType() throws Exception {
+		var calls = new java.util.concurrent.atomic.AtomicInteger();
+		ServerAssetPacks.register("test_codec", "skin.json", "test-v1", true, inputs -> {
+			calls.incrementAndGet();
+			assertEquals(java.util.Set.of("skin.json", "art/texture"), inputs.keySet());
+			return fixture(9).encoded();
+		});
+		var index = new PackIndex(game(), "server_compiled", "first");
+		PackSource.Input one = () -> new ByteArrayInputStream(new byte[]{1});
+		var inputs = new java.util.HashMap<String, PackSource.Input>();
+		inputs.put("test:test_codec/a/skin.json", one);
+		inputs.put("test:test_codec/a/art/texture", one);
+		inputs.put("test:test_codec/b/not-the-manifest", one);
+		inputs.put("test:unknown/a/skin.json", one);
+		var sources = ServerAssetPacks.sources(inputs);
+		assertEquals(1, sources.size());
+		index.synchronize(sources);
+		assertEquals(1, index.synchronize(sources).check().hits());
+		inputs.put("test:test_codec/a/art/texture", () -> new ByteArrayInputStream(new byte[]{2}));
+		assertEquals(0, index.synchronize(ServerAssetPacks.sources(inputs)).check().hits());
+		assertEquals(2, calls.get());
+		inputs.put("test:ready/wrong.fwskin", () -> new ByteArrayInputStream(fixture(8).encoded()));
+		assertThrows(IOException.class, () -> index.synchronize(ServerAssetPacks.sources(inputs)));
+		inputs.remove("test:ready/wrong.fwskin");
+		inputs.remove("test:test_codec/a/skin.json");
+		assertEquals(java.util.Set.of("test:test_codec/a"), index.synchronize(ServerAssetPacks.sources(inputs)).check().removed());
 	}
 
 	@Test
