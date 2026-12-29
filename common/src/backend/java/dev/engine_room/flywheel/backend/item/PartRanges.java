@@ -3,6 +3,13 @@ package dev.engine_room.flywheel.backend.item;
 /** Validate rigid quad ranges before allocating GPU resources. */
 final class PartRanges {
 	static final int MAX_PARTS = 128;
+	static final int GROUP_SIZE = 4;
+	static final int GROUP_STRIDE = MAX_PARTS / GROUP_SIZE;
+
+	static boolean fits(int parts, int instances) {
+		return parts > 0 && instances > 0 && instances <= GROUP_SIZE
+				&& parts <= (instances == 1 ? MAX_PARTS : GROUP_STRIDE);
+	}
 
 	private PartRanges() {
 	}

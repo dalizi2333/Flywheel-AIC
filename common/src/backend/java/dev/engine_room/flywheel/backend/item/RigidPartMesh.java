@@ -127,17 +127,44 @@ public final class RigidPartMesh implements AutoCloseable {
 		if (closed || poses.length != starts.length - 1) {
 			throw new IllegalStateException("Missing or incompatible part transforms");
 		}
+		begin(frame);
+		return transforms.writeUniform(buffer -> {
+			for (int i = 0; i < poses.length; i++) {
+				poses[i].get(i * MATRIX_BYTES, buffer);
+			}
+		});
+	}
+
+	int partCount() {
+		return starts.length - 1;
+	}
+
+	GpuBufferSlice prepareGroup(long frame, Matrix4fc[][] instances) {
+		if (closed || !PartRanges.fits(partCount(), instances.length)) {
+			throw new IllegalArgumentException("Incompatible rigid group");
+		}
+		for (var parts : instances) {
+			if (parts.length != partCount()) throw new IllegalArgumentException("Mismatched rigid layout");
+		}
+		if (instances.length == 1) return prepare(frame, instances[0]);
+		begin(frame);
+		return transforms.writeUniform(buffer -> {
+			for (int slot = 0; slot < instances.length; slot++) {
+				var parts = instances[slot];
+				for (int i = 0; i < parts.length; i++) {
+					parts[i].get((slot * PartRanges.GROUP_STRIDE + i) * MATRIX_BYTES, buffer);
+				}
+			}
+		});
+	}
+
+	private void begin(long frame) {
 		if (lastFrame != frame) {
 			if (lastFrame != Long.MIN_VALUE) {
 				transforms.endFrame();
 			}
 			lastFrame = frame;
 		}
-		return transforms.writeUniform(buffer -> {
-			for (int i = 0; i < poses.length; i++) {
-				poses[i].get(i * MATRIX_BYTES, buffer);
-			}
-		});
 	}
 
 	public static RenderPipeline pipeline() {

@@ -23,7 +23,11 @@ out float cylindricalVertexDistance;
 out float sphericalVertexDistance;
 
 void main() {
-    vec4 posed = transforms[UV1.x] * vec4(Position, 1.0);
+    int part = UV1.x;
+#ifdef FLW_PART_STRIDE
+    part += gl_InstanceID * FLW_PART_STRIDE;
+#endif
+    vec4 posed = transforms[part] * vec4(Position, 1.0);
     gl_Position = ProjMat * (ModelViewMat * posed);
     texCoord0 = UV0;
     vertexColor = Color;
