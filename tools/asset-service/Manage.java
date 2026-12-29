@@ -4,6 +4,7 @@ import dev.engine_room.flywheel.api.database.PackIndex;
 import dev.engine_room.flywheel.api.skin.AvatarTarget;
 import dev.engine_room.flywheel.api.skin.SkinAsset;
 import dev.engine_room.flywheel.api.skin.SkinDatabase;
+import dev.engine_room.flywheel.api.skin.SkinChoices;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,6 +43,12 @@ class Manage {
             System.out.println("Asset schema ready");
             return;
         }
+        String label = null;
+        if (args.length > 0 && args[0].equals("--choice")) {
+            if (args.length < 4) throw new IllegalArgumentException("--choice label show|equip|equip-index|unbind|revoke ...");
+            label = args[1];
+            args = Arrays.copyOfRange(args, 2, args.length);
+        }
         if (!((args.length == 2 && args[0].equals("show")) ||
               (args.length == 4 && args[0].equals("equip")) ||
               (args.length == 6 && args[0].equals("equip-index")) ||
@@ -57,6 +64,11 @@ class Manage {
         boolean avatar = adapter.equals(AvatarTarget.ADAPTER);
         if (avatar && !AvatarTarget.validFor(player, target))
             throw new IllegalArgumentException("Use ysm:active for this viewer or ysm:player/<other player UUID>");
+        if (label != null) {
+            if (avatar && !target.equals("ysm:active"))
+                throw new IllegalArgumentException("Only the player's own avatar offers a wardrobe");
+            target = SkinChoices.key(target, label);
+        }
         byte[] bytes = null;
         String digest = null;
         if (args[0].equals("equip") || args[0].equals("equip-index")) {

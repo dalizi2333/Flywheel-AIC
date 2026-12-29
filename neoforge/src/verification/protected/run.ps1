@@ -9,6 +9,7 @@ param(
     [string] $LegacyYsmJar,
     [string] $LegacyTaCZJar,
     [switch] $Selector,
+    [switch] $Wardrobe,
     [switch] $Workbench,
     [switch] $Parts,
     [switch] $Refit,
@@ -65,6 +66,10 @@ if ($ColorwheelJar -and (!$IrisFixture -or !$YsmJar -or !($Handoff -or ($Combine
 }
 if ($IrisFixture -and !$Parts) { throw '-IrisFixture requires -Parts' }
 if (($Refit -or $Optics) -and (!$Parts -or $Workbench)) { throw '-Refit and -Optics require -Parts -Instances -Observers' }
+if ($Wardrobe -and ($LegacyYsmJar -or $LegacyTaCZJar -or $threeViewers -or $Cluster -or $Combined -or $Retry -or
+        $Refit -or $Optics -or $Selector -or (!$avatar -and !($Instances -and $Observers)))) {
+    throw '-Wardrobe requires a two-client avatar or instance and observer fixture'
+}
 if (($LegacyYsmJar -or $Selector) -and (!$avatar -or $threeViewers)) {
     throw '-LegacyYsmJar and -Selector require the two-client avatar fixture'
 }
@@ -181,6 +186,7 @@ if ($LegacyYsmJar) {
     $digest | Set-Content -Encoding ascii "$base/hash-x"
 }
 if ($Selector) { $null = New-Item -ItemType File "$base/selector" }
+if ($Wardrobe) { $null = New-Item -ItemType File "$base/wardrobe" }
 if ($Submission) { $null = New-Item -ItemType File "$base/submission" }
 if ($SubmissionReverse) { $null = New-Item -ItemType File "$base/submission-reverse" }
 if ($Workbench) { $null = New-Item -ItemType File "$base/workbench" }
@@ -569,6 +575,14 @@ database = "postgres"
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     if ($Cluster) { Assert-ClusterEvidence }
     $required = @()
+    if ($Wardrobe) {
+        $required += 'WARDROBE_SELECT_PASS viewer=A index=1'
+        if ($avatar) { $required += 'WARDROBE_LOCK_PASS viewer=A' }
+        else { $required += 'WARDROBE_STALE_PASS changedSlot=true' }
+        if (!(Select-String -LiteralPath "$base/ViewerB/ViewerB.log" -SimpleMatch 'WARDROBE_DENIED_PASS viewer=B options=0' -Quiet)) {
+            throw 'Denied player saw menu metadata or never issued a real query'
+        }
+    }
     if ($Submission) {
         $required += 'SUBMISSION_END frames=560 liveFrames=1120 draws=verified fallback=0'
         foreach ($size in 1..4) {
@@ -660,6 +674,8 @@ database = "postgres"
             }
         }
         $required += "WORKBENCH_PASS observer=A steps=10 menus=$menus additional=$additional localMaterials=3 released=3"
+        $alphaPasses = @(Select-String -LiteralPath "$base/ViewerA/ViewerA.log" -SimpleMatch 'WORKBENCH_ALPHA_PASS body=')
+        if ($alphaPasses.Count -ne $(if ($IrisFixture) { 8 } else { 6 })) { throw 'Missing workbench alpha coverage' }
         if ($IrisFixture) { $required += 'WORKBENCH_VBO_PASS draws=8 vertices=5784 buffers=3 revoked=true' }
         else { $required += 'WORKBENCH_VBO_PASS draws=6 vertices=5784 buffers=2 revoked=true' }
         $required += 'WORKBENCH_RELOAD_PASS oldBufferClosed=true grantRetained=true'

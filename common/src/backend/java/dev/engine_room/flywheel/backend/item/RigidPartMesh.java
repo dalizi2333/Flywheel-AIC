@@ -37,6 +37,13 @@ public final class RigidPartMesh implements AutoCloseable {
 			Identifier.parse("minecraft:core/entity"))
 			.build();
 
+	// A transparent PIP starts with alpha zero. RGB-only world writes leave the entire mesh
+	// invisible when the GUI later composites this target, even if all depth tests passed.
+	private static final RenderPipeline PREVIEW = cutoutBuilder(IdentifierUtil.id("pipeline/rigid_part_preview"),
+			Identifier.parse("minecraft:core/entity"))
+			.withColorTargetState(ColorTargetState.DEFAULT)
+			.build();
+
 	/** Derive a host material (e.g. a lens mask) without changing the vertex layout or rebaking the mesh. */
 	public static RenderPipeline.Builder cutoutBuilder(Identifier location, Identifier fragment) {
 		return RenderPipeline.builder()
@@ -165,6 +172,10 @@ public final class RigidPartMesh implements AutoCloseable {
 			}
 			lastFrame = frame;
 		}
+	}
+
+	public static RenderPipeline previewPipeline() {
+		return PREVIEW;
 	}
 
 	public static RenderPipeline pipeline() {

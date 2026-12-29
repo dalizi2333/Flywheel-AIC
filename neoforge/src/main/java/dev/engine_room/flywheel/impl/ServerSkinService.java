@@ -1,10 +1,13 @@
 package dev.engine_room.flywheel.impl;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import com.mojang.logging.LogUtils;
 import org.jetbrains.annotations.Nullable;
 
+import dev.engine_room.flywheel.api.skin.AppearanceMenu;
+import dev.engine_room.flywheel.api.skin.ItemSkinInstance;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
 import dev.engine_room.flywheel.api.skin.SkinRejection;
@@ -21,9 +24,11 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /** A single registry, worker and JDBC connection across all enabled adapters on this server. */
 final class ServerSkinService {
-	private final List<ServerSkinBindings> adapters;
+	private List<ServerSkinBindings> adapters;
+	private final boolean defaults;
+	private ServerAppearanceMenu menus;
 	private final ServerSkinBindings players;
-	private final SkinDispatch<MinecraftServer> dispatch;
+	private SkinDispatch<MinecraftServer> dispatch;
 	private SkinRegistry registry;
 	private ServerPackLoader packs;
 	private int ticks;
@@ -31,7 +36,7 @@ final class ServerSkinService {
 	private ServerSkinService() {
 		// A self-avatar needs no host item identifier. Marked items still require an exact
 		// adapter/content pair, and observing other players remains an explicit opt-in.
-		boolean defaults = System.getenv("FW_ADAPTER") == null && System.getenv("FW_TARGET") == null;
+		defaults = System.getenv("FW_ADAPTER") == null && System.getenv("FW_TARGET") == null;
 		var adapter = defaults ? SkinAvatarUpdate.ADAPTER : configuredId("FW_ADAPTER", 128);
 		var content = defaults ? SkinAvatarUpdate.TARGET : configuredId("FW_TARGET", 192);
 		boolean items = flag("FW_ITEM_INSTANCES", false);
@@ -48,7 +53,6 @@ final class ServerSkinService {
 			var primary = new ServerSkinBindings(adapter, content, items, items && flag("FW_ITEM_OBSERVERS", true));
 			adapters = players == null ? List.of(primary) : List.of(primary, players);
 		}
-		dispatch = new SkinDispatch<>(adapters);
 		if (observers) {
 			NeoForge.EVENT_BUS.addListener(PlayerEvent.StopTracking.class, event -> {
 				if (event.getEntity() instanceof ServerPlayer viewer && event.getTarget() instanceof ServerPlayer subject)
@@ -87,9 +91,21 @@ final class ServerSkinService {
 	}
 
 	private void start(MinecraftServer server) {
+		if (dispatch == null) {
+			if (defaults) {
+				// Host entry points are all installed by the first ServerStartedEvent. Add their
+				// observers only once, including when starting a second integrated world.
+				var all = new ArrayList<>(adapters);
+				for (var host : ItemSkinInstance.hosts())
+					all.add(new ServerSkinBindings(host, null, true, flag("FW_ITEM_OBSERVERS", true)));
+				adapters = List.copyOf(all);
+			}
+			dispatch = new SkinDispatch<>(adapters);
+		}
 		var log = LogUtils.getLogger();
 		registry = AssetDatabaseConfig.start(FMLPaths.GAMEDIR.get(), FMLPaths.CONFIGDIR.get(),
 				server.isDedicatedServer(), System.getenv(), log::error);
+		menus = new ServerAppearanceMenu(registry, adapters);
 		packs = new ServerPackLoader(registry, FMLPaths.GAMEDIR.get());
 		packs.refresh(server.getResourceManager());
 		for (var adapter : adapters) adapter.start(registry);
@@ -102,7 +118,13 @@ final class ServerSkinService {
 		});
 	}
 
+	void menu(ServerPlayer player, AppearanceMenu.Request request) {
+		if (menus != null) menus.request(player, request);
+	}
+
 	private void stop() {
+		if (menus != null) menus.stop();
+		menus = null;
 		for (var adapter : adapters) adapter.stop();
 		if (packs != null) packs.close();
 		packs = null;
@@ -121,7 +143,10 @@ final class ServerSkinService {
 
 	private void tick(MinecraftServer server) {
 		if (registry == null) return;
-		if (ticks++ % 20 == 0) for (var adapter : adapters) adapter.scan(server);
+		if (ticks++ % 20 == 0) {
+			menus.expire();
+			for (var adapter : adapters) adapter.scan(server);
+		}
 		dispatch.tick(server);
 	}
 }

@@ -11,6 +11,8 @@
 | YSM-AIC | `ysm_aic` | 使用模型时两端安装，与 `ysm`、`yes_steve_model` 互斥 |
 | Vanillin AIC | `vanillin`、`vanillin_aic` | 仅客户端可选 |
 
+衣橱版本中，上游兼容 ID `flywheel` 仍为 `1.0.7`，扩展 ID `flywheel_aic` 为 `1.0.7.1`。最后一位记录 AIC 接口修订，避免旧后端在打开[角色和逐枪衣橱](appearance-selection.md)时缺少方法。Vanillin 尚未用到新接口，最低版本保持原值。
+
 光影所用的 Iris、Sodium 和官方 Colorwheel 是客户端选件。专服加载通用资产服务、数据库、编译器和网络协议。不要在专服启动渲染器。独立的桌面库继续按[桌面模块说明](../standalone/MODULES.md)构建。
 
 ## 给下游开发者
@@ -21,7 +23,7 @@
 [[dependencies.my_mod]]
 modId = "flywheel_aic"
 type = "required"
-versionRange = "[1.0.7,1.1)"
+versionRange = "[1.0.7.1,1.1)"
 ordering = "AFTER"
 side = "BOTH"
 ```
@@ -40,4 +42,4 @@ java "$checks/HostAbi.java" $cleanTaCZ $tacz com/tacz/guns/api/
 java "$checks/HostAbi.java" $cleanTaCZ $tacz
 ```
 
-`audit.ps1` 检查依赖、ID、嵌套归档和常见的复制类路径。它不能证明任意重命名的字节码来源。`load.ps1` 从实际 mods 文件加载三个发行包，并用一个单独的测试模组检查同文件容器、启动次数、客户端标题页和专服就绪。失败用例覆盖缺后端、只有官方 Flywheel、两个旧 YSM 标识各自存在的情形。后两项用临时空模组声明冲突 ID。接口检查只对比同版可见类和成员签名，游戏行为还需要[会话与绘制验收](session-skins.md)。
+`audit.ps1` 检查依赖、ID、嵌套归档和常见的复制类路径。它不能证明任意重命名的字节码来源。`load.ps1` 从实际 mods 文件加载三个发行包，并用一个单独的测试模组检查同文件容器、启动次数、客户端标题页和专服就绪。每端各测五种拒绝情形，包括缺后端、只有官方 Flywheel、只有旧版扩展 ID，以及两个旧 YSM 标识各自存在。旧扩展用官方包配合只声明 `flywheel_aic` 1.0.7 的空模组模拟。后两项用临时空模组声明冲突 ID。接口检查只对比同版可见类和成员签名，游戏行为还需要[会话与绘制验收](session-skins.md)。

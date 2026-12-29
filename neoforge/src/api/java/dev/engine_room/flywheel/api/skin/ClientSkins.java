@@ -80,6 +80,7 @@ public final class ClientSkins {
 
 	public static void install(IEventBus modBus) {
 		modBus.addListener(RegisterClientPayloadHandlersEvent.class, event -> {
+			event.register(AppearanceMenu.Reply.TYPE, (packet, ctx) -> ClientAppearance.receive(ctx.connection(), packet));
 			event.register(EntitySkins.Update.TYPE, (packet, ctx) -> {
 				var mc = Minecraft.getInstance();
 				var listener = mc.getConnection();
@@ -149,6 +150,7 @@ public final class ClientSkins {
 					NetworkRegistry.hasChannel(listener, SkinRemoteAvatarReady.TYPE.id())) listener.send(SkinRemoteAvatarReady.INSTANCE);
 		});
 		bus.addListener(EventPriority.HIGHEST, ClientPlayerNetworkEvent.LoggingOut.class, event -> {
+			ClientAppearance.closeCurrent();
 			INBOX.clear();
 			RELEASES.clear();
 			REPLACEMENTS.clear();

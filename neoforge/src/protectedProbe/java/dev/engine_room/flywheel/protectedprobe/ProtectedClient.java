@@ -226,6 +226,7 @@ public final class ProtectedClient {
 		}
 		if (!AVATAR && !MANY && first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
 		if (!has("phase" + phase)) return;
+		if (WARDROBE && !WardrobeCheck.ready(mc, first, phase)) return;
 		if (TRACKING && !first && (phase == AWAY || phase == RETURN)) {
 			if (walkPhase != phase) {
 				if (mc.player == null || mc.screen != null) return;

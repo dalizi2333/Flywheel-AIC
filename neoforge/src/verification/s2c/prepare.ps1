@@ -21,6 +21,50 @@ if ($ServerOnly) { $clientTasks = @() }
 & $Gradle -p $root --no-configuration-cache --console=plain -I "$PSScriptRoot/prepare.gradle" @GradleArgs `
     "-Ps2cRun=$test" "-Ps2cPort=$port" :flywheel-neoforge:runS2cServer @clientTasks
 if ($LASTEXITCODE) { throw 'Could not prepare NeoForge launches' }
+# A second server may first load a class minutes after the clients. Use one immutable set
+# of local classes, resources and run arguments even while other Gradle builds are running.
+function Copy-ProbeInputs {
+    $snapshot = Join-Path $base 'inputs'
+    $null = New-Item -Path $snapshot -ItemType Directory
+    $folders = @{}
+    $roles = @('Server')
+    if (!$ServerOnly) { $roles += $viewers }
+    foreach ($role in $roles) {
+        $launch = Join-Path $base "$role/launch.json"
+        $classpath = Join-Path $base "$role/classpath.txt"
+        $data = Get-Content -LiteralPath $launch -Raw | ConvertFrom-Json
+        $cp = Get-Content -LiteralPath $classpath -Raw
+        for ($i = 0; $i -lt $data.args.Count; $i++) {
+            $arg = $data.args[$i]
+            if ($arg.StartsWith('-Dfml.modFolders=')) {
+                $entries = $arg.Substring('-Dfml.modFolders='.Length).Split([IO.Path]::PathSeparator)
+                for ($j = 0; $j -lt $entries.Count; $j++) {
+                    $id, $path = $entries[$j] -split '%%', 2
+                    if (!$path -or !(Test-Path -LiteralPath $path -PathType Container)) { continue }
+                    if (!$folders.ContainsKey($path)) {
+                        $frozen = Join-Path $snapshot "mod-$($folders.Count)"
+                        Copy-Item -LiteralPath $path -Destination $frozen -Recurse
+                        $folders[$path] = $frozen
+                    }
+                    $entries[$j] = "$id%%$($folders[$path])"
+                    $cp = $cp.Replace($path.Replace('\','/'), $folders[$path].Replace('\','/'))
+                }
+                $data.args[$i] = '-Dfml.modFolders=' + ($entries -join [IO.Path]::PathSeparator)
+            } elseif ($arg -match '^@(.+Run(Vm|Program)Args\.txt)$') {
+                $source = $Matches[1].Replace('\\','\')
+                # The title-screen test identifies the program argument file to strip the multiplayer shortcut.
+                $dest = Join-Path $snapshot "$role-$i-$(Split-Path -Leaf $source)"
+                Copy-Item -LiteralPath $source -Destination $dest
+                $data.args[$i] = '@' + $dest.Replace('\','/')
+            }
+        }
+        Set-Content -LiteralPath $classpath -Value $cp -Encoding utf8 -NoNewline
+        $data | ConvertTo-Json -Compress | Set-Content -LiteralPath $launch -Encoding utf8
+    }
+    if (!$folders.Count) { throw 'No development mod inputs were captured' }
+    Write-Host "S2C_INPUTS_SNAPSHOT folders=$($folders.Count) roles=$($roles.Count)"
+}
+Copy-ProbeInputs
 if (Test-Path -LiteralPath "$base/Server/server.properties") { throw 'Test requires a fresh directory' }
 @"
 server-ip=127.0.0.1

@@ -1,5 +1,6 @@
 package dev.engine_room.flywheel.impl;
 
+import dev.engine_room.flywheel.api.skin.AppearanceMenu;
 import dev.engine_room.flywheel.api.skin.EntitySkins;
 import dev.engine_room.flywheel.api.skin.SkinAvatarEffectsReady;
 import dev.engine_room.flywheel.api.skin.SkinAvatarReady;
@@ -26,6 +27,10 @@ public final class SkinTransport {
 		var demo = bridge == null ? SessionSkinDemo.install() : null;
 		bus.addListener(RegisterPayloadHandlersEvent.class, event -> {
 			var channel = event.registrar("1").optional();
+			channel.playToClient(AppearanceMenu.Reply.TYPE, AppearanceMenu.Reply.CODEC);
+			channel.playToServer(AppearanceMenu.Request.TYPE, AppearanceMenu.Request.CODEC, (packet, ctx) -> {
+				if (bridge != null && ctx.player() instanceof ServerPlayer player) bridge.menu(player, packet);
+			});
 			channel.playToClient(SkinUpdate.TYPE, SkinUpdate.CODEC);
 			channel.playToClient(SkinModelUpdate.TYPE, SkinModelUpdate.CODEC);
 			channel.playToServer(SkinItemMaterialReady.TYPE, SkinItemMaterialReady.CODEC, (receipt, ctx) -> {

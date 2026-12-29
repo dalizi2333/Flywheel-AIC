@@ -156,7 +156,7 @@ public final class ProtectedServer {
 			} else if (SUBJECT_A.equals(row.subject())) {
 				foundA = true;
 				allowed = row.digest();
-				invalid |= row.revision() != 1;
+				invalid |= row.revision() != 1 && !(WARDROBE && AVATAR && row.revision() == 2);
 			}
 		}
 		if (foundA && foundB) pages++;
@@ -222,7 +222,7 @@ public final class ProtectedServer {
 				asset.setString(2, hash);
 				asset.setBytes(3, bytes);
 				asset.executeUpdate();
-				// Same non-null digest, even for B. No change in binding revision during revocation.
+				// Same assignment (or option) for B. A grant change never rewrites the assignment.
 				for (String role : new String[]{A, B}) {
 					bind.setString(1, realm());
 					bind.setObject(2, LOCAL ? id(role).toString() : id(role));
@@ -231,7 +231,15 @@ public final class ProtectedServer {
 					var target = remote ? SkinRemoteAvatarUpdate.target(A.equals(role) ? SUBJECT_B : SUBJECT_A) : TARGET;
 					for (var key : REUSE ? ReuseFixture.keys(role) : List.of(target)) {
 						bind.setString(4, key.toString());
+						if (WARDROBE) bind.setString(5, null);
 						bind.executeUpdate();
+						if (WARDROBE) {
+							// Cover both a gun-type offer and a single serial, without auto-selecting either.
+							String scope = !AVATAR && PARTS ? "fwprobe:gear" : key.toString();
+							bind.setString(4, dev.engine_room.flywheel.api.skin.SkinChoices.key(scope, "mare_io"));
+							bind.setString(5, hash);
+							bind.executeUpdate();
+						}
 					}
 				}
 				db.commit();
@@ -357,6 +365,15 @@ public final class ProtectedServer {
 			}
 		} else {
 			if (a != first) throw new AssertionError("Lost A");
+			if (WARDROBE && AVATAR && next == 3) {
+				try (var db = writer(); var lock = db.prepareStatement(
+						"UPDATE fw_binding SET revision=2,digest=? WHERE realm=? AND subject=? AND adapter='ysm:avatar' AND target='ysm:active'")) {
+					lock.setString(1, digest);
+					lock.setString(2, realm());
+					lock.setObject(3, LOCAL ? SUBJECT_A.toString() : SUBJECT_A);
+					if (lock.executeUpdate() != 1) throw new AssertionError("Missing self assignment");
+				}
+			}
 			authorize(active(next));
 		}
 		advance();

@@ -19,15 +19,15 @@ abstract class SubmissionMixin {
 	@Inject(method = "submit", at = @At("HEAD"), cancellable = true, require = 0)
 	private static void protectedProbe$frame(RigidPartMesh selected, Matrix4fc[] poses, int frame,
 			GpuTextureView color, GpuTextureView depth, GpuTextureView texture, GpuTextureView light,
-			GpuSampler linear, GpuSampler nearest, String label, boolean apertureClip, CallbackInfoReturnable<Boolean> result) {
-		if (SubmissionProbe.liveRigid(selected, poses, frame, color, depth, texture, light, linear, nearest, label, apertureClip))
+			GpuSampler linear, GpuSampler nearest, String label, boolean apertureClip, boolean preview, CallbackInfoReturnable<Boolean> result) {
+		if (!preview && SubmissionProbe.liveRigid(selected, poses, frame, color, depth, texture, light, linear, nearest, label, apertureClip))
 			result.setReturnValue(true);
 	}
 
 	@Inject(method = "submit", at = @At("RETURN"), require = 0)
 	private static void protectedProbe$submit(RigidPartMesh selected, Matrix4fc[] poses, int frame,
 			GpuTextureView color, GpuTextureView depth, GpuTextureView texture, GpuTextureView light,
-			GpuSampler linear, GpuSampler nearest, String label, boolean apertureClip, CallbackInfoReturnable<Boolean> result) {
-		if (result.getReturnValueZ()) SubmissionProbe.rigid(selected, poses, frame, texture, light, linear, nearest, label, apertureClip);
+			GpuSampler linear, GpuSampler nearest, String label, boolean apertureClip, boolean preview, CallbackInfoReturnable<Boolean> result) {
+		if (!preview && result.getReturnValueZ()) SubmissionProbe.rigid(selected, poses, frame, texture, light, linear, nearest, label, apertureClip);
 	}
 }

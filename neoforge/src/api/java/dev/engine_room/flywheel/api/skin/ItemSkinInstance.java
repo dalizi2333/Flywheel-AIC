@@ -1,6 +1,9 @@
 package dev.engine_room.flywheel.api.skin;
 
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.concurrent.ConcurrentMap;
 
 import org.jetbrains.annotations.Nullable;
@@ -24,7 +27,32 @@ public final class ItemSkinInstance {
 
 	private record Marker(String adapter, String content, @Nullable Identifier target) {}
 
+	private static final ConcurrentMap<Identifier, Function<ItemStack, @Nullable Identifier>> HOSTS = new ConcurrentHashMap<>();
+
 	private ItemSkinInstance() {}
+
+	/** Register once from the common mod entry point. Inspect the server stack, not a client item ID. */
+	public static void registerHost(Identifier adapter, Function<ItemStack, @Nullable Identifier> content) {
+		if (HOSTS.putIfAbsent(adapter, content) != null) throw new IllegalStateException("Duplicate item adapter " + adapter);
+	}
+
+	public static boolean hasHost(Identifier adapter) {
+		return HOSTS.containsKey(adapter);
+	}
+
+	public static Set<Identifier> hosts() {
+		return Set.copyOf(HOSTS.keySet());
+	}
+
+	public static @Nullable Identifier content(Identifier adapter, ItemStack stack) {
+		var host = HOSTS.get(adapter);
+		return host == null || stack.getCount() != 1 || stack.getMaxStackSize() != 1 ? null : host.apply(stack);
+	}
+
+	public static boolean marked(ItemStack stack) {
+		var data = stack.get(DataComponents.CUSTOM_DATA);
+		return data != null && data.contains(MARKER);
+	}
 
 	/** Database and wire target. Use a fresh UUID when minting a distinct physical item. */
 	public static Identifier key(UUID instance) {

@@ -22,11 +22,12 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
 /** Server-thread visibility only. A visible instance still needs the viewer's own binding and grant. */
 final class ItemSkinViews {
-	private final Identifier adapter, content;
+	private final Identifier adapter;
+	private final @Nullable Identifier content;
 	private final boolean observers;
 	private final Set<ItemEntity> drops = Collections.newSetFromMap(new IdentityHashMap<>());
 
-	ItemSkinViews(Identifier adapter, Identifier content, boolean observers) {
+	ItemSkinViews(Identifier adapter, @Nullable Identifier content, boolean observers) {
 		this.adapter = adapter;
 		this.content = content;
 		this.observers = observers;
@@ -69,7 +70,13 @@ final class ItemSkinViews {
 	}
 
 	private @Nullable Identifier target(ItemStack stack) {
-		return ItemSkinInstance.target(stack, adapter, content);
+		if (!ItemSkinInstance.marked(stack)) return null;
+		var host = ItemSkinInstance.content(adapter, stack);
+		if (content != null) {
+			if (ItemSkinInstance.hasHost(adapter) && !content.equals(host)) return null;
+			host = content;
+		}
+		return host == null ? null : ItemSkinInstance.target(stack, adapter, host);
 	}
 
 	private static void add(Map<ServerPlayer, Map<Identifier, Entity>> views, ServerPlayer viewer,

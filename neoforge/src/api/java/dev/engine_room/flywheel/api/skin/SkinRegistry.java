@@ -28,7 +28,7 @@ public final class SkinRegistry implements AutoCloseable {
 	/** One independently authorized display on a persistent subject. */
 	public record Target(UUID subject, String target) {}
 
-	record Query(List<Target> keys, String adapter, Map<Target, String> installed) {
+	record Query(List<Target> keys, String adapter, Map<Target, String> installed, Map<Target, SkinChoices.Option> options) {
 		@Nullable String previous(Target key) {
 			String digest = installed.get(key);
 			if (!AvatarTarget.ADAPTER.equals(adapter) || digest.isEmpty() || !DIGEST.matcher(digest).matches()) return null;
@@ -101,10 +101,22 @@ public final class SkinRegistry implements AutoCloseable {
 
 	/** Resolve different targets in a single SQL page, including multiple items owned by one player. */
 	public CompletableFuture<Map<Target, Resolved>> resolveTargets(String adapter, Map<Target, String> installed) {
+		return resolveTargets(adapter, installed, Map.of());
+	}
+
+	/** Read metadata only. Issue on user interaction, not once per frame. */
+	public CompletableFuture<SkinChoices.Menu> choices(String adapter, Target target, @Nullable String content) {
+		return store.choices(adapter, target, content);
+	}
+
+	public CompletableFuture<Map<Target, Resolved>> resolveTargets(String adapter, Map<Target, String> installed,
+			Map<Target, SkinChoices.Option> choices) {
 		var snapshot = Map.copyOf(installed);
+		var options = Map.copyOf(choices);
+		if (!snapshot.keySet().containsAll(options.keySet())) throw new IllegalArgumentException("Foreign option");
 		if (snapshot.isEmpty() || snapshot.size() > PAGE) throw new IllegalArgumentException("Invalid page size");
 		if (!busy.compareAndSet(false, true)) return CompletableFuture.failedFuture(new IllegalStateException("Registry busy"));
-		var query = new Query(List.copyOf(snapshot.keySet()), adapter, snapshot);
+		var query = new Query(List.copyOf(snapshot.keySet()), adapter, snapshot, options);
 		try {
 			return lookup(query, snapshot).thenCompose(rows -> populate(query, rows, snapshot))
 					.whenComplete((ignored, failure) -> busy.set(false)).copy();

@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 import com.mojang.logging.LogUtils;
 import org.jetbrains.annotations.Nullable;
 
+import dev.engine_room.flywheel.api.skin.SkinChoices.Option;
 import dev.engine_room.flywheel.api.skin.SkinAvatarEffectsReady;
 import dev.engine_room.flywheel.api.skin.SkinItemMaterialReady;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
@@ -37,7 +38,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 	private final ArrayDeque<Target> pending = new ArrayDeque<>();
 	private final ArrayDeque<Runnable> deliveries = new ArrayDeque<>();
 	private final Identifier adapter;
-	private final Identifier content;
+	private final @Nullable Identifier content;
 	private final ItemSkinViews instances;
 	private final AvatarSkinViews avatars;
 	// A dropped item can return to the same connection after its session entry was discarded.
@@ -46,7 +47,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 	private boolean resolving;
 	private boolean offline;
 
-	private record Lookup(Session session, long sentRevision) {}
+	private record Lookup(Session session, long sentRevision, @Nullable Option option) {}
 
 	private final class Session {
 		final ServerPlayer viewer;
@@ -54,6 +55,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 		final ServerLevel level;
 		Entity source;
 		long sourceRevision;
+		@Nullable Option option;
 		final Identifier target;
 		long renewed;
 		long sentRevision;
@@ -65,6 +67,8 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 
 		Session(ServerPlayer player, Identifier target) {
 			this.target = target;
+			if (instances != null || avatars != null && target.equals(SkinAvatarUpdate.TARGET))
+				option = AppearancePreferences.get(player, adapter, target);
 			viewer = player;
 			connection = player.connection;
 			model = references.new Binding(connection);
@@ -86,11 +90,33 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 		}
 	}
 
-	ServerSkinBindings(Identifier adapter, Identifier content, boolean items, boolean observers) {
+	ServerSkinBindings(Identifier adapter, @Nullable Identifier content, boolean items, boolean observers) {
 		this.adapter = adapter;
 		this.content = content;
 		avatars = SkinAvatarUpdate.ADAPTER.equals(adapter) ? new AvatarSkinViews(observers) : null;
 		instances = items ? new ItemSkinViews(adapter, content, observers) : null;
+	}
+
+	boolean offers(Identifier requested, Identifier item, boolean self) {
+		return adapter.equals(requested) && (self ? avatars != null && SkinAvatarUpdate.TARGET.equals(item)
+				: instances != null && (content == null || content.equals(item)));
+	}
+
+	boolean owns(ServerPlayer viewer, Identifier target) {
+		return instances != null && instances.visible(viewer, viewer, target);
+	}
+
+	void choose(ServerPlayer viewer, Identifier target, Identifier item, @Nullable Option option) {
+		var id = new Target(viewer.getUUID(), target.toString());
+		AppearancePreferences.set(viewer, adapter, target, item, option);
+		var state = sessions.get(id);
+		if (state == null || !state.current(viewer)) return;
+		state.option = option;
+		state.sourceRevision = 0;
+		state.unsupportedDigest = null;
+		state.resetFailures();
+		if (option == null) clear(viewer, state);
+		if (!pending.contains(id)) pending.addFirst(id);
 	}
 
 	void start(SkinRegistry registry) {
@@ -174,11 +200,13 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 		if (resolving || !deliveries.isEmpty() || pending.isEmpty()) return false;
 		var snapshot = new HashMap<Target, Lookup>();
 		var installed = new HashMap<Target, String>();
+		var options = new HashMap<Target, Option>();
 		while (snapshot.size() < SkinRegistry.PAGE && !pending.isEmpty()) {
 			var id = pending.remove();
 			var state = sessions.get(id);
 			if (state == null) continue;
-			snapshot.put(id, new Lookup(state, state.sentRevision));
+			snapshot.put(id, new Lookup(state, state.sentRevision, state.option));
+			if (state.option != null) options.put(id, state.option);
 			// Still poll grants and revisions, but avoid loading the same unsupported blob each page.
 			if (state.unsupportedDigest != null && (avatars != null ? SkinAvatarEffectsReady.receivedFrom(state.viewer)
 					: SkinItemMaterialReady.receivedFrom(state.viewer, adapter)))
@@ -190,7 +218,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 
 		var source = registry;
 		resolving = true;
-		source.resolveTargets(adapter.toString(), installed).whenCompleteAsync((page, error) -> {
+		source.resolveTargets(adapter.toString(), installed, options).whenCompleteAsync((page, error) -> {
 			if (registry != source) return;
 			resolving = false;
 			if (error != null) {
@@ -205,7 +233,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 				var row = entry.getValue();
 				var lookup = snapshot.get(id);
 				var state = lookup.session();
-				if (sessions.get(id) != state || row.revision() < state.sourceRevision ||
+				if (sessions.get(id) != state || lookup.option() != state.option || row.revision() < state.sourceRevision ||
 						!state.current(server.getPlayerList().getPlayer(id.subject()))) continue;
 				state.sourceRevision = row.revision();
 				state.renewed = now;
@@ -223,7 +251,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 	private void deliver(MinecraftServer server, Target id, Lookup lookup, SkinRegistry.Resolved row) {
 		var state = lookup.session();
 		var player = server.getPlayerList().getPlayer(row.subject());
-		if (!state.current(player) || !state.connection.isAcceptingMessages() || sessions.get(id) != state ||
+		if (!state.current(player) || !state.connection.isAcceptingMessages() || sessions.get(id) != state || lookup.option() != state.option ||
 				(state.backingOff(System.nanoTime()) && state.failedDigest.equals(row.digest()))) return;
 		// The item may have changed hands or the player may have moved while SQL was in flight.
 		if (row.asset() != null && (avatars != null ? !SkinAvatarEffectsReady.supports(player, row.asset())

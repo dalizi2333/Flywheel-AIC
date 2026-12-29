@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string] $YsmJar,
     [Parameter(Mandatory)][string] $TaCZJar,
     [string] $Gradle, [string[]] $GradleArgs = @(),
-    [ValidateSet('full','missing','official','ysm','yes_steve_model')][string[]] $Cases = @('full','missing','official','ysm','yes_steve_model'),
+    [ValidateSet('full','missing','official','old_extension','ysm','yes_steve_model')][string[]] $Cases = @('full','missing','official','old_extension','ysm','yes_steve_model'),
     [ValidateSet('Server','ViewerA')][string[]] $Roles = @('Server','ViewerA')
 )
 $ErrorActionPreference = 'Stop'
@@ -20,10 +20,10 @@ $backendJar = (Resolve-Path "$root/neoforge/build/libs/flywheel-neoforge-1.0.7-m
 
 & "$PSScriptRoot/audit.ps1" -Backend $backendJar -Downstream $TaCZJar,$YsmJar
 
-function New-LoadFixture([string]$Id, [string]$Source, [string]$Classpath) {
+function New-LoadFixture([string]$Id, [string]$Source, [string]$Classpath, [string]$Version = '1.0.0') {
     $classes = "$base/$Id-classes"
     $null = New-Item -ItemType Directory -Path "$classes/META-INF"
-    "modLoader=`"javafml`"`nloaderVersion=`"[0,)`"`nlicense=`"CC0-1.0`"`n[[mods]]`nmodId=`"$Id`"`nversion=`"1.0.0`"" |
+    "modLoader=`"javafml`"`nloaderVersion=`"[0,)`"`nlicense=`"CC0-1.0`"`n[[mods]]`nmodId=`"$Id`"`nversion=`"$Version`"" |
         Set-Content -Encoding ascii "$classes/META-INF/neoforge.mods.toml"
     & javac -proc:none "@$Classpath" -d $classes $Source
     if ($LASTEXITCODE) { throw "Unable to compile $Id" }
@@ -46,8 +46,16 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
         New-LoadFixture 'aic_load_check' "$PSScriptRoot/LoadCheck.java" "$game/runtime.txt"
     }
     $required = @($TaCZJar,$YsmJar,"$base/aic_load_check.jar")
-    if ($Case -eq 'official') { $required += $UpstreamJar }
+    if ($Case -in 'official','old_extension') { $required += $UpstreamJar }
     elseif ($Case -ne 'missing') { $required += $backendJar }
+    if ($Case -eq 'old_extension') {
+        if (!(Test-Path -LiteralPath "$base/flywheel_aic.jar")) {
+            'package fixture.flywheel_aic; @net.neoforged.fml.common.Mod("flywheel_aic") public class Previous {}' |
+                Set-Content -Encoding ascii "$base/Previous.java"
+            New-LoadFixture flywheel_aic "$base/Previous.java" "$game/runtime.txt" '1.0.7'
+        }
+        $required += "$base/flywheel_aic.jar"
+    }
     if ($Case -in @('ysm','yes_steve_model')) {
         if (!(Test-Path -LiteralPath "$base/$Case.jar")) {
             "package fixture.$Case; @net.neoforged.fml.common.Mod(`"$Case`") public class Legacy {}" |
@@ -100,7 +108,7 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
                 }
             } else {
                 if ($accepted) { throw "Incorrectly loaded $Role-$Case" }
-                $failed = if ($Case -in 'missing','official') {
+                $failed = if ($Case -in 'missing','official','old_extension') {
                     $body -match 'flywheel_aic' -and $body -match 'ysm_aic' -and $body -match 'tacz' -and
                         $body -match '(?i)missing or unsupported|requires .+flywheel_aic'
                 } else {

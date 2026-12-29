@@ -45,6 +45,11 @@ public final class WorkbenchMeshCheck {
 		} finally {
 			glActiveTexture(active);
 		}
+		// The naked rigid pass precedes attachment extraction. A positive occlusion query
+		// on an RGB-only pipeline can still leave a fully transparent preview.
+		var surface = SurfacePixels.inspect(((GlTexture)color.texture()).glId(), color.getWidth(0), color.getHeight(0));
+		if (surface.visible() < 64 * scale * scale) throw new AssertionError("Invisible workbench body " + surface);
+		LogUtils.getLogger().info("WORKBENCH_ALPHA_PASS body={} guiScale={}", surface.visible(), scale);
 		if (Probe.SHADERS && total == 4) {
 			if (vbo == null || !vbo.isClosed()) throw new AssertionError("Old workbench layout retained after shader toggle");
 			vbo = null;

@@ -23,6 +23,7 @@ final class Probe {
 	static final boolean MIXED_ITEM = has("mixed-item");
 	// The rejoining process repeats the regular selector check, without another live revoke.
 	static final boolean SELECTOR = has("selector") && !(MIXED && has("detached4"));
+	static final boolean WARDROBE = has("wardrobe");
 	static final boolean WORKBENCH = has("workbench");
 	static final boolean PARTS = has("parts");
 	static final boolean REFIT = has("refit");

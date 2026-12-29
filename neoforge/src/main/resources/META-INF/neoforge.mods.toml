@@ -16,7 +16,8 @@ displayTest = "IGNORE_ALL_VERSION"
 
 [[mods]]
 modId = "flywheel_aic"
-version = "${mod_version}"
+# The last component is the companion API revision. Keep the upstream flywheel ID unchanged.
+version = "${mod_version}.1"
 displayName = "Flywheel-AIC"
 description = "Shared render extensions and session assets for Flywheel-AIC hosts."
 authors = "${mod_authors}"

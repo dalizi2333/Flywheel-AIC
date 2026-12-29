@@ -15,7 +15,6 @@ import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.system.MemoryUtil;
 
 /** Viewer A only. Sample the live session card and its real draw calls without capturing any images. */
 public final class SelectorCheck {
@@ -210,33 +209,7 @@ public final class SelectorCheck {
 
 	// The extracted GUI still borrows this view until Post. Inspect only the already-cleared target.
 	private static boolean transparent(int id, int width, int height) {
-		int texture = glGetInteger(GL_TEXTURE_BINDING_2D), pack = glGetInteger(GL_PIXEL_PACK_BUFFER_BINDING);
-		int row = glGetInteger(GL_PACK_ROW_LENGTH), alignment = glGetInteger(GL_PACK_ALIGNMENT);
-		int skipRows = glGetInteger(GL_PACK_SKIP_ROWS), skipPixels = glGetInteger(GL_PACK_SKIP_PIXELS);
-		if (width != 256 || height != 320 || !glIsTexture(id)) return false;
-		var pixels = MemoryUtil.memAlloc(width * height * 4);
-		try {
-			MemoryUtil.memSet(pixels, 0xff);
-			glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-			glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-			glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-			glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-			glPixelStorei(GL_PACK_ALIGNMENT, 1);
-			glBindTexture(GL_TEXTURE_2D, id);
-			glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-			for (int i = 0; i < pixels.capacity(); i += Long.BYTES)
-				if (pixels.getLong(i) != 0) return false;
-			return true;
-		} finally {
-			MemoryUtil.memSet(pixels, 0);
-			MemoryUtil.memFree(pixels);
-			glBindTexture(GL_TEXTURE_2D, texture);
-			glBindBuffer(GL_PIXEL_PACK_BUFFER, pack);
-			glPixelStorei(GL_PACK_ROW_LENGTH, row);
-			glPixelStorei(GL_PACK_SKIP_ROWS, skipRows);
-			glPixelStorei(GL_PACK_SKIP_PIXELS, skipPixels);
-			glPixelStorei(GL_PACK_ALIGNMENT, alignment);
-		}
+		return width == 256 && height == 320 && SurfacePixels.inspect(id, width, height).cleared();
 	}
 
 	// Null delegates to AvatarCheck, including its existing hand, selector, reload and vanilla checks.

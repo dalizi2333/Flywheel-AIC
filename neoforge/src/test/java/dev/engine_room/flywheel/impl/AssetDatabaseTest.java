@@ -27,6 +27,7 @@ import dev.engine_room.flywheel.api.database.PackIndex;
 import dev.engine_room.flywheel.api.database.PackSource;
 import dev.engine_room.flywheel.api.skin.AvatarTarget;
 import dev.engine_room.flywheel.api.skin.SkinAsset;
+import dev.engine_room.flywheel.api.skin.SkinChoices;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
 import dev.engine_room.flywheel.api.skin.SkinRegistry.Target;
 
@@ -160,6 +161,91 @@ class AssetDatabaseTest {
 			assertTrue(warning.contains(token), token);
 		assertFalse(warning.contains("never-log-me"));
 		assertFalse(warning.contains("broken-secret"));
+	}
+
+	@Test
+	void selectorIsReadOnlyScopedAndSubordinateToForcedBindings() throws Exception {
+		var a = new Target(A, "ysm:active");
+		var b = new Target(B, "ysm:active");
+		var offered = fixture(1);
+		var forced = fixture(2);
+		String option = SkinChoices.key(a.target(), "sunset");
+		var file = LocalAssetDatabase.file(game());
+		try (var db = LocalAssetDatabase.open(file); var registry = start(true, Map.of())) {
+			for (var body : new SkinAsset[]{offered, forced}) {
+				insert(db, "INSERT INTO fw_asset VALUES ('default',?,?)", body.digest(), body.encoded());
+				insert(db, "INSERT INTO fw_entitlement VALUES ('default',?,?)", A.toString(), body.digest());
+			}
+			for (var id : new UUID[]{A, B})
+				insert(db, "INSERT INTO fw_binding VALUES ('default',?,'ysm:avatar',?,7,?)", id.toString(), option, offered.digest());
+			assertThrows(IllegalArgumentException.class, () -> SkinChoices.key("ysm:active", "one/two"));
+			assertTrue(registry.choices(AvatarTarget.ADAPTER, b, null).get().options().isEmpty());
+			var menu = registry.choices(AvatarTarget.ADAPTER, a, null).get();
+			assertFalse(menu.locked());
+			assertEquals(1, menu.options().size());
+			var choice = menu.options().getFirst();
+			assertEquals("sunset", choice.label());
+			var options = Map.of(a, choice);
+			var page = new LinkedHashMap<Target, String>();
+			page.put(a, "");
+			page.put(b, "");
+			while (page.size() < SkinRegistry.PAGE) page.put(new Target(UUID.randomUUID(), a.target()), "");
+			assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, page).get().get(a).asset());
+			var rows = registry.resolveTargets(AvatarTarget.ADAPTER, page, options).get();
+			assertArrayEquals(offered.encoded(), rows.get(a).asset().encoded());
+			assertEquals(1, rows.values().stream().filter(row -> row.asset() != null).count());
+			assertThrows(ExecutionException.class, () -> registry.resolveTargets(AvatarTarget.ADAPTER, page, Map.of(b, choice)).get());
+			insert(db, "INSERT INTO fw_binding VALUES ('default',?,'ysm:avatar',?,1,?)", A.toString(), a.target(), forced.digest());
+			assertTrue(registry.choices(AvatarTarget.ADAPTER, a, null).get().locked());
+			assertEquals(forced.digest(), registry.resolveTargets(AvatarTarget.ADAPTER, page, options).get().get(a).asset().digest());
+			insert(db, "DELETE FROM fw_entitlement WHERE digest=?", forced.digest());
+			assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, page, options).get().get(a).digest());
+			insert(db, "UPDATE fw_binding SET revision=2, digest=NULL WHERE target=?", a.target());
+			assertEquals(offered.digest(), registry.resolveTargets(AvatarTarget.ADAPTER, page, options).get().get(a).digest());
+			insert(db, "UPDATE fw_binding SET revision=8 WHERE target=? AND subject=?", option, A.toString());
+			assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, page, options).get().get(a).digest());
+			var next = registry.choices(AvatarTarget.ADAPTER, a, null).get().options().getFirst();
+			assertNotEquals(choice, next);
+			insert(db, "DELETE FROM fw_entitlement WHERE digest=?", offered.digest());
+			assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, page, Map.of(a, next)).get().get(a).asset());
+			assertTrue(registry.choices(AvatarTarget.ADAPTER, a, null).get().options().isEmpty());
+		}
+	}
+
+	@Test
+	void sharedGunMenuDoesNotGrantAccessOrSelectAnAdjacentInstance() throws Exception {
+		var one = new Target(A, "flywheel:instance/" + UUID.randomUUID());
+		var two = new Target(A, "flywheel:instance/" + UUID.randomUUID());
+		var otherViewer = new Target(B, one.target());
+		var variant = fixture(3);
+		String content = "probe:test_gun";
+		String family = SkinChoices.key(content, "common");
+		String exact = SkinChoices.key(one.target(), "common");
+		try (var db = LocalAssetDatabase.open(LocalAssetDatabase.file(game())); var registry = start(true, Map.of())) {
+			insert(db, "INSERT INTO fw_asset VALUES ('default',?,?)", variant.digest(), variant.encoded());
+			for (var id : new UUID[]{A, B}) {
+				for (var path : new String[]{family, exact, SkinChoices.key("probe:testxgun", "other"),
+						SkinChoices.key(content + "/inner", "sub")})
+					insert(db, "INSERT INTO fw_binding VALUES ('default',?,'tacz:display',?,1,?)",
+							id.toString(), path, variant.digest());
+			}
+			insert(db, "INSERT INTO fw_entitlement VALUES ('default',?,?)", A.toString(), variant.digest());
+			var first = registry.choices("tacz:display", one, content).get();
+			var second = registry.choices("tacz:display", two, content).get();
+			assertEquals(1, first.options().size());
+			assertEquals(1, second.options().size());
+			assertEquals(exact, first.options().getFirst().key());
+			assertEquals(family, second.options().getFirst().key());
+			assertTrue(registry.choices("tacz:display", otherViewer, content).get().options().isEmpty());
+			var page = Map.of(one, "", two, "", otherViewer, "");
+			var choices = Map.of(two, second.options().getFirst());
+			var result = registry.resolveTargets("tacz:display", page, choices).get();
+			assertNull(result.get(one).digest());
+			assertNull(result.get(otherViewer).digest());
+			assertEquals(variant.digest(), result.get(two).asset().digest());
+			insert(db, "UPDATE fw_binding SET revision=2, digest=NULL WHERE target=? AND subject=?", family, A.toString());
+			assertNull(registry.resolveTargets("tacz:display", page, choices).get().get(two).digest());
+		}
 	}
 
 	@Test

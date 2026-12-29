@@ -23,7 +23,7 @@ import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
 import dev.engine_room.flywheel.api.skin.SkinRegistry.Backend;
 import dev.engine_room.flywheel.api.skin.SkinRegistry.Startup;
 
-/** Single-owner JDBC session per game server. Only SkinRegistry's one in-flight page submits work. */
+/** Single-owner JDBC session per game server. One in-flight resolution page plus bounded interactive menu queries. */
 final class JdbcSkinStore implements AutoCloseable {
 	private final ExecutorService worker = Executors.newSingleThreadExecutor(
 			Thread.ofPlatform().daemon().name("Flywheel-AIC asset service").factory());
@@ -155,8 +155,13 @@ final class JdbcSkinStore implements AutoCloseable {
 		}, worker);
 	}
 
+	CompletableFuture<SkinChoices.Menu> choices(String adapter, SkinRegistry.Target target, @Nullable String content) {
+		return read(db -> SkinChoices.list(db, sqlite(), realm, adapter, target, content));
+	}
+
 	CompletableFuture<SkinRegistry.Row[]> lookup(SkinRegistry.Query query) {
 		return read(db -> {
+			if (!query.options().isEmpty()) return SkinChoices.lookup(db, sqlite(), realm, query);
 			if (sqlite()) return SqliteSkinQueries.lookup(db, realm, query);
 			try (var statement = db.prepareStatement("""
 					SELECT ids.id, ids.target, coalesce(b.revision,0), e.digest,
