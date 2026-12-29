@@ -1,0 +1,80 @@
+package dev.engine_room.flywheel.backend.actor;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ActorPoseTest {
+	private static final int SLOT_BYTES = 112;
+	private final ActorPose pose = new ActorPose();
+	private final ByteBuffer data = ByteBuffer.allocate(ActorPose.PAGE_BYTES).order(ByteOrder.nativeOrder());
+
+	@Test
+	void pageHeaderAndMatricesAreCopiedBeforeHostPops() {
+		pose.reset(2, .25f, 1f, 0f, .5f, 0xFEDC7654, 0x0987FFFF);
+		var position = new Matrix4f().translation(3, 4, -2).scale(-2, 3, 4);
+		var normal = position.normal(new Matrix3f());
+		pose.show(1);
+		pose.set(1, position, normal);
+		position.identity();
+		normal.identity();
+		assertTrue(pose.preparePage(0));
+		pose.write(data, 0);
+		assertTrue(data.capacity() <= 16384);
+		assertEquals(.25f, data.getFloat(0));
+		assertEquals(.5f, data.getFloat(12));
+		assertEquals(65535, data.getInt(16));
+		assertEquals(0x0987, data.getInt(20));
+		assertEquals(0x7654, data.getInt(24));
+		assertEquals(0xFEDC, data.getInt(28));
+		int part = 32 + SLOT_BYTES;
+		assertEquals(-2, data.getFloat(part));
+		assertEquals(3, data.getFloat(part + 48));
+		assertEquals(-2, data.getFloat(part + 56));
+		assertEquals(1, data.getFloat(part + 60));
+		assertEquals(-.5f, data.getFloat(part + 64));
+		assertEquals(1f / 3, data.getFloat(part + 84), 1e-6);
+		assertEquals(.25f, data.getFloat(part + 104));
+	}
+
+	@Test
+	void visibilityAndMatricesDoNotLeakBetweenActorsOrPages() {
+		pose.reset(129, 1, 1, 1, 1, 0, 0);
+		pose.set(128, new Matrix4f().translation(3, 4, 5), new Matrix3f());
+		pose.show(128);
+		assertFalse(pose.preparePage(0));
+		assertTrue(pose.preparePage(128));
+		pose.write(data, 128);
+		assertEquals(5, data.getFloat(32 + 56));
+		pose.reset(1, 1, 1, 1, 1, 0, 0);
+		assertThrows(IndexOutOfBoundsException.class, () -> pose.show(1));
+		pose.reset(129, 1, 1, 1, 1, 0, 0);
+		pose.show(128);
+		pose.set(0, new Matrix4f(), new Matrix3f());
+		assertFalse(pose.preparePage(0));
+		assertFalse(pose.preparePage(128));
+		pose.write(data.clear(), 128);
+		assertEquals(0, data.getFloat(32 + 60));
+		assertThrows(IllegalArgumentException.class, () -> pose.reset(0, 0, 0, 0, 0, 0, 0));
+	}
+
+	@Test
+	void pagesUseActualVertexCountsAndRejectPartialQuads() {
+		int[] counts = new int[257];
+		Arrays.fill(counts, 4);
+		counts[1] = 8;
+		counts[256] = 12;
+		assertArrayEquals(new int[]{0, 516, 1028, 1040}, ActorMesh.pages(counts));
+		assertArrayEquals(new int[]{0, 516}, ActorMesh.pages(Arrays.copyOf(counts, 128)));
+		assertThrows(IllegalArgumentException.class, () -> ActorMesh.pages(new int[0]));
+		assertThrows(IllegalArgumentException.class, () -> ActorMesh.pages(new int[]{0}));
+		assertThrows(IllegalArgumentException.class, () -> ActorMesh.pages(new int[]{3, 5}));
+		assertThrows(ArithmeticException.class, () -> ActorMesh.pages(new int[]{Integer.MAX_VALUE - 3, 8}));
+	}
+}

@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Backend,
-    [Parameter(Mandatory)][string[]] $Downstream
+    [Parameter(Mandatory)][string[]] $Downstream,
+    [switch] $PassThru
 )
 $ErrorActionPreference = 'Stop'
 
@@ -13,7 +14,7 @@ function Read-JarText([IO.Compression.ZipArchiveEntry]$Entry) {
 }
 
 function Get-ModIds([string]$Toml) {
-    foreach ($part in ($Toml -split '(?m)^\s*\[\[mods\]\]\s*$' | Select-Object -Skip 1)) {
+    foreach ($part in ($Toml -split '(?m)^\s*\[\[mods\]\][ \t]*(?:#[^\r\n]*)?\r?$' | Select-Object -Skip 1)) {
         if (($part -split '\[\[',2)[0] -notmatch '(?m)^\s*modId\s*=\s*"([^"]+)"') { throw "Missing mod ID" }
         $Matches[1]
     }
@@ -59,18 +60,20 @@ foreach ($file in @($Backend) + $Downstream) {
         }
         if ($isBackend) {
             if (($ids -join ',') -ne 'flywheel,flywheel_aic' -or
-                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.1"' -or
+                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.2"' -or
+                    !$zip.GetEntry('dev/engine_room/flywheel/backend/actor/ActorRenderer.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/api/skin/AppearanceMenu.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/impl/SkinTransport.class')) {
                 throw 'Expected one complete Flywheel-AIC mod'
             }
         } else {
-            if (($ids -contains 'tacz' -and $ids -notcontains 'tacz_aic') -or
+            if (($ids -contains 'dokimobs' -and $ids -notcontains 'dokimobs_aic') -or
+                    ($ids -contains 'tacz' -and $ids -notcontains 'tacz_aic') -or
                     ($ids -contains 'vanillin' -and $ids -notcontains 'vanillin_aic') -or
                     ($ids -contains 'ysm') -or ($ids -contains 'yes_steve_model') -or
                     ($ids -contains 'ysm_aic' -and $ids.Count -ne 1)) { throw "Incorrect host IDs in $file" }
             $side = if ($ids -contains 'vanillin') { 'CLIENT' } else { 'BOTH' }
-            $range = if ($ids -contains 'vanillin') { '[1.0.7,1.1)' } else { '[1.0.7.1,1.1)' }
+            $range = if ($ids -contains 'vanillin') { '[1.0.7,1.1)' } elseif ($ids -contains 'dokimobs_aic') { '[1.0.7.2,1.1)' } else { '[1.0.7.1,1.1)' }
             $required = @($toml -split '(?m)^\s*\[\[' | Where-Object {
                 $_ -match '^dependencies\."?([^"\]]+)"?\]\]' -and $Matches[1] -in $ids -and
                 $_ -match '(?m)^\s*modId\s*=\s*"flywheel_aic"' -and $_ -match '(?m)^\s*type\s*=\s*"required"' -and
@@ -80,6 +83,7 @@ foreach ($file in @($Backend) + $Downstream) {
             if (!$required) { throw "Expected a required flywheel_aic range on $side for $file" }
         }
         Test-Entries $zip $file 0 $isBackend
+        if ($PassThru) { [pscustomobject]@{ Jar = $file; Group = $ids -join ',' } }
         Write-Host "AIC_JAR_PASS ids=$($ids -join ',') file=$([IO.Path]::GetFileName($file))"
     } finally { $zip.Dispose() }
 }

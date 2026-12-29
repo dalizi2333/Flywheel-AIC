@@ -1,0 +1,90 @@
+package dev.engine_room.flywheel.backend.actor;
+
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+
+import org.joml.Matrix3fc;
+import org.joml.Matrix4fc;
+
+/**
+ * Reusable scratch for one synchronous submission. The host has already evaluated the rig.
+ * Slots are dense indices in the mesh, not entity or animation-library identifiers.
+ */
+public final class ActorPose {
+	// std140: mat4 + three padded columns, with an extra vec4 and ivec4 per page.
+	static final int PAGE = 128;
+	static final int STRIDE = 28;
+	static final int PAGE_BYTES = 32 + Float.BYTES * STRIDE * PAGE;
+	private float[] data = new float[0];
+	private byte[] status = new byte[0];
+	private int count;
+	private float red, green, blue, alpha;
+	private int light, overlay;
+
+	public void reset(int parts, float red, float green, float blue, float alpha, int light, int overlay) {
+		if (parts <= 0) throw new IllegalArgumentException("Empty pose");
+		if (status.length < parts) {
+			data = new float[Math.multiplyExact(parts, STRIDE)];
+			status = new byte[parts];
+		} else {
+			Arrays.fill(status, 0, parts, (byte) 0);
+		}
+		this.count = parts;
+		this.red = red;
+		this.green = green;
+		this.blue = blue;
+		this.alpha = alpha;
+		this.light = light;
+		this.overlay = overlay;
+	}
+
+	/** Copy both matrices before the host reuses or pops its stack. Only affine poses are supported. */
+	public void set(int slot, Matrix4fc position, Matrix3fc normal) {
+		check(slot);
+		int at = slot * STRIDE;
+		position.get(data, at);
+		// Copy the host normal matrix, including mirrored scales and non-uniform scaling.
+		data[at + 16] = normal.m00();
+		data[at + 17] = normal.m01();
+		data[at + 18] = normal.m02();
+		data[at + 20] = normal.m10();
+		data[at + 21] = normal.m11();
+		data[at + 22] = normal.m12();
+		data[at + 24] = normal.m20();
+		data[at + 25] = normal.m21();
+		data[at + 26] = normal.m22();
+		status[slot] |= 1;
+	}
+
+	/** Hidden by default. A visibility bit without a matrix must not resurrect an old pose. */
+	public void show(int slot) {
+		check(slot);
+		status[slot] |= 2;
+	}
+
+	private void check(int slot) {
+		if (slot < 0 || slot >= count) throw new IndexOutOfBoundsException(slot);
+	}
+
+	int size() {
+		return count;
+	}
+
+	boolean preparePage(int first) {
+		boolean any = false;
+		int end = Math.min(first + PAGE, count);
+		for (int slot = first; slot < end; slot++) {
+			boolean shown = status[slot] == 3;
+			// The affine bottom-right component doubles as a clip bit. Set every slot on reuse.
+			data[slot * STRIDE + 15] = shown ? 1 : 0;
+			any |= shown;
+		}
+		return any;
+	}
+
+	void write(ByteBuffer destination, int first) {
+		destination.putFloat(red).putFloat(green).putFloat(blue).putFloat(alpha);
+		destination.putInt(overlay & 65535).putInt(overlay >>> 16).putInt(light & 65535).putInt(light >>> 16);
+		destination.asFloatBuffer().put(data, first * STRIDE, Math.min(PAGE, count - first) * STRIDE);
+	}
+}

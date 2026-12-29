@@ -9,9 +9,10 @@
 | Flywheel-AIC | `flywheel`、`flywheel_aic` | 两端 |
 | TaCZ Renovated AIC | `tacz`、`tacz_aic` | 使用枪械时两端安装 |
 | YSM-AIC | `ysm_aic` | 使用模型时两端安装，与 `ysm`、`yes_steve_model` 互斥 |
+| DokiMobs AIC | `dokimobs`、`dokimobs_aic` | 两端，另装上游 Eyelib |
 | Vanillin AIC | `vanillin`、`vanillin_aic` | 仅客户端可选 |
 
-衣橱版本中，上游兼容 ID `flywheel` 仍为 `1.0.7`，扩展 ID `flywheel_aic` 为 `1.0.7.1`。最后一位记录 AIC 接口修订，避免旧后端在打开[角色和逐枪衣橱](appearance-selection.md)时缺少方法。Vanillin 尚未用到新接口，最低版本保持原值。
+上游兼容 ID `flywheel` 仍为 `1.0.7`。扩展 ID `flywheel_aic` 为 `1.0.7.2`，最后一位记录 AIC 接口修订。[角色和逐枪衣橱](appearance-selection.md)需要 `1.0.7.1` 以上，[生物网格绘制](actor-rendering.md)需要 `1.0.7.2` 以上。Vanillin 最低版本保持原值。
 
 [玩家动作联动](player-animation.md)可在客户端安装官方 Player Animation Library。使用 Better Combat 时，请同时满足其双端依赖。Flywheel-AIC 不内置这些模组。
 
@@ -25,7 +26,7 @@
 [[dependencies.my_mod]]
 modId = "flywheel_aic"
 type = "required"
-versionRange = "[1.0.7.1,1.1)"
+versionRange = "[1.0.7.2,1.1)"
 ordering = "AFTER"
 side = "BOTH"
 ```
@@ -40,6 +41,8 @@ side = "BOTH"
 $checks = "./neoforge/src/verification/distribution"
 & "$checks/audit.ps1" -Backend $fw -Downstream $tacz,$ysm,$vanillin
 & "$checks/load.ps1" -UpstreamJar $official -YsmJar $ysm -TaCZJar $tacz
+& "$checks/load.ps1" -UpstreamJar $official -YsmJar $ysm -TaCZJar $tacz -AdditionalHosts $doki -Libraries $eyelib
+java "$checks/HostAbi.java" $cleanDoki $doki
 java "$checks/HostAbi.java" $cleanTaCZ $tacz com/tacz/guns/api/
 java "$checks/HostAbi.java" $cleanTaCZ $tacz
 ```

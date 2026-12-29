@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string] $UpstreamJar,
     [Parameter(Mandatory)][string] $YsmJar,
     [Parameter(Mandatory)][string] $TaCZJar,
+    [string[]] $AdditionalHosts = @(), [string[]] $Libraries = @(),
     [string] $Gradle, [string[]] $GradleArgs = @(),
     [ValidateSet('full','missing','official','old_extension','ysm','yes_steve_model')][string[]] $Cases = @('full','missing','official','old_extension','ysm','yes_steve_model'),
     [ValidateSet('Server','ViewerA')][string[]] $Roles = @('Server','ViewerA')
@@ -18,7 +19,13 @@ $GradleArgs += ':flywheel-neoforge:jar'
 . "$PSScriptRoot/../s2c/prepare.ps1"
 $backendJar = (Resolve-Path "$root/neoforge/build/libs/flywheel-neoforge-1.0.7-mc26.1.jar").Path
 
-& "$PSScriptRoot/audit.ps1" -Backend $backendJar -Downstream $TaCZJar,$YsmJar
+$AdditionalHosts = @($AdditionalHosts | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
+$Libraries = @($Libraries | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
+$groups = @(& "$PSScriptRoot/audit.ps1" -Backend $backendJar -Downstream (@($TaCZJar,$YsmJar) + $AdditionalHosts) -PassThru)
+$groupList = $groups.Group -join ';'
+$requiredIds = @($groups.Group | Select-Object -Skip 1 | ForEach-Object { ($_ -split ',')[0] })
+$numContainers = ($groupList -split '[,;]').Count
+$numFiles = $groups.Count
 
 function New-LoadFixture([string]$Id, [string]$Source, [string]$Classpath, [string]$Version = '1.0.0') {
     $classes = "$base/$Id-classes"
@@ -45,7 +52,7 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
     if (!(Test-Path -LiteralPath "$base/aic_load_check.jar")) {
         New-LoadFixture 'aic_load_check' "$PSScriptRoot/LoadCheck.java" "$game/runtime.txt"
     }
-    $required = @($TaCZJar,$YsmJar,"$base/aic_load_check.jar")
+    $required = @($TaCZJar,$YsmJar,"$base/aic_load_check.jar") + $AdditionalHosts + $Libraries
     if ($Case -in 'official','old_extension') { $required += $UpstreamJar }
     elseif ($Case -ne 'missing') { $required += $backendJar }
     if ($Case -eq 'old_extension') {
@@ -77,7 +84,7 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
     $info.CreateNoWindow = $true
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $info.RedirectStandardOutput = $info.RedirectStandardError = $true
-    foreach ($arg in @('-Xmx1600m','-XX:ActiveProcessorCount=3') + @($launch.args)) {
+    foreach ($arg in @('-Xmx2048m','-XX:ActiveProcessorCount=3',"-Daic.load.groups=$groupList") + @($launch.args)) {
         if ($arg -match '^-Dfml\.modFolders=') { continue }
         if ($arg -eq '@classpath.txt') { $arg = '@runtime.txt' }
         if ($client -and $arg -like '@*RunProgramArgs.txt') {
@@ -97,7 +104,7 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
         do {
             if ($proc.HasExited) { $output.GetAwaiter().GetResult() | Out-Null }
             $body = Get-Content -LiteralPath $log -Raw
-            $accepted = $body -match 'AIC_LOADER_PASS containers=5 files=3'
+            $accepted = $body -match "AIC_LOADER_PASS containers=$numContainers files=$numFiles\b"
             if ($Case -eq 'full') {
                 if ($client) {
                     if ($accepted -and $body -match 'AIC_TITLE_PASS') { break }
@@ -109,7 +116,7 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
             } else {
                 if ($accepted) { throw "Incorrectly loaded $Role-$Case" }
                 $failed = if ($Case -in 'missing','official','old_extension') {
-                    $body -match 'flywheel_aic' -and $body -match 'ysm_aic' -and $body -match 'tacz' -and
+                    $body -match 'flywheel_aic' -and !($requiredIds | Where-Object { $body -notmatch ("\b" + [regex]::Escape($_) + "\b") }) -and
                         $body -match '(?i)missing or unsupported|requires .+flywheel_aic'
                 } else {
                     $body -match "\b$Case\b" -and $body -match 'ysm_aic' -and $body -match '(?i)incompatible|conflict'
@@ -129,7 +136,7 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
         if ([regex]::Matches($body,$once).Count -ne 1 -or [regex]::Matches($body,'AIC_LOADER_PASS').Count -ne 1) {
             throw "Unexpected initialization count in $log"
         }
-        Write-Host "AIC_PACKAGE_PASS $Role ids=5 hosts=2 service=1"
+        Write-Host "AIC_PACKAGE_PASS $Role ids=$numContainers hosts=$($numFiles - 1) service=1"
     } finally {
         if (!$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
         $output.GetAwaiter().GetResult() | Out-Null

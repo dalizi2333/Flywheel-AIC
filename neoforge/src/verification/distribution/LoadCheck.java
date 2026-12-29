@@ -16,14 +16,22 @@ public final class LoadCheck {
     public LoadCheck(IEventBus mod) {
         mod.addListener(FMLLoadCompleteEvent.class, e -> {
             var mods = ModList.get();
-            for (var id : new String[]{"flywheel", "flywheel_aic", "tacz", "tacz_aic", "ysm_aic"})
-                if (mods.getModContainerById(id).isEmpty()) throw new AssertionError("Missing container " + id);
+            var groups = System.getProperty("aic.load.groups", "flywheel,flywheel_aic;tacz,tacz_aic;ysm_aic").split(";");
+            int count = 0;
+            var files = new java.util.HashSet<Object>();
+            for (String group : groups) {
+                var ids = group.split(",");
+                var file = mods.getModFileById(ids[0]);
+                if (file == null || !files.add(file)) throw new AssertionError("Missing or duplicated file for " + group);
+                for (String id : ids) {
+                    if (mods.getModContainerById(id).isEmpty() || file != mods.getModFileById(id))
+                        throw new AssertionError("Expected " + id + " in " + group);
+                    count++;
+                }
+            }
             for (var id : new String[]{"ysm", "yes_steve_model", "iris", "colorwheel"})
                 if (mods.isLoaded(id)) throw new AssertionError("Unexpected dependency " + id);
-            if (mods.getModFileById("flywheel") != mods.getModFileById("flywheel_aic")
-                    || mods.getModFileById("tacz") != mods.getModFileById("tacz_aic"))
-                throw new AssertionError("Expected two IDs from one file per dual-ID mod");
-            System.out.println("AIC_LOADER_PASS containers=5 files=3");
+            System.out.println("AIC_LOADER_PASS containers=" + count + " files=" + files.size());
         });
     }
 
