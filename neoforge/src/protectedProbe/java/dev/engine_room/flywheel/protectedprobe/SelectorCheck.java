@@ -41,7 +41,7 @@ public final class SelectorCheck {
 		if (failure != null) throw new AssertionError(failure);
 	}
 
-	private static int bone(Object pack, String name) {
+	static int bone(Object pack, String name) {
 		for (var node : (Object[]) field(field(pack, "model"), "bones"))
 			if (name.equals(field(node, "name"))) return (int) field(node, "index");
 		throw new AssertionError("Missing FWY2 fixture joint");

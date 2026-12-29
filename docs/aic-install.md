@@ -13,6 +13,8 @@
 
 衣橱版本中，上游兼容 ID `flywheel` 仍为 `1.0.7`，扩展 ID `flywheel_aic` 为 `1.0.7.1`。最后一位记录 AIC 接口修订，避免旧后端在打开[角色和逐枪衣橱](appearance-selection.md)时缺少方法。Vanillin 尚未用到新接口，最低版本保持原值。
 
+[玩家动作联动](player-animation.md)可在客户端安装官方 Player Animation Library。使用 Better Combat 时，请同时满足其双端依赖。Flywheel-AIC 不内置这些模组。
+
 光影所用的 Iris、Sodium 和官方 Colorwheel 是客户端选件。专服加载通用资产服务、数据库、编译器和网络协议。不要在专服启动渲染器。独立的桌面库继续按[桌面模块说明](../standalone/MODULES.md)构建。
 
 ## 给下游开发者

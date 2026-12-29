@@ -46,6 +46,7 @@ public final class ProtectedServer {
 	private static final UUID SUBJECT_A = id(A), SUBJECT_B = id(B);
 	private static long pages, pagesA, pagesB;
 	private static AvatarProbeServer avatars;
+	private final ActionServer actions = ACTIONS ? new ActionServer() : null;
 	private static String allowed;
 	private static boolean invalid;
 	private static boolean legacyResolved;
@@ -312,6 +313,7 @@ public final class ProtectedServer {
 			return;
 		}
 		if (second != b) throw new AssertionError("Lost B during run");
+		if (actions != null && actions.tick(phase, a, b)) return;
 		if (COMBINED || TRACKING && phase >= AWAY) GunTransfer.checkHolder(b);
 		if (WORKBENCH && phase == 1) WorkbenchServer.tick(a, b);
 		if (!has("next" + phase)) return;

@@ -8,6 +8,10 @@ param(
     [string] $YsmJar,
     [string] $LegacyYsmJar,
     [string] $LegacyTaCZJar,
+    [switch] $Actions,
+    [string] $PalJar,
+    [string] $BetterCombatJar,
+    [string] $ClothJar,
     [switch] $Selector,
     [switch] $Wardrobe,
     [switch] $Workbench,
@@ -55,6 +59,15 @@ if ($ServerSources) {
     if (!$Combined) { throw '-ServerSources requires the two-adapter -Combined fixture' }
     $ServerSources = (Resolve-Path -LiteralPath $ServerSources).Path
 }
+if ($Actions) {
+    if (!$YsmJar -or !$LocalStore -or $threeViewers -or $Selector -or $Wardrobe -or $Workbench -or $Submission -or
+        $SubmissionReverse -or $Parts -or $ServerSources -or $LegacyTaCZJar -or $LegacyYsmJar -or $Handoff) {
+        throw '-Actions needs the two-client local database avatar or combined fixture without other modes'
+    }
+    if (($BetterCombatJar -or $ClothJar) -and !($BetterCombatJar -and $ClothJar -and $PalJar)) {
+        throw 'Better Combat requires both -ClothJar and -PalJar'
+    }
+} elseif ($PalJar -or $BetterCombatJar -or $ClothJar) { throw 'Action dependencies require -Actions' }
 if ($SubmissionReverse) { $Submission = $true }
 if ($Submission -and (!$Combined -or $Workbench -or $IrisFixture)) { throw '-Submission needs -Combined without the workbench or Iris' }
 if ($Workbench -and !$Combined) { throw '-Workbench requires -Combined' }
@@ -241,6 +254,32 @@ if (!$avatar) {
         $jar = if ($LegacyTaCZJar -and (Split-Path $game -Leaf) -eq 'ViewerB') { $LegacyTaCZJar } else { $TaCZJar }
         Copy-Item -LiteralPath $jar -Destination "$game/mods"
         Copy-Item -LiteralPath $HostPack -Destination "$game/tacz/fwprobe" -Recurse
+    }
+}
+
+if ($Actions) {
+    $null = New-Item -ItemType File "$base/actions"
+    if ($PalJar) { $null = New-Item -ItemType File "$base/pal" }
+    if ($BetterCombatJar) { $null = New-Item -ItemType File "$base/better-combat" }
+    foreach ($game in $servers + $clients) {
+        $null = New-Item -ItemType Directory -Path "$game/mods" -Force
+        if ($game -in $servers) { Copy-Item -LiteralPath $YsmJar -Destination "$game/mods" }
+        if ($avatar) { Copy-Item -LiteralPath $TaCZJar -Destination "$game/mods" }
+        else {
+            # Only the isolated copy of the public host changes. Keep all skin data on the server.
+            $display = "$game/tacz/fwprobe/assets/fwprobe/display/guns/gear.json"
+            $config = Get-Content $display -Raw | ConvertFrom-Json -AsHashtable
+            $config.player_animator_3rd = 'tacz:pistol_default.player_animation'
+            $config.animation = 'tacz:glock_17'
+            $config.use_default_animation = 'pistol'
+            $config | ConvertTo-Json -Depth 32 | Set-Content $display -Encoding utf8
+        }
+        # Better Combat declares both dependencies on both sides. Pure PAL needs no dedicated-server mod.
+        if ($BetterCombatJar) {
+            Copy-Item -LiteralPath $PalJar,$BetterCombatJar,$ClothJar -Destination "$game/mods"
+        } elseif ($PalJar -and $game -in $clients) {
+            Copy-Item -LiteralPath $PalJar -Destination "$game/mods"
+        }
     }
 }
 foreach ($dir in $clients) {
@@ -434,7 +473,7 @@ database = "postgres"
         Wait-ProbeFiles 'second.ready'
     }
     Wait-ProbeFiles 'server.ready'
-    if ($Optics) {
+    if ($Optics -or ($Actions -and $avatar)) {
         # A drives the real scope controls. Let its window open last.
         $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
         $procs += $viewerB
@@ -442,7 +481,7 @@ database = "postgres"
     }
     $viewerA = Start-ViewerProbeProcess ViewerA -Isolate
     $procs += $viewerA
-    if (!$Optics) {
+    if (!$Optics -and !($Actions -and $avatar)) {
         $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
         $procs += $viewerB
     }
@@ -555,7 +594,7 @@ database = "postgres"
         $serviceLog = Get-Content "$serverDir/Server.log"
         $fallback = $LocalStore -eq 'Fallback'
         $backend = if ($fallback) { 'SQLITE_FALLBACK' } else { 'SQLITE' }
-        $adapterCount = if ($Combined) { 2 } else { 1 }
+        $adapterCount = if ($Combined -or $Actions) { 2 } else { 1 }
         if (@($serviceLog -match "Flywheel-AIC asset service started \($backend, $adapterCount adapters\)").Count -ne 1 -or
                 @($serviceLog -match 'PostgreSQL unavailable').Count -ne [int]$fallback -or
                 $serviceLog -match 'unreachable-probe-only' -or !(Test-Path "$serverDir/flywheel-aic/skins.sqlite")) {
@@ -575,6 +614,24 @@ database = "postgres"
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     if ($Cluster) { Assert-ClusterEvidence }
     $required = @()
+    if ($Actions) {
+        $pal = [bool]$PalJar
+        $required += "ACTION_GUN_PASS remote=$($Combined.ToString().ToLowerInvariant()) pal=$($pal.ToString().ToLowerInvariant())"
+        $required += 'ACTION_RETURN_PASS','ACTION_EFFECTS_PASS springs=3'
+        $controller = if ($Combined) { 'ViewerB' } else { 'ViewerA' }
+        if (!(Select-String -Path "$serverDir/Server.log" -SimpleMatch 'ACTION_SERVER_PASS fired=true reloaded=true' -Quiet)) {
+            throw 'Incomplete server gun action'
+        }
+        if (!(Select-String -Path "$base/$controller/$controller.log" -SimpleMatch 'ACTION_HAND_PASS' -Quiet)) {
+            throw 'Missing first-person hand check'
+        }
+        if ($BetterCombatJar) {
+            $required += 'ACTION_COMBAT_PASS','ACTION_ATTACK mirrored=true','ACTION_ATTACK mirrored=false'
+            if (!(Select-String -Path "$base/$controller/$controller.log" -SimpleMatch 'ACTION_FP_PASS' -Quiet)) {
+                throw 'No Better Combat first-person check'
+            }
+        }
+    }
     if ($Wardrobe) {
         $required += 'WARDROBE_SELECT_PASS viewer=A index=1'
         if ($avatar) { $required += 'WARDROBE_LOCK_PASS viewer=A' }
@@ -712,7 +769,7 @@ database = "postgres"
     if ($restartB) { $logs += "$base/ViewerB/Rejoin$rejoinB.log" }
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|COLORWHEEL_WORLD_|SUBMISSION_|CLUSTER_|HANDOFF_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|IRIS_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
+        -Pattern 'ACTION_|PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|COLORWHEEL_WORLD_|SUBMISSION_|CLUSTER_|HANDOFF_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|IRIS_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
 } finally {
     if ($offline) { $offline.Dispose() }
     foreach ($proc in $procs) {

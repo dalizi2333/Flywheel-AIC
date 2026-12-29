@@ -232,8 +232,8 @@ public final class AvatarCheck {
 			reload = null;
 			LogUtils.getLogger().info("AVATAR_RELOAD revision={} complete=true", revision);
 		}
-		if (ModList.get().isLoaded("tacz") || !ModList.get().isLoaded("ysm_aic"))
-			throw new AssertionError("Expected a YSM-only fixture");
+		if (ModList.get().isLoaded("tacz") != Probe.ACTIONS || !ModList.get().isLoaded("ysm_aic"))
+			throw new AssertionError("Wrong avatar fixture. Expected TaCZ=" + Probe.ACTIONS);
 		if (mc.options.getCameraType() != CameraType.THIRD_PERSON_FRONT) {
 			mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT);
 			return false;

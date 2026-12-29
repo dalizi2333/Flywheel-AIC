@@ -11,6 +11,7 @@
   "server": ["LookupMixin"],
   "client": [
     "SubmissionMixin", "SubmissionCountsMixin", "SubmissionHostMixin", "SubmissionGroupMixin",
+    "ActionArmMixin", "ActionBodyMixin",
     "WorldInstanceMixin", "WorldSamplesMixin", "InboxMixin", "AvatarSamplesMixin", "AvatarVanillaMixin", "AvatarCloseMixin",
     "BakeGateMixin", "BakeDiscardMixin", "BakeTakeMixin",
     "SelectorCardMixin", "SelectorMaterialMixin",

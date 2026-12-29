@@ -182,6 +182,19 @@ public sealed class ClientScan {
                 throw new InvalidDataException("Skin residue (" + sig.label + "): " + path);
     }
 
+    // Match the same decoded rows inside the scanner. Calling PowerShell once per scanline
+    // dominates the first check when TaCZ unpacks thousands of local textures at startup.
+    public void MatchRows(IntPtr origin, int stride, int width, int height, string label) {
+        int length = checked(width * 4);
+        var row = new byte[length];
+        try {
+            for (int y=0; y<height; y++) {
+                System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(origin, checked(y * stride)), row, 0, length);
+                Match(row,length,label,true);
+            }
+        } finally { Array.Clear(row,0,row.Length); }
+    }
+
     public void FileAt(string path) {
         using (var f = File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
             Scan(f,path);
@@ -253,11 +266,7 @@ $decode = [Action[IO.Stream,string]] {
         $bounds = [Drawing.Rectangle]::new(0,0,$bmp.Width,$bmp.Height)
         $bits = $bmp.LockBits($bounds,[Drawing.Imaging.ImageLockMode]::ReadOnly,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
         try {
-            $pixels = [byte[]]::new($bmp.Width * 4)
-            for ($row=0; $row -lt $bmp.Height; $row++) {
-                [Runtime.InteropServices.Marshal]::Copy([IntPtr]::Add($bits.Scan0,$row*$bits.Stride),$pixels,0,$pixels.Length)
-                $scan.Match($pixels,$pixels.Length,"$label (decoded)",$true)
-            }
+            $scan.MatchRows($bits.Scan0,$bits.Stride,$bmp.Width,$bmp.Height,"$label (decoded)")
         } finally { $bmp.UnlockBits($bits) }
     } finally { $bmp.Dispose() }
 }

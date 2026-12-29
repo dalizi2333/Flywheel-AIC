@@ -29,7 +29,9 @@ final class GunTransfer {
 	static void equip(ServerPlayer a, ServerPlayer b, UUID instance) {
 		if (a == b || a.level() != b.level() || dropped != null) throw new AssertionError("Invalid probe setup");
 		target = ItemSkinInstance.key(instance);
-		var plain = GunItemBuilder.create().setId(GEAR).build();
+		var builder = GunItemBuilder.create().setId(GEAR);
+		if (Probe.ACTIONS) builder.setAmmoInBarrel(true).setAmmoCount(5).setFireMode(com.tacz.guns.api.item.gun.FireMode.SEMI);
+		var plain = builder.build();
 		check(plain, null);
 		var marked = plain.copy();
 		if (Probe.PARTS) {

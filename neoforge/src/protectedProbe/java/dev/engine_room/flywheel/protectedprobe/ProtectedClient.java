@@ -51,6 +51,7 @@ public final class ProtectedClient {
 		if (net.neoforged.fml.ModList.get().isLoaded("colorwheel")) ColorwheelCheck.install();
 		if (REFIT) AtlasCheck.install();
 		if (WORKBENCH) WorkbenchCheck.install();
+		if (ACTIONS) NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> ActionCheck.frame());
 		if (AVATAR || REMOTE_PAIR) AvatarCheck.install();
 		if (HOT) {
 			new HotSwapClient();
@@ -227,6 +228,7 @@ public final class ProtectedClient {
 		if (!AVATAR && !MANY && first && (phase == 0 || !TRANSFER && phase == REVOKED_LOGIN)) GunCheck.neverMounted();
 		if (!has("phase" + phase)) return;
 		if (WARDROBE && !WardrobeCheck.ready(mc, first, phase)) return;
+		if (ACTIONS && !ActionCheck.ready(mc, first, phase)) return;
 		if (TRACKING && !first && (phase == AWAY || phase == RETURN)) {
 			if (walkPhase != phase) {
 				if (mc.player == null || mc.screen != null) return;
