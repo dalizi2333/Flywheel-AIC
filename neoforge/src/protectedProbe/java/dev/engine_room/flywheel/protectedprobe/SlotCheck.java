@@ -37,10 +37,18 @@ final class SlotCheck {
 	private SlotCheck() {}
 
 	static boolean matches(String role, int phase, Identifier instanceKey) {
+		return matches(role, phase, instanceKey, Probe.A.equals(role) && Probe.active(phase));
+	}
+
+	static void disconnect() {
+		ordinary = skinned = null;
+		logged = -1;
+	}
+
+	static boolean matches(String role, int phase, Identifier instanceKey, boolean installed) {
 		var mc = Minecraft.getInstance();
 		if (mc.player == null || mc.level == null || mc.getOverlay() != null || mc.screen != null) return false;
 		boolean a = Probe.A.equals(role);
-		boolean installed = a && Probe.active(phase);
 		boolean bHolding = Probe.COMBINED || phase >= 5 && phase != 6;
 		int selected = (a ? !Probe.COMBINED && phase == 3 : bHolding) ? 1 : 0;
 		int plainSlot = a && !Probe.COMBINED && phase <= 1 ? 1 : 0;
@@ -82,7 +90,7 @@ final class SlotCheck {
 		boolean away = Probe.TRACKING && phase == Probe.AWAY || Probe.COMBINED && phase == Combined.AWAY;
 		boolean remoteMarked = false;
 		String remote = "none";
-		if (Probe.COMBINED || Probe.OBSERVERS && a && phase >= 5 || Probe.TRACKING && phase >= 9) {
+		if (Probe.COMBINED || Probe.HANDOFF || Probe.OBSERVERS && a && phase >= 5 || Probe.TRACKING && phase >= 9) {
 			// Check the client world, not the tab list. Both players stay connected during the walk.
 			String peer = a ? Probe.B : Probe.A;
 			var other = mc.level.players().stream().filter(player -> peer.equals(player.getGameProfile().name()))
@@ -93,7 +101,7 @@ final class SlotCheck {
 			} else {
 				if (other == null || other.isRemoved() || mc.level.getEntity(other.getId()) != other) return false;
 				var held = other.getMainHandItem();
-				remoteMarked = a && bHolding;
+				remoteMarked = a ? bHolding : Probe.HANDOFF && phase == 3;
 				if (remoteMarked) marked = held;
 				else if (!ordinaryGun(held) || !base.equals(resolve(mc, held, 0))) return false;
 				remote = remoteMarked ? "marked" : "plain";
@@ -104,6 +112,7 @@ final class SlotCheck {
 			if (!gear(marked) || !instanceKey.equals(ItemSkins.displayKey(marked))
 					|| !Objects.equals(ItemSkins.modelKey(marked), installed ? instanceKey : null)) return false;
 			bytes = verifyMarker(mc, marked, instanceKey);
+			if (Probe.HANDOFF) InventoryHandoff.verifyGun(marked, phase == 3 ? 5 : 3);
 			var icon = resolve(mc, marked, 1 - plainSlot);
 			if (installed) {
 				if (icon.identity.equals(base.identity) || icon.type == base.type

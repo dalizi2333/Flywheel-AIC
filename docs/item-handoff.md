@@ -32,7 +32,7 @@ pwsh -NoProfile -File neoforge/src/verification/handoff/run.ps1
 - 目的端只从该 NBT 恢复新物品对象。检查实例 UUID、`flywheel:instance/<UUID>`、宿主字段及损耗保持一致。错误的适配器、内容 ID、数量、无效 UUID 和缺失标记均不能解析出目标。
 - 两端分别调用生产 `SkinRegistry.resolveTargets`。测试用 JDBC 记录器捕获 `PostgresSkinStore` 在 `executeQuery` 前绑定的参数，核对观察者、目标、空的旧摘要、绑定服组、适配器和授权服组。两行 `ITEM_HANDOFF_PASS` 应显示不同的 `realm` 和 `viewer`，相同的 `target`。
 
-默认模式在执行 SQL 前停止，不模拟授权结果。它覆盖单件物品持久化和查询参数。[现有双服演练](flywheel-aic-postgres.md#跨服重连与两把枪同时授权)分别在两个世界创建同 UUID 的物品。
+默认模式在执行 SQL 前停止，不模拟授权结果。它覆盖单件物品持久化和查询参数。[双标记枪对照](flywheel-aic-postgres.md#跨服重连与两把枪同时授权)分别在两个世界创建同 UUID 的物品。
 
 ## 可选的本机 PostgreSQL 复验
 
@@ -57,4 +57,53 @@ pwsh -NoProfile -File neoforge/src/verification/handoff/run.ps1 -PgBin build/pgt
 
 目的服四次查询复用同一 `SkinRegistry` 和 JDBC 会话。游戏端账号只有三张业务表的 `SELECT` 权限。每个只读进程还会对每张表执行不匹配任何行的 `INSERT`、`UPDATE`、`DELETE`，均须返回权限错误 `42501`。
 
-本机使用 PostgreSQL 17.12 和 JDBC 42.7.15 通过六次双观察者查询及 27 次写入拒绝检查。这里验证了生产查询和数据库角色权限，未覆盖托管库、远端 TLS、数据库行级隔离或游戏内真实跨服转手。
+本机使用 PostgreSQL 17.12 和 JDBC 42.7.15 通过六次双观察者查询及 27 次写入拒绝检查。这里验证了生产查询和数据库角色权限，未覆盖托管库、远端 TLS、数据库行级隔离。游戏内的交接单独验证。
+
+## 双服实物交接
+
+`-Handoff` 在一服只发一次标记枪。A 带枪去二服，测试宿主用 TaCZ 的弹量接口将余弹从 5 改为 3，再让 A 丢枪。B 拾取后把它带回一服。两名玩家在各自原来的客户端进程中切服，客户端只预装公开的 264 顶点宿主和附件。A、B 对标记枪都有绑定，只有 A 可以取得模型。两人各自的未标记同款枪一直使用宿主外观。
+
+| 阶段 | 位置与持有者 | 同服组的 A | 分服组的 A | B |
+| --- | --- | --- | --- | --- |
+| 0～2 | 一服，A 持枪 | 授权 → 撤权 → 重授 | 同左 | 原枪 |
+| 3 | 二服，A 持枪 | 马娘枪 | 未授权，原枪 | 原枪 |
+| 4 | 二服，地面掉落 | 马娘枪 | 二服授予 A 后显示马娘枪 | 原枪 |
+| 5 | 二服，B 持枪 | 马娘枪 | 马娘枪 | 原枪 |
+| 6～7 | 一服，B 持枪 | 马娘枪 → 撤权后原枪 | 同左 | 原枪 |
+
+[库存宿主](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/InventoryHandoff.java)只在 `protectedProbe` 中编译。两台专服使用各自的新世界。临时交接表保存由游戏注册表和 `ItemStackWithSlot.CODEC` 编码的槽位、物品组件及选中槽，不含皮肤模型、会话引用或授权。两次交接都执行以下检查。
+
+1. 登出事件在游戏保存玩家之前触发。宿主逐槽回读并检查物品相等，提交暂存记录，确认接收端还不能领取，再清空离线方库存。两人均离线后，从原世界重新读取两个当前的玩家存档，确认均已保存空库存，才一起开放领取。
+2. 目标服先检查双方库存为空。模拟只取走 A 记录后回滚，核对能再次取到同样的字节。随后在一个数据库事务内领取两人的库存，验证完整性并恢复。提交前后重复领取均应返回零条。
+3. 核对发放序号、物品实例 UUID、枪口、握把、固定瞄具、弹量、未标记的对照枪和双方不同的普通物品。去程 A 持 5 发，回程 B 持 3 发。掉落和拾取使用同一个物品实体。最终回读两服当前存档，只有一服的 B 保留标记枪，交接表为空。
+
+[管理进程](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/ClusterOperator.java)单独建表，再以写账号导入模型、绑定和授权。两台专服只用 `probe_reader` 查询三张皮肤表，每台对三表尝试的九次写操作都须被拒绝。测试宿主的 `probe_host` 只能读写交接表，皮肤读写账号均无权操作它。服组隔离由应用查询验证，不等同于数据库行级隔离。
+
+本机 PostgreSQL 17.12、NeoForge 26.1.2.126 和 [TaCZ 26.1.2](https://github.com/dalizi2333/TaCZ_Renovated/commit/5d03b76ef62f447fe0e8000ca6cf43f23472cfba) 上，FWS2 每份 65,034 字节。A 一服三份、二服一份，共 260,136 字节，撤权两次。B 收到的模型、引用和清除均为零。每轮核对六次客户端断线释放，A 的四对材质图均已关闭。两端 24 次目录检查、两份 JFR 写入审计未发现样本落盘。[审计边界](flywheel-aic-postgres.md#如何复测)不涵盖主动提取、内存转储、系统换页和驱动缓存。
+
+给 A 开启 Complementary Unbound r5.8.1 后，八个阶段均确认 Iris 正在使用选定光影包。第一人称、掉落和第三人称都读到了 FWS2 法线与材质采样器。共享服组的二服交接区间连续监测 680 帧，原枪回退、空白和额外模型下发均为零。交接动画期间有 7 帧在多个位置提交枪身，统计覆盖从 A 持枪稳定可见到 B 拾取稳定可见的区间，切服加载画面不在其中。
+
+### 复测双服交接
+
+按[专服运行环境](flywheel-aic-postgres.md#如何复测)准备 TaCZ 和本机 PostgreSQL，替换示例路径。每条测试命令独立创建世界、客户端和临时库。
+
+```powershell
+node ../TaCZ_Renovated/src/probe/make-gear.mjs 1 build/fixture
+node tools/skin-service/make-mare.mjs build/fixture/mare.fwskin --pbr
+$test = './neoforge/src/verification/protected/run.ps1'
+$gun = @{
+    Asset = './build/fixture/mare.fwskin'
+    TaCZJar = '../TaCZ_Renovated/build/libs/tacz-1.1.8+neoforge.26.1.2.R3-hotfix4.jar'
+    HostPack = './build/fixture/tacz/fwprobe'
+    PgBin = 'C:/Program Files/PostgreSQL/17/bin'
+}
+& $test @gun -Handoff
+& $test @gun -Handoff -Realms
+& $test @gun -Handoff -IrisFixture build/complementary -RequirePbrSamplers
+```
+
+最后一条命令可选，参照 [S3 光影配置](s3-acceptance.md)准备测试目录。仅 A 安装 Iris。客户端从首次登录前就开启光影，持续到最终退出。
+
+[脚本](../neoforge/src/verification/protected/cluster.ps1)交叉核对两服的发放序号、交接记录、持有者、最终玩家存档和两端逐阶段回执。以脚本正常退出并打印 `HANDOFF_PASS` 为准。
+
+**使用边界**　仅用于一次性的平坦测试世界。宿主按固定顺序等两人离线，在服务端线程读写这两份测试库存。它没有实现在线无缝迁服、进程崩溃恢复或游戏存档与数据库间的原子提交。检查当前存档不代表历史备份已清理。请勿把测试宿主用于正式存档。

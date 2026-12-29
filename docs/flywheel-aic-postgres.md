@@ -492,7 +492,7 @@ A 断线后旧进程通过释放检查。以相同 UUID 重连后服务端玩家
 
 在下方复测命令中增加 `-Cluster`。该选项启动两个独立的回环专服，各有自己的世界、进程和缓存，共享一个临时 PostgreSQL 库和服组。两个客户端在各自原有的 JVM 里依次连接一服、二服，再返回一服。首服种入两份 FWS1，二服目录不放皮肤文件。[第二份样本](../neoforge/src/verification/protected/cluster.ps1)更改调色板和图标，保留相同几何。两份摘要不同，可以分开授予或撤销。
 
-[测试夹具](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/ClusterFixture.java)让 A 持标记枪 X，B 持标记枪 Y。两人的第二格各留一把未标记的同款枪。首次进入每个世界时用同一对物品 UUID 创建场景，返回一服时核对原世界恢复的物品。这里只验证跨服授权，不迁移物品栏。两个玩家对 X、Y 都有绑定，绑定版本固定为 1。只有 A 能获得对应摘要的授权。
+[测试夹具](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/ClusterFixture.java)让 A 持标记枪 X，B 持标记枪 Y。两人的第二格各留一把未标记的同款枪。首次进入每个世界时用同一对物品 UUID 创建场景，返回一服时核对原世界恢复的物品。要测试同一件物品随玩家库存跨服往返，使用[双服实物交接](item-handoff.md#双服实物交接)的 `-Handoff` 模式。两个玩家对 X、Y 都有绑定，绑定版本固定为 1。只有 A 能获得对应摘要的授权。
 
 | 阶段 | 专服 | 操作 | A 手里的 X | A 看到 B 手里的 Y |
 |---|---|---|---|---|
@@ -527,7 +527,7 @@ A 断线后旧进程通过释放检查。以相同 UUID 重连后服务端玩家
 | 二服，阶段 3 至 5 | X+Y | 无 → X → 无 | 无 → 手持 → 无 |
 | 回到一服，阶段 6 至 7 | X+Y → Y | 无 | 两把 → 远端 |
 
-两端切服使用原进程，旧连接释放后再进入下一个世界。验证的是游戏服务按服组查询和连接内资源的生命周期。数据库账户仍然受信任。需要数据库层的租户隔离时，应另配角色和访问策略。测试也不包含跨服迁移物品栏。
+两端切服使用原进程，旧连接释放后再进入下一个世界。验证的是游戏服务按服组查询和连接内资源的生命周期。数据库账户仍然受信任。需要数据库层的租户隔离时，应另配角色和访问策略。加上 `-Handoff` 可以检查二服独立授权前后同一把枪的外观。
 
 ## 批量安装与超预算重试
 
@@ -615,7 +615,7 @@ A 累计收到 4 份模型、26 条引用、25 条清除。模型和引用两类
 
 ### 如何复测
 
-Windows 下使用 PowerShell 7.4 或更新版本、JDK 25、Node.js 22.2 或更新版本、PostgreSQL 17 的本地二进制文件和可用的图形桌面。先构建 [TaCZ 26.1.2 Fork](https://github.com/dalizi2333/TaCZ_Renovated/commit/862e0fa018171114c343e39ed91d2b99969d0f45) 的模组 JAR。以下命令假设两个仓库位于同一父目录。指定实际 JAR 和 PostgreSQL 的 bin 目录。不要设置已有的游戏服数据库连接变量。
+Windows 下使用 PowerShell 7.4 或更新版本、JDK 25、Node.js 22.2 或更新版本、PostgreSQL 17 的本地二进制文件和可用的图形桌面。先构建 [TaCZ 26.1.2 Fork](https://github.com/dalizi2333/TaCZ_Renovated/commit/5d03b76ef62f447fe0e8000ca6cf43f23472cfba) 的模组 JAR。以下命令假设两个仓库位于同一父目录。指定实际 JAR 和 PostgreSQL 的 bin 目录。不要设置已有的游戏服数据库连接变量。
 
 ```powershell
 node ../TaCZ_Renovated/src/probe/make-gear.mjs 1 build/fixture
@@ -627,7 +627,7 @@ node tools/skin-service/make-mare.mjs build/fixture/mare-io.fwskin
     -PgBin 'C:/Program Files/PostgreSQL/17/bin'
 ```
 
-脚本在 `neoforge/run/s2c/<随机目录>` 内创建独立的世界和客户端。除 `-Burst` 外，各模式还会建立临时数据库。测试服与数据库只监听 127.0.0.1。测试服使用离线 UUID，只验证分发逻辑，不验证公网身份认证。只有专服获得测试库凭据，测试探针需要向新库写入样本和授权。运行结束后停止数据库，保留测试目录供复核。客户端仍会保存正常的模组文件、日志和配置。探针不截图，JFR 只记录写入元数据和调用栈。TaCZ 的 `@OnlyIn` 迁移提示会打断自动进服，因此只在新建测试实例中关闭启动警告页面，日志仍保留。早期按内容 ID 的测试中，四次主动退出时服务端均记录了 `Connection reset`。每次客户端都先完成资源释放检查，进程退出码为 0，专服确认离线后才允许同 UUID 重连。
+脚本在 `neoforge/run/s2c/<随机目录>` 内创建独立的世界和客户端。除 `-Burst` 外，各模式还会建立临时数据库。测试服与数据库只监听 127.0.0.1。测试服使用离线 UUID，只验证分发逻辑，不验证公网身份认证。客户端不接收测试库凭据。双服模式由独立的[管理进程](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/ClusterOperator.java)建表、写入样本和变更授权，游戏服使用只读账号查询皮肤。`-Handoff` 的宿主另有临时交接表的读写权限。单服数据库测试仍由服内探针操作新库。运行结束后停止数据库，保留测试目录供复核。客户端仍会保存正常的模组文件、日志和配置。探针不截图，JFR 只记录写入元数据和调用栈。TaCZ 的 `@OnlyIn` 迁移提示会打断自动进服，因此只在新建测试实例中关闭启动警告页面，日志仍保留。早期按内容 ID 的测试中，四次主动退出时服务端均记录了 `Connection reset`。每次客户端都先完成资源释放检查，进程退出码为 0，专服确认离线后才允许同 UUID 重连。
 
 ## 复测记录
 

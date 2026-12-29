@@ -208,6 +208,18 @@ final class GunTransfer {
 		ownership(b, 1);
 	}
 
+	static void restore(ServerPlayer a, ServerPlayer b, int selectedA, int selectedB) {
+		if (dropped != null) throw new AssertionError("Unexpected ground item before a handoff");
+		target = Probe.TARGET;
+		int x = (a.getBlockX() & ~15) + 8, z = (a.getBlockZ() & ~15) + 8;
+		int y = a.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+		face(a, b, x + 0.5, y, z - 2.5, 7);
+		a.setMainArm(HumanoidArm.RIGHT);
+		b.setMainArm(HumanoidArm.RIGHT);
+		sync(a, selectedA);
+		sync(b, selectedB);
+	}
+
 	private static void sync(ServerPlayer player, int slot) {
 		player.getInventory().setSelectedSlot(slot);
 		player.getInventory().setChanged();

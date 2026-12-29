@@ -17,6 +17,7 @@ final class IrisTransferCheck {
 	private final boolean first;
 	private final ItemSkins.DisplayModel grant;
 	private final long revision;
+	private final int initialModels, initialClears;
 	private final IdentityHashMap<GpuBuffer, Boolean> buffers = new IdentityHashMap<>();
 	private final int[] ranges = new int[3], vertices = new int[3], samples = new int[3];
 	private final int[] seen = new int[3];
@@ -29,7 +30,9 @@ final class IrisTransferCheck {
 		grant = ItemSkins.model(Probe.TARGET);
 		revision = ItemSkins.revision(Probe.TARGET);
 		if (first != (grant != null) || first != (revision > 0)) throw new AssertionError("Unexpected transfer grant");
-		if (first) ShaderCheck.toggle(true);
+		initialModels = Probe.HANDOFF ? Receipt.models(Probe.TARGET) : first ? 1 : 0;
+		initialClears = Probe.HANDOFF ? Receipt.clears(Probe.TARGET) : 0;
+		if (first && !Probe.HANDOFF) ShaderCheck.toggle(true);
 	}
 
 	void beginFrame() {
@@ -90,7 +93,7 @@ final class IrisTransferCheck {
 	void observe(Minecraft mc, int hand, int ground, int remote, int handSamples, int groundSamples, int remoteSamples) {
 		if (first) ShaderCheck.verify(true);
 		if (ItemSkins.model(Probe.TARGET) != grant || ItemSkins.revision(Probe.TARGET) != revision
-				|| Receipt.models() != (first ? 1 : 0) || Receipt.clears() != 0)
+				|| Receipt.models(Probe.TARGET) != initialModels || Receipt.clears(Probe.TARGET) != initialClears)
 			throw new AssertionError("Transfer changed the grant or received another packet");
 		if (mc.level == null || mc.player == null) throw new AssertionError("Transfer lost its level");
 		// During an equip animation the submitted stack may trail the selected slot.
@@ -156,6 +159,6 @@ final class IrisTransferCheck {
 				frames, fallback, collectors, blank, pending, gaps, misses, occluded, overlap, Arrays.toString(seen));
 		if (fallback != 0 || collectors != 0 || first && blank != 0 || Arrays.stream(seen).min().orElseThrow() < 12)
 			throw new AssertionError("Transfer fell back or was not visible in each context");
-		if (first) ShaderCheck.toggle(false);
+		if (first && !Probe.HANDOFF) ShaderCheck.toggle(false);
 	}
 }

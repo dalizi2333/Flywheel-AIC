@@ -86,15 +86,15 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		uploads++;
 		if (flywheel && count == MARE) {
 			mareUploads++;
-			if (Probe.CLUSTER) ClusterDraw.handUploaded(uploadedBuffer(ItemSkins.model(Probe.TARGET)));
+			if (Probe.TWO_GUNS) ClusterDraw.handUploaded(uploadedBuffer(ItemSkins.model(Probe.TARGET)));
 		}
 	}
 
 	@Override
 	public void worldUploaded(Identifier key, GpuBuffer buffer, int count) {
-		if (!(Probe.CLUSTER ? Probe.OTHER : Probe.TARGET).equals(key) || count != MARE || buffer.isClosed())
+		if (!(Probe.TWO_GUNS ? Probe.OTHER : Probe.TARGET).equals(key) || count != MARE || buffer.isClosed())
 			throw new AssertionError("Unexpected world mesh upload");
-		if (Probe.CLUSTER) ClusterDraw.worldUploaded(buffer);
+		if (Probe.TWO_GUNS) ClusterDraw.worldUploaded(buffer);
 		else worldBuffers.add(buffer);
 		worldUploads++;
 		totalWorldUploads++;
@@ -111,9 +111,9 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (!Probe.OBSERVERS) return;
 		int samples = lastSamples;
 		lastSamples = 0;
-		if (count != (replacement ? MARE : ORIGINAL) || replacement && !(Probe.CLUSTER ? Probe.OTHER : Probe.TARGET).equals(key))
+		if (count != (replacement ? MARE : ORIGINAL) || replacement && !(Probe.TWO_GUNS ? Probe.OTHER : Probe.TARGET).equals(key))
 			throw new AssertionError("Wrong world mesh for " + context + " " + key + " vertices=" + count);
-		if (Probe.CLUSTER) {
+		if (Probe.TWO_GUNS) {
 			if (context != ItemDisplayContext.THIRD_PERSON_RIGHT_HAND)
 				throw new AssertionError("Unexpected cluster draw " + context);
 			remoteKey = key;
@@ -139,6 +139,9 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 				|| stride <= DefaultVertexFormat.ENTITY.getVertexSize() || buffer.size() != (long) count * stride
 				|| buffer.isClosed())
 			throw new AssertionError("Unexpected shader upload " + key + " world=" + world + " stride=" + stride);
+		// The handoff probe starts with the pack enabled. Each new grant gets a fresh
+		// tracker, even if a remote hand is the first context after reconnect.
+		if (Probe.HANDOFF && transfer == null) transfer = new IrisTransferCheck(true);
 		if (transfer != null) {
 			transfer.upload(world, buffer);
 			transferBuffers.add(buffer);
@@ -155,6 +158,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (model == null || !Probe.TARGET.equals(entry.display()) || !model.texture.equals(entry.texture())
 				|| entry.bone().vertexBuffer.isClosed() || query != 0)
 			throw new AssertionError("Wrong shader range " + firstVertex + " " + status());
+		if (Probe.HANDOFF && base == null) captureImages(model);
 		if (OpticCheck.narrow()) OpticCheck.before(entry, firstVertex);
 		else if (transfer != null) transfer.before(entry, firstVertex);
 		else if ((entry.world() != null) != Probe.WORKBENCH || entry.bone().vertexBuffer != shaderVbo
@@ -229,6 +233,19 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 				&& handTotal == (phase == 3 ? MARE : ORIGINAL)
 				&& ground == (phase == 4 ? MARE : 0) && remote == (phase == 5 ? MARE : 0)
 				&& plain == (phase == 5 ? 0 : ORIGINAL);
+	}
+
+	static boolean handoffShader(int view, boolean installed) {
+		var mc = Minecraft.getInstance();
+		if (mc.screen != null || mc.getOverlay() != null || mc.options.hideGui || mc.options.getCameraType() != CameraType.FIRST_PERSON
+				|| batched || draws != 3 || uploads != 0 || worldUploads != 0) return false;
+		ShaderCheck.verify(true);
+		int expected = installed ? MARE : ORIGINAL;
+		if (handTotal != (view == 3 ? expected : ORIGINAL) || ground != (view == 4 ? expected : 0)
+				|| remote != (view == 5 ? expected : 0) || plain != (view == 5 ? 0 : ORIGINAL)) return false;
+		if (!installed) return shaderRanges == 0 && shaderVertices == 0 && ItemSkins.model(Probe.TARGET) == null;
+		return shaderRanges == 3 && shaderVertices == MARE && shaderSamples > 0 && transfer != null
+				&& base != null && base.open() && icon.open() && ItemSkins.model(Probe.TARGET) != null;
 	}
 
 	private static boolean shaderMesh() {
@@ -335,15 +352,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (!installed) return model == null && ItemSkins.revision(Probe.TARGET) == 0 && uploads == 0;
 		if (model == null || ItemSkins.revision(Probe.TARGET) <= 0 || model.asset.vertexCount() != MARE) return false;
 
-		if (base == null || checkedUploads != mareUploads) {
-			MaterialCheck.mounted(model);
-			var next = image(model.texture, model.asset.palette());
-			var nextIcon = image(model.texture.withSuffix("_icon"), model.asset.icon());
-			if (base != null && next.gpu != base.gpu) base.assertClosed();
-			if (icon != null && nextIcon.gpu != icon.gpu) icon.assertClosed();
-			base = next;
-			icon = nextIcon;
-		}
+		if (base == null || checkedUploads != mareUploads) captureImages(model);
 		if (checkedUploads != mareUploads) {
 			if (vbo != null && !vbo.isClosed()) throw new AssertionError("Old replacement VBO still open");
 			vbo = uploadedBuffer(model);
@@ -351,6 +360,16 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		}
 		// A cold upload is allowed. Only count subsequent frames as stable.
 		return uploads == 0 && (!protectedGun || vbo != null && !vbo.isClosed()) && base.open() && icon.open();
+	}
+
+	private static void captureImages(ItemSkins.DisplayModel model) {
+		MaterialCheck.mounted(model);
+		var next = image(model.texture, model.asset.palette());
+		var nextIcon = image(model.texture.withSuffix("_icon"), model.asset.icon());
+		if (base != null && next.gpu != base.gpu) base.assertClosed();
+		if (icon != null && nextIcon.gpu != icon.gpu) icon.assertClosed();
+		base = next;
+		icon = nextIcon;
 	}
 
 	// TaCZ exposes the material and its asset, but not the uploaded VBO. A test-only read
@@ -397,7 +416,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 
 	static void neverMounted() {
 		if (mareUploads != 0 || totalWorldUploads != 0 || shaderUploads != 0) throw new AssertionError("Unauthorized display mesh uploaded");
-		if (Probe.CLUSTER) clusterReleased();
+		if (Probe.TWO_GUNS) clusterReleased();
 		else released();
 	}
 
@@ -406,6 +425,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		for (var buffer : transferBuffers)
 			if (!buffer.isClosed()) throw new AssertionError("Transfer shader VBO still open");
 		transferBuffers.clear();
+		if (Probe.HANDOFF) transfer = null;
 		if (shaderVbo != null && !shaderVbo.isClosed()) throw new AssertionError("Session shader VBO still open");
 		if (ItemSkins.model(Probe.TARGET) != null || ItemSkins.revision(Probe.TARGET) != 0)
 			throw new AssertionError("TaCZ skin binding still installed");
@@ -427,7 +447,8 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 				+ ",ground=" + ground + ",remote=" + remote + ",plain=" + plain + ",worldUploads=" + totalWorldUploads
 				+ ",groundSamples=" + groundSamples + ",remoteSamples=" + remoteSamples
 				+ ",iris=" + shaderRanges + "/" + shaderVertices + "/" + shaderSamples + "/" + shaderUploads
-				+ (Probe.CLUSTER ? ",remoteKey=" + remoteKey + ClusterDraw.status()
+				+ (Probe.HANDOFF ? ",handTotal=" + handTotal : "")
+				+ (Probe.TWO_GUNS ? ",remoteKey=" + remoteKey + ClusterDraw.status()
 						: ",vbo=" + (vbo == null ? "none" : vbo.isClosed() ? "closed" : "open")) + "]";
 	}
 }

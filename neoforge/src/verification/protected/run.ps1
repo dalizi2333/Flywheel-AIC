@@ -25,6 +25,7 @@ param(
     [switch] $Observers,
     [switch] $Tracking,
     [switch] $Cluster,
+    [switch] $Handoff,
     [switch] $Realms,
     [switch] $Burst,
     [switch] $Retry,
@@ -36,8 +37,12 @@ $avatar = $YsmJar -and !$Combined
 $restartB = $SharedAvatars -or $SplitViews
 $twoAvatars = $SplitViews -or $HotSwap
 $threeViewers = $restartB -or $HotSwap
+if ($Handoff) {
+    if ($YsmJar -or $Refit -or $Optics -or $Combined) { throw '-Handoff runs with the two-server TaCZ inventory fixture' }
+    $Cluster = $Parts = $true
+}
 if ($Workbench -and !$Combined) { throw '-Workbench requires -Combined' }
-if ($Parts -and !$Workbench -and !($Observers -and $Instances -and !$YsmJar -and !$Tracking -and !$Cluster -and !$Realms -and !$Retry)) {
+if ($Parts -and !$Handoff -and !$Workbench -and !($Observers -and $Instances -and !$YsmJar -and !$Tracking -and !$Cluster -and !$Realms -and !$Retry)) {
     throw '-Parts requires -Combined -Workbench or -Instances -Observers'
 }
 if ($IrisFixture -and !$Parts) { throw '-IrisFixture requires -Parts' }
@@ -177,7 +182,8 @@ if ($IrisFixture) {
         Copy-Item -LiteralPath $jar[0].FullName -Destination "$viewer/mods"
     }
     Copy-Item -LiteralPath "$iris/shaderpacks" -Destination "$viewer/shaderpacks" -Recurse
-    @("shaderPack=$pack", 'enableShaders=false', 'disableUpdateMessage=true', 'maxShadowRenderDistance=32') |
+    $enable = if ($Handoff) { 'true' } else { 'false' }
+    @("shaderPack=$pack", "enableShaders=$enable", 'disableUpdateMessage=true', 'maxShadowRenderDistance=32') |
         Set-Content -Encoding ascii "$viewer/config/iris.properties"
 }
 if ($SharedAvatars) {
@@ -297,6 +303,13 @@ try {
             -RedirectStandardOutput "$serverDir/start.log" -RedirectStandardError "$serverDir/start.err"
         if (!$ctl.WaitForExit(75000) -or $ctl.ExitCode) { throw 'Cannot start disposable database' }
     }
+    if ($Cluster) {
+        Invoke-ClusterOperator (-1)
+        $vars.FW_PG_USER = 'probe_reader'
+        $vars.FW_PG_PASSWORD = $readerPassword
+        if ($Handoff) { $vars.FW_PROBE_INVENTORY = $inventoryPassword }
+        Invoke-ClusterOperator 0
+    }
     $server = Start-ViewerProbeProcess Server -Variables $vars -Isolate
     $procs += $server
     if ($Cluster) {
@@ -348,6 +361,7 @@ try {
         if ($Cluster -and $phase -in 3,6) {
             $previous = $phase - 1
             Wait-ProbeFiles @("ViewerA.left$previous","ViewerB.left$previous","detached$phase")
+            if ($phase -eq 3 -and !$Realms -and !$Handoff) { Invoke-ClusterOperator 3 }
             Test-ProtectedClientFiles
             $null = New-Item "$base/connect$phase" -ItemType File
         }
@@ -404,6 +418,12 @@ try {
         Write-Host "PROTECTED_RECEIPT_PASS phase=$phase"
         Test-ProtectedClientFiles
         $null = New-Item "$base/next$phase" -ItemType File
+        if ($Cluster -and $phase -in 0,1,3,4,6) {
+            $upcoming = $phase + 1
+            Wait-ProbeFiles "change$upcoming"
+            Invoke-ClusterOperator $upcoming
+            $null = New-Item "$base/changed$upcoming" -ItemType File
+        }
     }
     Wait-ProbeFiles 'server.pass'
     if ($Combined -or $threeViewers) { Wait-ProbeFiles @($viewers | ForEach-Object { "$_.pass" }) }
@@ -420,11 +440,12 @@ try {
     if ($Reuse) { $recordings += "$base/ViewerA/Rejoin8.jfr" }
     & $java "$PSScriptRoot/WriteAudit.java" @recordings
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
+    if ($Cluster) { Assert-ClusterEvidence }
     $required = @()
     if ($LegacyTaCZJar -and !(Select-String -LiteralPath "$serverDir/Server.log" -SimpleMatch 'MIXED_ITEM phase=9 authorizedB=true materialA=true materialB=false sentB=0' -Quiet)) {
         throw 'Missing FWS2 legacy client capability check'
     }
-    if ($material -and !$Cluster -and !$Burst) {
+    if ($material -and (!$Cluster -or $Handoff) -and !$Burst) {
         $required += 'ITEM_MAPS_PASS normal=256 specular=256 debugDump=0', 'ITEM_MAPS_RELEASE closed=2'
         if ($IrisFixture) { $required += 'ITEM_MAPS_IRIS live=true pending=false','ITEM_MAPS_IRIS live=false pending=false' }
         if ($RequirePbrSamplers) {
@@ -447,7 +468,13 @@ try {
             }
         }
     }
-    if ($IrisFixture) {
+    if ($IrisFixture -and $Handoff) {
+        $required += 'IRIS_PROGRAM world=true', 'IRIS_PROGRAM world=false'
+        if (!$Realms) {
+            $required += 'IRIS_MOVE_PASS phase=3 view=0 vertices=5784', 'IRIS_MOVE_PASS phase=4 view=1 vertices=5784',
+                'IRIS_MOVE_PASS phase=5 view=2 vertices=5784', 'fallback=0 collector=0 blank=0 '
+        }
+    } elseif ($IrisFixture) {
         $required += "WORKBENCH_SHADER_TOGGLE enabled=true pack=$pack", "WORKBENCH_SHADER_TOGGLE enabled=false pack=$pack"
         $required += 'IRIS_PROGRAM world='
         if (!$Workbench) {
@@ -529,7 +556,7 @@ try {
     if ($restartB) { $logs += "$base/ViewerB/Rejoin$rejoinB.log" }
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|IRIS_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|HANDOFF_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|IRIS_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
 } finally {
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }

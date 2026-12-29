@@ -15,6 +15,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -25,15 +26,27 @@ final class ClusterServer {
 	private static boolean invalid;
 	private final boolean second = Boolean.parseBoolean(System.getenv("FW_PROBE_SECOND"));
 	private final String name = second ? "second" : "server";
+	private final InventoryHandoff relay = HANDOFF ? new InventoryHandoff() : null;
 	private int phase = second ? 3 : 0;
 	private int[] sizes;
 	private ServerPlayer first, other;
 	private WeakReference<ServerGamePacketListenerImpl> oldA, oldB;
-	private boolean started, paired, leaving, idleVerified, finished;
+	private boolean started, paired, leaving, idleVerified, finished, awaitingWriter;
 	private int emptyTicks;
 	private long baseline, drained;
 
 	ClusterServer() {
+		if (HANDOFF) NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerLoggedOutEvent.class, event -> {
+			if (event.getEntity() instanceof ServerPlayer player && (phase == 2 || phase == 5)
+					&& !finished && paired && has("next" + phase)) {
+				try {
+					relay.depart(player, phase);
+				} catch (Exception | AssertionError error) {
+					finished = true;
+					fail(name, error);
+				}
+			}
+		});
 		NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, event -> started = true);
 		NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> {
 			if (!started || finished) return;
@@ -57,15 +70,15 @@ final class ClusterServer {
 			var row = entry.getValue();
 			boolean x = key.target().equals(TARGET.toString());
 			boolean a = key.subject().equals(SUBJECT_A);
-			invalid |= !x && !key.target().equals(OTHER.toString()) || !a && !key.subject().equals(SUBJECT_B)
+			invalid |= !x && (!TWO_GUNS || !key.target().equals(OTHER.toString())) || !a && !key.subject().equals(SUBJECT_B)
 					|| !key.subject().equals(row.subject()) || row.revision() != 1;
 			if (row.digest() == null) invalid |= row.asset() != null;
 			else {
-				invalid |= !a || !row.digest().equals(hash(x ? TARGET : OTHER));
+				invalid |= !a || !row.digest().equals(x ? HASH_X : HASH_Y);
 				mask |= x ? 1 : 2;
 			}
 		}
-		if (rows.size() == 4) {
+		if (rows.size() == (TWO_GUNS ? 4 : 2)) {
 			pages++;
 			lastMask = mask;
 		}
@@ -105,10 +118,10 @@ final class ClusterServer {
 			if (first == null) {
 				if (phase == 6 && (!idleVerified || a.connection == oldA.get() || b.connection == oldB.get()))
 					throw new AssertionError("Expected an idle S1 followed by two fresh connections");
-				ClusterFixture.join(first = a, other = b, phase == 6);
+				ClusterFixture.join(first = a, other = b, phase);
 			}
 			if (first != a || other != b) throw new AssertionError("Replaced a connection before pairing");
-			if (!ClusterFixture.watching(a, b)) return;
+			if (!ClusterFixture.watching(a, b, phase)) return;
 			LogUtils.getLogger().info("PROTECTED_CLUSTER_PAIR {} phase={} A={} B={} channels=true mutual=true restored={}",
 					name, phase, a.getUUID(), b.getUUID(), phase == 6);
 			paired = true;
@@ -116,19 +129,33 @@ final class ClusterServer {
 			return;
 		}
 
+		if (awaitingWriter) {
+			if (a != first || b != other) throw new AssertionError("Lost a viewer during grant change");
+			if (has("changed" + (phase + 1))) {
+				awaitingWriter = false;
+				begin(phase + 1);
+			}
+			return;
+		}
 		boolean next = has("next" + phase);
 		boolean end = phase == 2 || phase == 5 || phase == LAST;
 		if (!next || !end) {
-			if (a != first || b != other || !ClusterFixture.watching(a, b))
+			if (a != first || b != other || !ClusterFixture.watching(a, b, phase))
 				throw new AssertionError("Lost pair during phase " + phase);
 			if (!next) return;
 			audit(phase);
-			ClusterFixture.change(phase + 1);
-			begin(phase + 1);
+			if (HANDOFF && phase == 3) {
+				InventoryHandoff.useAmmo(a);
+				GunTransfer.drop(a, b);
+			}
+			if (HANDOFF && phase == 4) GunTransfer.pickup(a, b);
+			// The operator runs outside both games. Never block a server tick on its process.
+			awaitingWriter = true;
+			mark("change" + (phase + 1));
 			return;
 		}
 
-		// A must leave first. Otherwise a perfectly legitimate untrack can clear Y on A.
+		// A must leave first. Otherwise losing the tracked holder can cause a legitimate clear.
 		if (a != null) {
 			if (a != first || b != other || leaving) throw new AssertionError("Wrong departure order");
 			return;
@@ -153,10 +180,10 @@ final class ClusterServer {
 			return;
 		}
 		audit(phase);
+		if (HANDOFF) relay.publish(server, phase);
 		if (phase == 2) {
 			oldA = new WeakReference<>(first.connection);
 			oldB = new WeakReference<>(other.connection);
-			if (!REALMS) ClusterFixture.change(3);
 		}
 		first = other = null;
 		paired = leaving = false;
@@ -173,7 +200,7 @@ final class ClusterServer {
 			if (invalid || completed != drained) throw new AssertionError("Lookup after server drained");
 		}
 		check(step, TARGET, 1, sizes[0]);
-		check(step, OTHER, 2, sizes[1]);
+		if (TWO_GUNS) check(step, OTHER, 2, sizes[1]);
 		LogUtils.getLogger().info("PROTECTED_CLUSTER_IDLE {} noLookups=true noPackets=true", name);
 	}
 
@@ -189,12 +216,18 @@ final class ClusterServer {
 		if (REALMS) ClusterFixture.verifyRealms(step);
 		synchronized (ClusterServer.class) {
 			if (invalid || pages <= baseline || lastMask != MASK[step])
-				throw new AssertionError("Expected all four bindings and A mask " + MASK[step] + " at " + step
+				throw new AssertionError("Expected all bindings and A mask " + MASK[step] + " at " + step
 						+ ", got mask " + lastMask + ", full pages=" + (pages - baseline) + ", invalid=" + invalid);
 		}
 		check(step, TARGET, 1, sizes[0]);
-		check(step, OTHER, 2, sizes[1]);
+		if (TWO_GUNS) check(step, OTHER, 2, sizes[1]);
 		Receipt.assertNotSent(B);
+		if (HANDOFF) {
+			if (Receipt.sentReferences(A) != 0) throw new AssertionError("Unexpected cross-server reference");
+			LogUtils.getLogger().info("HANDOFF_PHASE {} phase={} grant={} models={} clears={} Bbytes=0",
+					name, step, MASK[step], Receipt.sentModels(A), Receipt.sentClears(A));
+			return;
+		}
 		LogUtils.getLogger().info("PROTECTED_CLUSTER_PHASE {} phase={} bindings=4 mask={} Bdenied=2 X={}/{} Y={}/{}",
 				name, step, MASK[step], Receipt.sentModels(A, TARGET), Receipt.sentClears(A, TARGET),
 				Receipt.sentModels(A, OTHER), Receipt.sentClears(A, OTHER));
@@ -216,7 +249,8 @@ final class ClusterServer {
 					+ ", got " + Receipt.sentModels(A, key) + "/" + Receipt.sentClears(A, key));
 	}
 
-	private void finish(MinecraftServer server) {
+	private void finish(MinecraftServer server) throws Exception {
+		if (HANDOFF) InventoryHandoff.finish(server, second, first, other);
 		LogUtils.getLogger().info("PROTECTED_SERVER_PASS {} A models={} bytes={} clears={} B models=0 bytes=0 clears=0",
 				name, Receipt.sentModels(A), Receipt.sentBytes(A), Receipt.sentClears(A));
 		finished = true;

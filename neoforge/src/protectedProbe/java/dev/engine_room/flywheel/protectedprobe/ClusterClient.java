@@ -22,9 +22,6 @@ import net.neoforged.neoforge.common.NeoForge;
 
 /** One JVM per viewer for the entire S1 -> S2 -> S1 trip, including all receipt counters. */
 final class ClusterClient {
-	private static final int[] INSTALL_X = REALMS ? new int[]{1, 1, 2, 2, 3, 3, 4, 4} : new int[]{1, 1, 2, 3, 3, 3, 3, 4};
-	private static final int[] INSTALL_Y = REALMS ? new int[]{1, 1, 1, 1, 1, 1, 2, 2} : new int[]{1, 1, 1, 1, 2, 2, 3, 3};
-	private static final int[] CLEAR_X = REALMS ? new int[]{0, 1, 1, 1, 1, 2, 2, 3} : new int[]{0, 1, 1, 1, 1, 2, 2, 2};
 	private final int primary = Integer.parseInt(read("primary.port"));
 	private final int secondary = Integer.parseInt(read("secondary.port"));
 	private String role;
@@ -59,7 +56,8 @@ final class ClusterClient {
 		if (role == null) {
 			role = mc.getUser().getName();
 			if (!A.equals(role) && !B.equals(role)) throw new AssertionError("Unknown client");
-			if (primary == secondary || System.getenv("FW_PG_HOST") != null || System.getenv("FW_PG_PASSWORD") != null)
+			if (primary == secondary || System.getenv("FW_PG_HOST") != null || System.getenv("FW_PG_PASSWORD") != null
+					|| System.getenv("FW_PROBE_INVENTORY") != null || System.getenv("SETUP_WRITER") != null)
 				throw new AssertionError("Non-isolated cluster fixture");
 		}
 		boolean first = A.equals(role);
@@ -70,7 +68,7 @@ final class ClusterClient {
 		if (detached) {
 			if (mc.level != null || mc.player != null || mc.getConnection() != null || connection.isConnected())
 				throw new AssertionError("Previous session survived disconnect");
-			GunCheck.clusterReleased();
+			released();
 			if (mc.getOverlay() != null || !(mc.screen instanceof TitleScreen parent)
 					|| !has("connect" + phase)) return;
 			detached = false;
@@ -79,6 +77,10 @@ final class ClusterClient {
 			connection = null;
 			return;
 		}
+		// Only the shared realm grants the whole pickup interval. Include the frames
+		// between server checkpoints. The isolated realm starts with a denied hand.
+		boolean moving = HANDOFF && SHADERS && first && !REALMS && phase >= 3 && phase <= 5;
+		if (moving && GunCheck.transfer != null && mc.level != null && mc.player != null) GunCheck.observeTransfer(mc);
 		if (acknowledged) {
 			if (!has("next" + phase)) return;
 			if (phase == 2 || phase == 5 || phase == LAST) {
@@ -87,7 +89,7 @@ final class ClusterClient {
 				if (!received(first)) throw new AssertionError("Late payload before disconnect");
 				mc.level.disconnect(ClientLevel.DEFAULT_QUIT_MESSAGE);
 				mc.disconnectWithProgressScreen();
-				GunCheck.clusterReleased();
+				released();
 				if (connection.isConnected() || !received(first))
 					throw new AssertionError("Unexpected connection state on departure");
 				LogUtils.getLogger().info("CLUSTER_RELEASE {} phase={} port={} models={} clears={}",
@@ -116,18 +118,23 @@ final class ClusterClient {
 
 		int mask = first ? MASK[phase] : 0;
 		long now = System.nanoTime();
-		if (!received(first) || !GunCheck.clusterMatches(first, mask)) {
+		if (!received(first) || !drawn(first, mask)) {
 			frames = 0;
 			if (now - lastLog > TimeUnit.SECONDS.toNanos(5)) {
 				lastLog = now;
 				LogUtils.getLogger().info("CLUSTER_WAIT {} phase={} X={} Y={} {} screen={}", role, phase,
-						report(TARGET), report(OTHER), GunCheck.status(), mc.screen);
+						report(TARGET), TWO_GUNS ? report(OTHER) : "-", GunCheck.status(), mc.screen);
 			}
 			return;
 		}
 		if (frames++ == 0) started = now;
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(2)) return;
-		String report = report(TARGET) + " " + report(OTHER);
+		if (HANDOFF) {
+			PartCheck.report(role, view());
+			if (moving) GunCheck.transfer.checkpoint(phase, frames);
+			if (SHADERS && first) LogUtils.getLogger().info("HANDOFF_IRIS phase={} installed={} pack={}", phase, mask != 0, read("shaderpack"));
+		}
+		String report = report(TARGET) + (TWO_GUNS ? " " + report(OTHER) : "");
 		LogUtils.getLogger().info("CLUSTER_PHASE {} phase={} port={} mask={} X/Y={} {} {}", role, phase, port(), mask,
 				report, GunCheck.status(), Receipt.codecStats());
 		Files.writeString(DIR.resolve(role + ".receipt" + phase), report);
@@ -135,16 +142,51 @@ final class ClusterClient {
 		acknowledged = true;
 	}
 
+	// Reuse the single-server checkpoints for A's hand, the live drop, and B's hand.
+	private int view() {
+		return phase < 4 ? 3 : phase == 4 ? 4 : 5;
+	}
+
+	private boolean drawn(boolean first, int mask) {
+		if (TWO_GUNS) return GunCheck.clusterMatches(first, mask);
+		boolean installed = mask != 0;
+		if (!SlotCheck.matches(role, view(), TARGET, installed)) return false;
+		if (first && SHADERS) {
+			if (!GunCheck.handoffShader(view(), installed)) return false;
+			if (!REALMS && phase >= 3 && phase <= 5 && !GunCheck.transfer.matches(phase)) return false;
+		} else if (!GunCheck.matches(installed && view() == 3, installed)
+				|| !GunCheck.worldMatches(first, view(), installed)) return false;
+		if (!installed) GunCheck.released();
+		return true;
+	}
+
+	private static void released() {
+		if (TWO_GUNS) GunCheck.clusterReleased();
+		else {
+			GunCheck.released();
+			SlotCheck.disconnect();
+		}
+	}
+
 	private boolean received(boolean first) {
 		if (!first) {
 			Receipt.assertEmpty();
 			return true;
 		}
-		if (Receipt.models(TARGET) > INSTALL_X[phase] || Receipt.clears(TARGET) > CLEAR_X[phase]
-				|| Receipt.models(OTHER) > INSTALL_Y[phase] || Receipt.clears(OTHER) != 0)
-			throw new AssertionError("Unexpected per-instance delivery in phase " + phase);
-		return Receipt.models(TARGET) == INSTALL_X[phase] && Receipt.clears(TARGET) == CLEAR_X[phase]
-				&& Receipt.models(OTHER) == INSTALL_Y[phase];
+		return received(TARGET, 1) && (!TWO_GUNS || received(OTHER, 2));
+	}
+
+	private boolean received(Identifier key, int bit) {
+		int models = 0, clears = 0;
+		for (int i = 0; i <= phase; i++) {
+			int previous = i == 0 || i == 3 || i == 6 ? 0 : MASK[i - 1];
+			if (((previous ^ MASK[i]) & bit) == 0) continue;
+			if ((MASK[i] & bit) != 0) models++;
+			else clears++;
+		}
+		if (Receipt.models(key) > models || Receipt.clears(key) > clears || Receipt.references(key) != 0)
+			throw new AssertionError("Unexpected delivery for " + key + " in phase " + phase);
+		return Receipt.models(key) == models && Receipt.clears(key) == clears;
 	}
 
 	private static String report(Identifier key) {

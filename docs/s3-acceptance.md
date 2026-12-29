@@ -90,4 +90,4 @@ $gun.Asset = './build/fixture/legacy.fwskin'
 
 开发环境下，Iris 扩展程序可能在原始管线声明之外使用覆盖层与光照图。若尚未绑定，[兼容层](../neoforge/src/main/java/dev/engine_room/flywheel/impl/IrisSamplerDefaults.java)在 GL 校验前使用 Iris 自己的默认纹理。保留原管线要求和显式绑定。
 
-本次没有负载测试、作者防伪几何对照、跨服真实库存搬运或远端云数据库验收。
+本次没有负载测试、作者防伪几何对照或远端云数据库验收。后续的[双服实物交接](item-handoff.md#双服实物交接)单独验证了两份玩家库存跨服往返。

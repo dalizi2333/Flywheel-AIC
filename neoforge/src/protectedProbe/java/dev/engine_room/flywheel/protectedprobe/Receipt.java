@@ -140,7 +140,7 @@ public final class Receipt {
 			if (Probe.AVATAR) return adapter.equals("ysm:avatar") && Probe.TARGET.equals(target);
 			if (Probe.COMBINED && adapter.equals("ysm:avatar")) return Combined.BODY.key().equals(target);
 			if (Probe.MANY) return adapter.equals("tacz:display") && Probe.KEYS.contains(target);
-			return adapter.equals("tacz:display") && (target.equals(Probe.TARGET) || Probe.CLUSTER && target.equals(Probe.OTHER));
+			return adapter.equals("tacz:display") && (target.equals(Probe.TARGET) || Probe.TWO_GUNS && target.equals(Probe.OTHER));
 		}
 
 		// Latch errors for the test thread even when a network handler would catch an exception.

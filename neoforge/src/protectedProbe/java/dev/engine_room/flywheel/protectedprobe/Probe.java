@@ -38,6 +38,8 @@ final class Probe {
 	static final boolean COMBINED = has("combined");
 	static final boolean OBSERVERS = TRANSFER && has("observers");
 	static final boolean CLUSTER = OBSERVERS && has("cluster");
+	static final boolean HANDOFF = CLUSTER && has("handoff");
+	static final boolean TWO_GUNS = CLUSTER && !HANDOFF;
 	static final boolean REALMS = CLUSTER && has("realms");
 	static final boolean RETRY = has("retry");
 	static final boolean BURST = has("burst");
@@ -48,12 +50,11 @@ final class Probe {
 			.mapToObj(i -> ItemSkinInstance.key(new UUID(0, i))).toList() : List.of();
 	static final boolean TRACKING = OBSERVERS && has("tracking");
 	static final UUID ITEM = TRANSFER ? UUID.fromString(read("instance")) : null;
-	static final UUID SECOND = CLUSTER ? UUID.fromString(read("other")) : null;
-	static final Identifier OTHER = CLUSTER ? ItemSkinInstance.key(SECOND) : null;
+	static final UUID SECOND = TWO_GUNS ? UUID.fromString(read("other")) : null;
+	static final Identifier OTHER = TWO_GUNS ? ItemSkinInstance.key(SECOND) : null;
 	static final String HASH_X = CLUSTER || MANY || COMBINED || THREE || MIXED || MIXED_ITEM ? read("hash-x") : "";
-	static final String HASH_Y = CLUSTER || COMBINED || SPLIT || HOT ? read("hash-y") : "";
-	// Cluster grants to A. X in A's hand, Y in B's hand. Switch servers after phases 2 and 5.
-	static final int[] MASK = REALMS ? new int[]{3, 2, 3, 0, 1, 0, 3, 2} : new int[]{3, 2, 3, 1, 3, 2, 2, 3};
+	static final String HASH_Y = TWO_GUNS || COMBINED || SPLIT || HOT ? read("hash-y") : "";
+	static final int[] MASK = ClusterOperator.grants(HANDOFF, REALMS);
 	static final Identifier TARGET = AVATAR ? Identifier.parse("ysm:active") :
 			TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
 	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5;
@@ -93,7 +94,7 @@ final class Probe {
 	static String hash(Identifier key) {
 		if (SHARED && SharedAvatars.KEYS.contains(key)) return HASH_X;
 		if (TARGET.equals(key) || MANY && KEYS.contains(key)) return HASH_X;
-		if (CLUSTER && OTHER.equals(key)) return HASH_Y;
+		if (TWO_GUNS && OTHER.equals(key)) return HASH_Y;
 		if (COMBINED && Combined.BODY.key().equals(key)) return HASH_Y;
 		throw new IllegalArgumentException("Unexpected target " + key);
 	}
