@@ -41,7 +41,7 @@ abstract class AvatarProbeServer {
 	abstract void report();
 
 	final void install() {
-		NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, event -> {
+		NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST, ServerStartedEvent.class, event -> {
 			try {
 				if (!"127.0.0.1".equals(System.getenv("FW_PG_HOST")) || !SkinDatabase.realm().startsWith("probe_"))
 					throw new IllegalStateException("Disposable loopback cluster required");

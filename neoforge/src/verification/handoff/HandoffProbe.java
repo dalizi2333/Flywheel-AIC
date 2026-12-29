@@ -122,7 +122,7 @@ public final class HandoffProbe {
 		});
 		try (var registry = SkinRegistry.postgres()) {
 			var store = SkinRegistry.class.getDeclaredField("store");
-			var connection = PostgresSkinStore.class.getDeclaredField("connection");
+			var connection = JdbcSkinStore.class.getDeclaredField("connection");
 			store.setAccessible(true);
 			connection.setAccessible(true);
 			connection.set(store.get(registry), recorder);

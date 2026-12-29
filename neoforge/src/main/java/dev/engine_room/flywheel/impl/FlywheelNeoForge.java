@@ -4,6 +4,7 @@ import org.apache.maven.artifact.versioning.ArtifactVersion;
 import org.jetbrains.annotations.UnknownNullability;
 
 import dev.engine_room.flywheel.api.Flywheel;
+import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
 import dev.engine_room.flywheel.api.event.EndClientResourceReloadEvent;
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererEvent;
 import dev.engine_room.flywheel.backend.compile.FlwBackendResourceReloader;
@@ -23,6 +24,7 @@ import net.neoforged.fml.CrashReportCallables;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterDebugEntriesEvent;
 import net.neoforged.neoforge.client.event.lifecycle.ClientStoppingEvent;
@@ -46,6 +48,16 @@ public final class FlywheelNeoForge {
 
 		NeoForgeFlwConfig.INSTANCE.registerSpecs(modContainer);
 
+		// Prepare only the owner's library on the parallel setup thread. No connection or
+		// writer is handed to ClientSkins, its packet handlers or the session receivers.
+		modEventBus.addListener(FMLCommonSetupEvent.class, event -> {
+			var file = LocalAssetDatabase.file(FMLPaths.GAMEDIR.get());
+			try (var ignored = LocalAssetDatabase.open(file)) {
+				FlwImpl.LOGGER.info("Flywheel-AIC client library ready (SQLite)");
+			} catch (Exception | LinkageError failure) {
+				FlwImpl.LOGGER.error("Flywheel-AIC client library unavailable. Check flywheel-aic/skins.sqlite", failure);
+			}
+		});
 		dev.engine_room.flywheel.api.skin.ClientSkins.install(modEventBus);
 		registerImplEventListeners(gameEventBus, modEventBus);
 		registerLibEventListeners(gameEventBus, modEventBus);

@@ -54,6 +54,7 @@ public final class S0Benchmark {
 	private final FrameTimer timer = new FrameTimer(ns -> gpu[retired++] = ns);
 	private final String world = "flywheel-s0-" + System.currentTimeMillis();
 	private final EntitySkinProbe entitySkins = Boolean.getBoolean("flywheel.test.entitySkins") ? new EntitySkinProbe() : null;
+	private final LocalLibraryCheck library = System.getProperty("flywheel.test.library") == null ? null : new LocalLibraryCheck();
 	private boolean started;
 	private int ticks;
 	private boolean running;
@@ -99,6 +100,10 @@ public final class S0Benchmark {
 			return;
 		}
 		if (!started || mc.player == null || mc.screen != null || running) {
+			return;
+		}
+		if (library != null) {
+			library.tick(mc);
 			return;
 		}
 		if (entitySkins != null) {

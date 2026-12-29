@@ -66,6 +66,11 @@ docs/*.local
 *.fwavatar
 *.fwskin
 
+# Instance credentials, local assets and SQLite sidecars
+**/config/flywheel-aic.toml
+**/flywheel-aic/skins.sqlite
+**/flywheel-aic/skins.sqlite-*
+
 # Other
 .DS_Store
 mcmodsrepo

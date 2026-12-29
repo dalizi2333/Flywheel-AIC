@@ -1,0 +1,239 @@
+package dev.engine_room.flywheel.impl;
+
+import static dev.engine_room.flywheel.api.skin.SkinRegistry.Backend.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
+import dev.engine_room.flywheel.api.skin.AvatarTarget;
+import dev.engine_room.flywheel.api.skin.SkinAsset;
+import dev.engine_room.flywheel.api.skin.SkinRegistry;
+import dev.engine_room.flywheel.api.skin.SkinRegistry.Target;
+
+class AssetDatabaseTest {
+	private static final UUID A = UUID.randomUUID(), B = UUID.randomUUID();
+	private static final String TARGET = AvatarTarget.remote(B);
+	private static final Target VIEW = new Target(A, TARGET);
+	private static final Map<String, String> LEGACY = Map.of("FW_PG_HOST", "127.0.0.1", "FW_PG_PORT", "0",
+			"FW_PG_USER", "reader", "FW_PG_PASSWORD", "never-log-me", "FW_PG_DATABASE", "test");
+	private final LinkedBlockingQueue<String> warnings = new LinkedBlockingQueue<>();
+	@TempDir Path root;
+
+	private Path game() {
+		return root.resolve("单人 game");
+	}
+
+	private Path config() {
+		return game().resolve("config/flywheel-aic.toml");
+	}
+
+	private SkinRegistry start(boolean dedicated, Map<String, String> env) {
+		return AssetDatabaseConfig.start(game(), config().getParent(), dedicated, env, warnings::add);
+	}
+
+	@Test
+	void createsEmptyLibraryAndKeepsOriginalConfig() throws Exception {
+		try (var registry = start(true, Map.of())) {
+			assertEquals(SQLITE, registry.startup().get().backend());
+			assertTrue(Files.isRegularFile(LocalAssetDatabase.file(game())));
+			assertTrue(Files.readString(config()).contains("[database]"));
+			var row = registry.resolveTargets(AvatarTarget.ADAPTER, Map.of(VIEW, "")).get().get(VIEW);
+			assertEquals(0, row.revision());
+			assertNull(row.asset());
+		}
+		String disabled = "[database]\nenabled = false\n# leave this alone\n";
+		Files.writeString(config(), disabled);
+		try (var registry = start(true, LEGACY)) {
+			assertEquals(SQLITE, registry.startup().get().backend());
+			assertEquals(disabled, Files.readString(config()));
+		}
+		assertTrue(warnings.isEmpty());
+	}
+
+	@Test
+	void unsupportedOrIncompleteLocalLibrariesAreNotRewritten() throws Exception {
+		for (String change : new String[]{"PRAGMA user_version = 2", "DROP TABLE fw_entitlement"}) {
+			Path file = LocalAssetDatabase.file(game().resolve(Integer.toString(change.hashCode())));
+			try (var db = LocalAssetDatabase.open(file); var sql = db.createStatement()) {
+				sql.execute(change);
+			}
+			byte[] before = Files.readAllBytes(file);
+			assertThrows(SQLException.class, () -> {
+				try (var ignored = LocalAssetDatabase.open(file)) {
+					fail("Unexpectedly accepted a broken library");
+				}
+			});
+			assertArrayEquals(before, Files.readAllBytes(file));
+		}
+	}
+
+	@Test
+	void integratedServerNeverReadsPostgresSettings() throws Exception {
+		Files.createDirectories(config().getParent());
+		Files.writeString(config(), "[database]\nenabled = true\npassword = broken-secret");
+		try (var registry = start(false, LEGACY)) {
+			assertEquals(SQLITE, registry.startup().get().backend());
+			assertTrue(warnings.isEmpty());
+		}
+		try (var registry = start(true, LEGACY)) {
+			assertEquals(SQLITE_FALLBACK, registry.startup().get().backend());
+			assertFalse(registry.startup().get().reason().contains("broken-secret"));
+			assertWarning();
+		}
+	}
+
+	@Test
+	void legacyHostOptsInWithoutPersistingSecrets() throws Exception {
+		try (var registry = start(true, LEGACY)) {
+			assertEquals(SQLITE_FALLBACK, registry.startup().get().backend());
+			assertWarning();
+			assertFalse(Files.readString(config()).contains("never-log-me"));
+		}
+	}
+
+	@Test
+	void externalSwitchOverridesTomlAndDoesNotEchoCredentials() throws Exception {
+		Files.createDirectories(config().getParent());
+		Files.writeString(config(), "[database]\nenabled = true\nport = 0\npassword = \"never-log-me\"");
+		try (var registry = start(true, Map.of("FW_PG_ENABLED", "false"))) {
+			assertEquals(SQLITE, registry.startup().get().backend());
+			assertTrue(warnings.isEmpty());
+		}
+		Files.writeString(config(), "[database]\nenabled = false\nport = 0");
+		try (var registry = start(true, Map.of("FW_PG_ENABLED", "true"))) {
+			assertEquals(SQLITE_FALLBACK, registry.startup().get().backend());
+			assertWarning();
+		}
+	}
+
+	@Test
+	void connectionFailureKeepsServingLocalQueries() throws Exception {
+		Files.createDirectories(config().getParent());
+		// A bound, non-listening local socket cannot connect to a real administrator's database.
+		try (var socket = new java.net.Socket()) {
+			socket.bind(new java.net.InetSocketAddress("127.0.0.1", 0));
+			Files.writeString(config(), """
+					[database]
+					enabled = true
+					host = "127.0.0.1"
+					port = %d
+					username = "reader"
+					password = "never-log-me"
+					database = "test"
+					""".formatted(socket.getLocalPort()));
+			try (var registry = start(true, Map.of())) {
+				assertEquals(SQLITE_FALLBACK, registry.startup().get(12, TimeUnit.SECONDS).backend());
+				assertWarning();
+				Files.writeString(config(), "[database]\nenabled=false");
+				for (int i = 0; i < 2; i++)
+					assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, Map.of(VIEW, "")).get().get(VIEW).asset());
+				assertEquals(SQLITE_FALLBACK, registry.startup().get().backend());
+				assertTrue(warnings.isEmpty());
+			}
+		}
+	}
+
+	private void assertWarning() throws InterruptedException {
+		String warning = warnings.poll(2, TimeUnit.SECONDS);
+		assertNotNull(warning);
+		for (String token : new String[]{"SQLite", "远端", "暂不可用", "不会自动同步", "重启", "缺失"})
+			assertTrue(warning.contains(token), token);
+		assertFalse(warning.contains("never-log-me"));
+		assertFalse(warning.contains("broken-secret"));
+	}
+
+	@Test
+	void pageAuthorizationSwapRevocationAndRealmIsolation() throws Exception {
+		var asset = fixture(1);
+		var prior = fixture(2);
+		var file = LocalAssetDatabase.file(game());
+		try (var db = LocalAssetDatabase.open(file)) {
+			for (var body : new SkinAsset[]{asset, prior}) {
+				insert(db, "INSERT INTO fw_asset VALUES ('default',?,?)", body.digest(), body.encoded());
+				insert(db, "INSERT INTO fw_entitlement VALUES ('default',?,?)", A.toString(), body.digest());
+			}
+			for (var id : new UUID[]{A, B})
+				insert(db, "INSERT INTO fw_binding VALUES ('default',?,'ysm:avatar',?,7,?)", id.toString(), TARGET, asset.digest());
+			assertThrows(SQLException.class, () -> insert(db, "INSERT INTO fw_entitlement VALUES ('other',?,?)", A.toString(), asset.digest()));
+		}
+		try (var registry = start(true, Map.of())) {
+			var page = new LinkedHashMap<Target, String>();
+			page.put(VIEW, prior.digest());
+			Target denied = new Target(B, TARGET);
+			page.put(denied, "");
+			while (page.size() < SkinRegistry.PAGE) page.put(new Target(UUID.randomUUID(), TARGET), "");
+			var rows = registry.resolveTargets(AvatarTarget.ADAPTER, page).get();
+			assertEquals(SkinRegistry.PAGE, rows.size());
+			assertEquals(7, rows.get(VIEW).revision());
+			assertArrayEquals(asset.encoded(), rows.get(VIEW).asset().encoded());
+			assertEquals(prior.digest(), rows.get(VIEW).previousDigest());
+			assertEquals(7, rows.get(denied).revision());
+			assertEquals(1, rows.values().stream().filter(row -> row.digest() != null || row.asset() != null).count());
+			assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, Map.of(VIEW, asset.digest())).get().get(VIEW).asset());
+			try (var db = LocalAssetDatabase.open(file)) {
+				insert(db, "DELETE FROM fw_entitlement WHERE digest=?", prior.digest());
+				assertNull(registry.resolveTargets(AvatarTarget.ADAPTER, page).get().get(VIEW).previousDigest());
+				insert(db, "DELETE FROM fw_entitlement WHERE digest=?", asset.digest());
+			}
+			var revoked = registry.resolveTargets(AvatarTarget.ADAPTER, page).get().get(VIEW);
+			assertNull(revoked.digest());
+			assertNull(revoked.asset());
+		}
+		try (var registry = start(true, Map.of("FW_REALM", "other"))) {
+			assertEquals(0, registry.resolveTargets(AvatarTarget.ADAPTER, Map.of(VIEW, "")).get().get(VIEW).revision());
+		}
+	}
+
+	@Test
+	void rejectsMismatchedBlobBeforeCaching() throws Exception {
+		var file = LocalAssetDatabase.file(game());
+		String digest = fixture(1).digest();
+		try (var db = LocalAssetDatabase.open(file)) {
+			insert(db, "INSERT INTO fw_asset VALUES ('default',?,?)", digest, fixture(2).encoded());
+			insert(db, "INSERT INTO fw_entitlement VALUES ('default',?,?)", A.toString(), digest);
+			insert(db, "INSERT INTO fw_binding VALUES ('default',?,'ysm:avatar',?,1,?)", A.toString(), TARGET, digest);
+		}
+		try (var registry = start(true, Map.of())) {
+			var failed = assertThrows(ExecutionException.class,
+					() -> registry.resolveTargets(AvatarTarget.ADAPTER, Map.of(VIEW, "")).get());
+			assertInstanceOf(IllegalArgumentException.class, failed.getCause());
+		}
+	}
+
+	private static void insert(Connection db, String sql, Object... params) throws SQLException {
+		try (var statement = db.prepareStatement(sql)) {
+			for (int i = 0; i < params.length; ++i) statement.setObject(i + 1, params[i]);
+			assertEquals(1, statement.executeUpdate());
+		}
+	}
+
+	// A minimal 64x32 FWY1 with one flat face per mesh, entirely synthetic.
+	private static SkinAsset fixture(int color) {
+		var bytes = ByteBuffer.allocate(9000);
+		bytes.putInt(0x46575931).putShort((short) 64).putShort((short) 32);
+		for (int i = 0; i < 64 * 32; i++) bytes.putInt(0xff000000 | color);
+		bytes.putFloat(1).putFloat(1);
+		for (int i = 0; i < 2; i++) {
+			bytes.putShort((short) 1).put((byte) 1).put((byte) 'b').putShort((short) 0);
+			bytes.putFloat(0).putFloat(0).putFloat(0).putShort((short) 1);
+			bytes.putFloat(-1).putFloat(0).putFloat(0).putFloat(2).putFloat(3).putFloat(0);
+			bytes.put((byte) 1).putShort((short) 0).putShort((short) 0).putShort((short) 1).putShort((short) 1);
+		}
+		return SkinAsset.decode(Arrays.copyOf(bytes.array(), bytes.position()));
+	}
+}

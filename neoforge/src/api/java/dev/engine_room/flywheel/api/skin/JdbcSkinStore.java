@@ -1,6 +1,7 @@
 package dev.engine_room.flywheel.api.skin;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -12,13 +13,82 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import org.jetbrains.annotations.Nullable;
+
+import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
+import dev.engine_room.flywheel.api.skin.SkinRegistry.Backend;
+import dev.engine_room.flywheel.api.skin.SkinRegistry.Startup;
+
 /** Single-owner JDBC session per game server. Only SkinRegistry's one in-flight page submits work. */
-final class PostgresSkinStore implements AutoCloseable {
+final class JdbcSkinStore implements AutoCloseable {
 	private final ExecutorService worker = Executors.newSingleThreadExecutor(
 			Thread.ofPlatform().daemon().name("Flywheel-AIC asset service").factory());
-	private final String realm = SkinDatabase.realm();
+	private final String realm;
+	private final @Nullable Path local;
+	private final boolean initialize;
+	final CompletableFuture<Startup> startup;
+	private @Nullable SkinDatabase.Postgres remote;
 	private Connection connection;
 	private boolean initialized;
+
+	// Explicit operator/benchmark mode remains PostgreSQL-only and lazy.
+	JdbcSkinStore() {
+		realm = SkinDatabase.realm();
+		local = null;
+		initialize = Boolean.parseBoolean(System.getenv("FW_PG_INIT"));
+		startup = CompletableFuture.completedFuture(new Startup(Backend.POSTGRESQL, null));
+	}
+
+	JdbcSkinStore(Path local, String realm, @Nullable SkinDatabase.Postgres remote, boolean initialize,
+			@Nullable String configError) {
+		if (!realm.matches("[a-z0-9_.-]{1,64}")) throw new IllegalArgumentException("Invalid asset realm");
+		this.realm = realm;
+		this.local = java.util.Objects.requireNonNull(local);
+		this.remote = remote;
+		this.initialize = initialize;
+		// This is the first job on the same FIFO worker that services all pages. Only this
+		// job may switch backend. Runtime reconnects cannot silently fork the database.
+		startup = CompletableFuture.supplyAsync(() -> start(configError), worker);
+	}
+
+	private Startup start(@Nullable String reason) {
+		if (remote != null) {
+			try {
+				open();
+				SkinDatabase.checkReader(connection);
+				return new Startup(Backend.POSTGRESQL, null);
+			} catch (SQLException | IOException | RuntimeException | LinkageError failed) {
+				disconnect();
+				remote = null;
+				reason = failed instanceof SQLException sql && sql.getSQLState() != null
+						? "SQLSTATE " + sql.getSQLState() : failed.getClass().getSimpleName();
+			}
+		}
+		try {
+			open();
+			return new Startup(reason == null ? Backend.SQLITE : Backend.SQLITE_FALLBACK, reason);
+		} catch (SQLException | IOException | RuntimeException | LinkageError failed) {
+			disconnect();
+			throw new CompletionException(failed);
+		}
+	}
+
+	private boolean sqlite() {
+		return local != null && remote == null;
+	}
+
+	private void open() throws SQLException, IOException {
+		if (connection != null) return;
+		if (sqlite()) {
+			connection = LocalAssetDatabase.open(local);
+		} else {
+			connection = remote != null ? remote.connect() : SkinDatabase.connect();
+			if (!initialized && initialize) {
+				SkinDatabase.initialize(connection);
+				initialized = true;
+			}
+		}
+	}
 
 	@FunctionalInterface
 	private interface Read<T> {
@@ -28,11 +98,7 @@ final class PostgresSkinStore implements AutoCloseable {
 	private <T> CompletableFuture<T> read(Read<T> read) {
 		return CompletableFuture.supplyAsync(() -> {
 			try {
-				if (connection == null) connection = SkinDatabase.connect();
-				if (!initialized && Boolean.parseBoolean(System.getenv("FW_PG_INIT"))) {
-					SkinDatabase.initialize(connection);
-					initialized = true;
-				}
+				open();
 				return read.execute(connection);
 			} catch (SQLException | IOException failure) {
 				disconnect();
@@ -43,6 +109,7 @@ final class PostgresSkinStore implements AutoCloseable {
 
 	CompletableFuture<SkinRegistry.Row[]> lookup(SkinRegistry.Query query) {
 		return read(db -> {
+			if (sqlite()) return SqliteSkinQueries.lookup(db, realm, query);
 			try (var statement = db.prepareStatement("""
 					SELECT ids.id, ids.target, coalesce(b.revision,0), e.digest,
 					    CASE WHEN e.digest <> ids.previous_digest THEN (
@@ -79,6 +146,7 @@ final class PostgresSkinStore implements AutoCloseable {
 
 	CompletableFuture<Map<String, SkinAsset>> load(Map<String, UUID> items) {
 		return read(db -> {
+			if (sqlite()) return SqliteSkinQueries.load(db, realm, items);
 			try (var statement = db.prepareStatement("""
 					SELECT a.digest, a.body FROM unnest(?::text[], ?::uuid[]) AS wanted(hash,id)
 					JOIN fw_entitlement e ON e.realm=? AND e.subject=wanted.id AND e.digest=wanted.hash

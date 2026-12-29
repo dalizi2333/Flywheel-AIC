@@ -1,7 +1,7 @@
 // Capture ModDev's resolved classpath and argument providers for the isolated JVMs.
 allprojects {
     tasks.withType(JavaExec).configureEach { run ->
-        if (run.name in ['runS2cServer', 'runS2cViewerA', 'runS2cViewerB', 'runS2cViewerC']) {
+        if (run.name in ['runS2cServer', 'runS2cViewerA', 'runS2cViewerB', 'runS2cViewerC', 'runS2pLibrary']) {
             doFirst {
                 def dir = run.gameDirectory.get().asFile
                 dir.mkdirs()

@@ -1,5 +1,6 @@
 package dev.engine_room.flywheel.api.skin;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -13,11 +14,11 @@ import java.util.regex.Pattern;
 
 import org.jetbrains.annotations.Nullable;
 
-/** One bounded page at a time on the embedded PostgreSQL worker. */
+/** One bounded page at a time on the game's single JDBC worker. */
 public final class SkinRegistry implements AutoCloseable {
 	public static final int PAGE = 128;
 	private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
-	private final PostgresSkinStore store = new PostgresSkinStore();
+	private final JdbcSkinStore store;
 	private final AtomicBoolean busy = new AtomicBoolean();
 	private final LinkedHashMap<String, SkinAsset> cache = new LinkedHashMap<>(64, 0.75f, true);
 	private int cursor;
@@ -46,11 +47,33 @@ public final class SkinRegistry implements AutoCloseable {
 		}
 	}
 
+	public enum Backend { SQLITE, POSTGRESQL, SQLITE_FALLBACK }
+
+	/** Only a SQL state or exception type is exposed. Never return credentials or a connection URL. */
+	public record Startup(Backend backend, @Nullable String reason) {}
+
+	/** Explicit PostgreSQL tool connection. No SQLite fallback on writer/benchmark failures. */
 	public static SkinRegistry postgres() {
-		return new SkinRegistry();
+		return new SkinRegistry(new JdbcSkinStore());
 	}
 
-	private SkinRegistry() {}
+	/** Try the external database once at startup, or use local storage directly if remote is null. */
+	public static SkinRegistry open(Path local, String realm, @Nullable SkinDatabase.Postgres remote, boolean initialize) {
+		return new SkinRegistry(new JdbcSkinStore(local, realm, remote, initialize, null));
+	}
+
+	/** The external settings could not be parsed. Do not expose configuration text in startup diagnostics. */
+	public static SkinRegistry invalidConfigurationFallback(Path local, String realm) {
+		return new SkinRegistry(new JdbcSkinStore(local, realm, null, false, "Invalid database configuration"));
+	}
+
+	public CompletableFuture<Startup> startup() {
+		return store.startup.copy();
+	}
+
+	private SkinRegistry(JdbcSkinStore store) {
+		this.store = store;
+	}
 
 	/** Keys of the map are persistent subjects, values are the digests already installed, or empty. */
 	public CompletableFuture<List<Resolved>> resolve(String adapter, String target, Map<UUID, String> installed) {
@@ -90,7 +113,7 @@ public final class SkinRegistry implements AutoCloseable {
 	}
 
 	private CompletableFuture<Map<Target, Resolved>> populate(Query query, Row[] rows, Map<Target, String> snapshot) {
-		// All cache mutations occur in the single page pipeline, never on HTTP callbacks in parallel.
+		// Only the single in-flight page can mutate this registry's cache.
 		var ready = new HashMap<String, SkinAsset>();
 		var missing = new LinkedHashMap<String, UUID>();
 		for (var row : rows) {

@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.sql.Connection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,7 @@ import java.util.UUID;
 
 import com.mojang.logging.LogUtils;
 import com.tacz.guns.api.item.builder.GunItemBuilder;
+import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
 import dev.engine_room.flywheel.api.skin.SkinAsset;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinAvatarEffectsReady;
@@ -30,6 +32,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -88,7 +91,8 @@ public final class ProtectedServer {
 				}
 			});
 		}
-		NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, event -> {
+		// PostgreSQL-only fixtures provision their schema before the real service probes it.
+		NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, ServerStartedEvent.class, event -> {
 			try {
 				seed();
 				mark("server.ready");
@@ -171,8 +175,22 @@ public final class ProtectedServer {
 		mark("phase" + ++phase);
 	}
 
+	private static final boolean LOCAL = has("local-library");
+
+	private static String realm() {
+		return LOCAL ? "default" : SkinDatabase.realm();
+	}
+
+	private static Connection writer() throws Exception {
+		if (!LOCAL) return SkinDatabase.connect();
+		if (!Files.isSameFile(Path.of(""), DIR.resolve("Server")) || System.getenv("FW_PG_HOST") != null
+				|| !Files.isRegularFile(DIR.resolve("Server/mare-io.fwskin")))
+			throw new IllegalStateException("Local writes require the disposable server directory");
+		return LocalAssetDatabase.open(LocalAssetDatabase.file(Path.of("")));
+	}
+
 	private void seed() throws Exception {
-		if (!BURST && (!"127.0.0.1".equals(System.getenv("FW_PG_HOST")) || !SkinDatabase.realm().startsWith("probe_")))
+		if (!BURST && !LOCAL && (!"127.0.0.1".equals(System.getenv("FW_PG_HOST")) || !SkinDatabase.realm().startsWith("probe_")))
 			throw new IllegalStateException("Disposable loopback cluster required");
 		if (COMBINED) {
 			avatarSize = seedBinding(Path.of("mare-io.fwavatar"), true);
@@ -195,19 +213,19 @@ public final class ProtectedServer {
 			burst = model;
 			return bytes.length;
 		}
-		try (var db = SkinDatabase.connect()) {
-			SkinDatabase.initialize(db);
+		try (var db = writer()) {
+			if (!LOCAL) SkinDatabase.initialize(db);
 			db.setAutoCommit(false);
 			try (var asset = db.prepareStatement("INSERT INTO fw_asset VALUES (?,?,?)");
 					var bind = db.prepareStatement("INSERT INTO fw_binding VALUES (?,?,?,?,1,?)")) {
-				asset.setString(1, SkinDatabase.realm());
+				asset.setString(1, realm());
 				asset.setString(2, hash);
 				asset.setBytes(3, bytes);
 				asset.executeUpdate();
 				// Same non-null digest, even for B. No change in binding revision during revocation.
 				for (String role : new String[]{A, B}) {
-					bind.setString(1, SkinDatabase.realm());
-					bind.setObject(2, id(role));
+					bind.setString(1, realm());
+					bind.setObject(2, LOCAL ? id(role).toString() : id(role));
 					bind.setString(3, AVATAR || remote ? "ysm:avatar" : "tacz:display");
 					bind.setString(5, hash);
 					var target = remote ? SkinRemoteAvatarUpdate.target(A.equals(role) ? SUBJECT_B : SUBJECT_A) : TARGET;
@@ -231,11 +249,11 @@ public final class ProtectedServer {
 	}
 
 	private void authorize(boolean grant, String hash, UUID viewer) throws Exception {
-		try (var db = SkinDatabase.connect();
+		try (var db = writer();
 				var change = db.prepareStatement(grant ? "INSERT INTO fw_entitlement VALUES (?,?,?)" :
 						"DELETE FROM fw_entitlement WHERE realm=? AND subject=? AND digest=?")) {
-			change.setString(1, SkinDatabase.realm());
-			change.setObject(2, viewer);
+			change.setString(1, realm());
+			change.setObject(2, LOCAL ? viewer.toString() : viewer);
 			change.setString(3, hash);
 			if (change.executeUpdate() != 1) throw new AssertionError("Invalid grant transition");
 		}

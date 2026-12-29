@@ -11,6 +11,7 @@ import dev.engine_room.flywheel.api.skin.SkinRejection;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
@@ -26,8 +27,11 @@ final class ServerSkinService {
 	private int ticks;
 
 	private ServerSkinService() {
-		var adapter = configuredId("FW_ADAPTER", 128);
-		var content = configuredId("FW_TARGET", 192);
+		// A self-avatar needs no host item identifier. Marked items still require an exact
+		// adapter/content pair, and observing other players remains an explicit opt-in.
+		boolean defaults = System.getenv("FW_ADAPTER") == null && System.getenv("FW_TARGET") == null;
+		var adapter = defaults ? SkinAvatarUpdate.ADAPTER : configuredId("FW_ADAPTER", 128);
+		var content = defaults ? SkinAvatarUpdate.TARGET : configuredId("FW_TARGET", 192);
 		boolean items = flag("FW_ITEM_INSTANCES", false);
 		boolean onlyAvatars = SkinAvatarUpdate.ADAPTER.equals(adapter);
 		boolean avatars = onlyAvatars || flag("FW_PLAYER_AVATARS", false);
@@ -67,19 +71,27 @@ final class ServerSkinService {
 	}
 
 	static @Nullable ServerSkinService install() {
-		if (System.getenv("FW_PG_HOST") == null) return null;
+		if (System.getProperty("flywheel.skin.demo.port") != null && System.getenv("FW_PG_HOST") == null) return null;
 		var service = new ServerSkinService();
 		var bus = NeoForge.EVENT_BUS;
-		bus.addListener(ServerStartedEvent.class, event -> service.start());
+		bus.addListener(ServerStartedEvent.class, event -> service.start(event.getServer()));
 		bus.addListener(ServerTickEvent.Post.class, event -> service.tick(event.getServer()));
 		bus.addListener(ServerStoppingEvent.class, event -> service.stop());
 		return service;
 	}
 
-	private void start() {
-		registry = SkinRegistry.postgres();
+	private void start(MinecraftServer server) {
+		var log = LogUtils.getLogger();
+		registry = AssetDatabaseConfig.start(FMLPaths.GAMEDIR.get(), FMLPaths.CONFIGDIR.get(),
+				server.isDedicatedServer(), System.getenv(), log::error);
 		for (var adapter : adapters) adapter.start(registry);
-		LogUtils.getLogger().info("Flywheel-AIC asset service started (PostgreSQL, {} adapters)", adapters.size());
+		registry.startup().whenComplete((startup, failure) -> {
+			if (failure != null) {
+				log.error("Flywheel-AIC local asset database unavailable. Check flywheel-aic/skins.sqlite. Server startup will continue.", failure);
+				return;
+			}
+			log.info("Flywheel-AIC asset service started ({}, {} adapters)", startup.backend(), adapters.size());
+		});
 	}
 
 	private void stop() {

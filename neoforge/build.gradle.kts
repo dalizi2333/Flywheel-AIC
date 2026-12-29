@@ -143,6 +143,17 @@ neoForge {
             systemProperty("flywheel.test.s0", "true")
             systemProperty("flywheel.test.entitySkins", providers.gradleProperty("entitySkinProbe").getOrElse("false"))
         }
+        providers.gradleProperty("libraryRun").orNull?.let { name ->
+            require(name.matches(Regex("[a-f0-9]{12}")))
+            create("s2pLibrary") {
+                client()
+                gameDirectory.set(layout.projectDirectory.dir("run/library/$name"))
+                loadedMods.set(setOf(flywheel, benchmarkMod))
+                programArguments.addAll("--username", "LibraryProbe")
+                systemProperty("flywheel.test.s0", "true")
+                systemProperty("flywheel.test.library", name)
+            }
+        }
         // A fresh run name keeps the test worlds, players and screenshot barriers isolated.
         providers.gradleProperty("s2cRun").orNull?.let { name ->
             require(name.matches(Regex("[a-zA-Z0-9_-]{1,48}")))
@@ -251,6 +262,10 @@ tasks.processResources {
         into("flywheel")
         rename { "skin-schema.sql" }
     }
+    from(rootProject.file("tools/asset-service/sqlite.sql")) {
+        into("flywheel")
+        rename { "skin-sqlite.sql" }
+    }
 }
 
 jarSets {
@@ -266,12 +281,21 @@ defaultPackageInfos {
     sources(api, lib, backend, main)
 }
 
+tasks.test {
+    useJUnitPlatform()
+}
+
 dependencies {
-    if (providers.gradleProperty("withPostgres").isPresent) {
-        "jarJar"(runtimeOnly("org.postgresql:postgresql:42.7.15") {
-            isTransitive = false
-        })
-    }
+    // Operators select a backend at launch. Both drivers ship in the ordinary NeoForge jar.
+    "jarJar"(runtimeOnly("org.xerial:sqlite-jdbc:3.55.0.0") { isTransitive = false })
+    "jarJar"(runtimeOnly("org.postgresql:postgresql:42.7.15") { isTransitive = false })
+    testImplementation(files(api.output))
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    // The game supplies Night Config. The isolated JDBC tests run without a mod loader.
+    testRuntimeOnly("com.electronwill.night-config:toml:3.8.3")
+    testRuntimeOnly("com.google.code.gson:gson:2.13.2")
+    testRuntimeOnly(libs.junit.launcher)
     compileOnly(libs.sodium.neoforge.api)
     compileOnly(libs.iris.neoforge)
 

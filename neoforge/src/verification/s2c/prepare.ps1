@@ -1,6 +1,6 @@
 # Dot-sourced by the two independent multiplayer probes. Use a private world and loopback port.
 # The caller supplies $Gradle and $GradleArgs. No configured database is reused.
-param([switch] $ThirdViewer)
+param([switch] $ThirdViewer, [switch] $ServerOnly)
 if ($env:FW_PG_HOST) { throw 'Use a development shell without FW_PG_HOST for this isolated probe.' }
 $root = (Resolve-Path "$PSScriptRoot/../../../..").Path
 if (!$Gradle) { $Gradle = Join-Path $root 'gradlew.bat' }
@@ -17,6 +17,7 @@ Write-Host "S2C run: $base"
 $viewers = @('ViewerA','ViewerB')
 if ($ThirdViewer) { $viewers += 'ViewerC' }
 $clientTasks = @($viewers | ForEach-Object { ":flywheel-neoforge:runS2c$_" })
+if ($ServerOnly) { $clientTasks = @() }
 & $Gradle -p $root --no-configuration-cache --console=plain -I "$PSScriptRoot/prepare.gradle" @GradleArgs `
     "-Ps2cRun=$test" "-Ps2cPort=$port" :flywheel-neoforge:runS2cServer @clientTasks
 if ($LASTEXITCODE) { throw 'Could not prepare NeoForge launches' }
@@ -41,6 +42,7 @@ spawn-protection=0
 pause-when-empty-seconds=0
 level-seed=4512
 "@ |Set-Content -Encoding ascii "$base/Server/server.properties"
+if ($ServerOnly) { return }
 foreach ($role in $viewers) {
     $dir = Join-Path $base $role
     $null = New-Item -Path "$dir/config" -ItemType Directory -Force

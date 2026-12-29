@@ -1,4 +1,5 @@
 // Standalone JDK 25 operator utility. No Minecraft session or HTTP server required.
+import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
 import dev.engine_room.flywheel.api.skin.AvatarTarget;
 import dev.engine_room.flywheel.api.skin.SkinAsset;
 import dev.engine_room.flywheel.api.skin.SkinDatabase;
@@ -7,19 +8,30 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.UUID;
 
 class Manage {
-    static String id(String name, int max) {
-        var id = System.getenv(name);
+    static String id(String name, int max, String fallback) {
+        var id = System.getenv().getOrDefault(name, fallback);
         if (id == null || id.length() > max || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))
             throw new IllegalArgumentException(name);
         return id;
     }
 
+    static Connection connect(Path local) throws Exception {
+        return local == null ? SkinDatabase.connect() : LocalAssetDatabase.open(local);
+    }
+
     public static void main(String[] args) throws Exception {
+        Path local = null;
+        if (args.length > 0 && args[0].equals("--local")) {
+            if (args.length < 3) throw new IllegalArgumentException("--local gameDirectory init|show|equip|unbind|revoke ...");
+            local = LocalAssetDatabase.file(Path.of(args[1]));
+            args = Arrays.copyOfRange(args, 2, args.length);
+        }
         if (args.length == 1 && args[0].equals("init")) {
-            try (var db = SkinDatabase.connect()) { SkinDatabase.initialize(db); }
+            try (var db = connect(local)) { if (local == null) SkinDatabase.initialize(db); }
             System.out.println("Asset schema ready");
             return;
         }
@@ -28,10 +40,12 @@ class Manage {
               (args.length == 3 && (args[0].equals("revoke") || args[0].equals("unbind")))))
             throw new IllegalArgumentException("init | show UUID | equip UUID expectedRevision file | unbind UUID expectedRevision | revoke UUID expectedRevision");
         boolean revoke = args[0].equals("revoke");
-        var realm = SkinDatabase.realm();
+        var realm = local != null && System.getenv("FW_REALM") == null ? "default" : SkinDatabase.realm();
         var player = UUID.fromString(args[1]);
-        var adapter = id("FW_ADAPTER",128);
-        var target = id("FW_TARGET",192);
+        Object subject = local != null ? player.toString() : player;
+        boolean defaults = local != null && System.getenv("FW_ADAPTER") == null && System.getenv("FW_TARGET") == null;
+        var adapter = id("FW_ADAPTER",128,defaults ? AvatarTarget.ADAPTER : null);
+        var target = id("FW_TARGET",192,defaults ? "ysm:active" : null);
         boolean avatar = adapter.equals(AvatarTarget.ADAPTER);
         if (avatar && !AvatarTarget.validFor(player, target))
             throw new IllegalArgumentException("Use ysm:active for this viewer or ysm:player/<other player UUID>");
@@ -47,7 +61,7 @@ class Manage {
                 throw new IllegalArgumentException("FWY1/FWY2 require ysm:avatar, other adapters require FWS1/FWS2");
             digest = asset.digest();
         }
-        try (var db = SkinDatabase.connect()) {
+        try (var db = connect(local)) {
             db.setAutoCommit(false);
             try {
                 long revision = 0;
@@ -57,7 +71,7 @@ class Manage {
                         WHERE realm=? AND subject=? AND adapter=? AND target=?
                         """)) {
                     query.setString(1,realm);
-                    query.setObject(2,player);
+                    query.setObject(2,subject);
                     query.setString(3,adapter);
                     query.setString(4,target);
                     try (var row = query.executeQuery()) {
@@ -75,8 +89,9 @@ class Manage {
                 if (revision != Long.parseLong(args[2])) throw new SQLException("Stale revision, current=" + revision);
                 if (bytes != null) {
                     update(db,"INSERT INTO fw_asset VALUES (?,?,?) ON CONFLICT DO NOTHING",realm,digest,bytes);
-                    update(db,"INSERT INTO fw_entitlement VALUES (?,?,?) ON CONFLICT DO NOTHING",realm,player,digest);
-                    try (var lock = db.prepareStatement("""
+                    update(db,"INSERT INTO fw_entitlement VALUES (?,?,?) ON CONFLICT DO NOTHING",realm,subject,digest);
+                    // SQLite already holds a writer lock for this transaction.
+                    if (local == null) try (var lock = db.prepareStatement("""
                             SELECT 1 FROM fw_entitlement WHERE realm=? AND subject=? AND digest=? FOR KEY SHARE
                             """)) {
                         lock.setString(1,realm);
@@ -89,19 +104,19 @@ class Manage {
                 } else {
                     if (old == null) throw new SQLException("No active binding to remove");
                     // Unbind affects only the current target. Revoke also removes the viewer's grant for the digest.
-                    if (revoke) update(db,"DELETE FROM fw_entitlement WHERE realm=? AND subject=? AND digest=?",realm,player,old);
+                    if (revoke) update(db,"DELETE FROM fw_entitlement WHERE realm=? AND subject=? AND digest=?",realm,subject,old);
                 }
                 int changed = revision == 0 ?
                         update(db,"INSERT INTO fw_binding VALUES (?,?,?,?,1,?) ON CONFLICT DO NOTHING",
-                                realm,player,adapter,target,digest) :
+                                realm,subject,adapter,target,digest) :
                         update(db,"""
                             UPDATE fw_binding SET digest=?,revision=revision+1
                             WHERE realm=? AND subject=? AND adapter=? AND target=? AND revision=?
-                            """,digest,realm,player,adapter,target,revision);
+                            """,digest,realm,subject,adapter,target,revision);
                 if (changed != 1) throw new SQLException("Concurrent edit, read current revision first");
                 if (revoke)
                     update(db,"UPDATE fw_binding SET digest=NULL,revision=revision+1 WHERE realm=? AND subject=? AND digest=?",
-                            realm,player,old);
+                            realm,subject,old);
                 db.commit();
                 System.out.println("revision=" + (revision+1) + " digest=" + digest);
             } catch (Exception error) {
