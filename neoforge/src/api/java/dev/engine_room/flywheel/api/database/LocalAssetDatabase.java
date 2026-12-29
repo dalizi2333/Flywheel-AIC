@@ -21,18 +21,7 @@ public final class LocalAssetDatabase {
 
 	/** Blocking. Open on a worker or during setup. The caller owns the connection. */
 	public static Connection open(Path file) throws IOException, SQLException {
-		var absolute = file.toAbsolutePath().normalize();
-		Files.createDirectories(absolute.getParent());
-		var options = new Properties();
-		options.setProperty("foreign_keys", "true");
-		options.setProperty("busy_timeout", "3000");
-		Driver driver;
-		try {
-			driver = (Driver) Class.forName("org.sqlite.JDBC").getConstructor().newInstance();
-		} catch (ReflectiveOperationException failure) {
-			throw new SQLException("Missing bundled SQLite driver", failure);
-		}
-		var db = driver.connect("jdbc:sqlite:" + absolute.toUri().toASCIIString(), options);
+		var db = connect(file);
 		try {
 			ensureSchema(db);
 			// A damaged v1 library must not report success or be silently recreated.
@@ -46,6 +35,21 @@ public final class LocalAssetDatabase {
 			}
 			throw failure;
 		}
+	}
+
+	static Connection connect(Path file) throws IOException, SQLException {
+		var absolute = file.toAbsolutePath().normalize();
+		Files.createDirectories(absolute.getParent());
+		var options = new Properties();
+		options.setProperty("foreign_keys", "true");
+		options.setProperty("busy_timeout", "3000");
+		Driver driver;
+		try {
+			driver = (Driver) Class.forName("org.sqlite.JDBC").getConstructor().newInstance();
+		} catch (ReflectiveOperationException failure) {
+			throw new SQLException("Missing bundled SQLite driver", failure);
+		}
+		return driver.connect("jdbc:sqlite:" + absolute.toUri().toASCIIString(), options);
 	}
 
 	private static void ensureSchema(Connection db) throws IOException, SQLException {
