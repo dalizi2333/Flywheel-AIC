@@ -131,7 +131,7 @@ $gun = @{
 
 最后一条命令可选，参照 [S3 光影配置](s3-acceptance.md)准备测试目录。仅 A 安装 Iris。客户端从首次登录前就开启光影，持续到最终退出。
 
-联合测试另需构建 [YSM 26.1.2](https://github.com/dalizi2333/YesSteveModel/commit/ee7d43eab92f531edf3171e17504ab78043ac03c)，按 [FWY2 打包方法](flywheel-aic-postgres.md#选择-fwy2-材质和动作)准备有权使用的 128×64 角色样本，示例路径需换成本机路径。
+当前脚本使用配套的 [YSM 26.1.2](https://github.com/dalizi2333/YesSteveModel/commit/7c39efc123ae8b72741a19437ea610e45c81f0f5) 和 [TaCZ 26.1.2](https://github.com/dalizi2333/TaCZ_Renovated/commit/3d71f297d199af2358b504a72341e6060c23622d)。复测联合场景时，按 [FWY2 打包方法](flywheel-aic-postgres.md#选择-fwy2-材质和动作)准备有权使用的 128×64 角色样本，示例路径需换成本机路径。
 
 ```powershell
 $body = @{
@@ -142,6 +142,8 @@ $body = @{
 & $test @gun @body -Handoff -Tls -IrisFixture build/photon -RequirePbrSamplers
 & $test @gun @body -Handoff -Tls -IrisFixture build/complementary -RequirePbrSamplers
 ```
+
+要复测[官方 Colorwheel](minecraft-submission.md#官方-colorwheel)，在带 `-IrisFixture` 的联合测试上加 `-ColorwheelJar` 并指定客户端构件路径。只给 A 加载光影扩展，保持 B 和两个独立服务器的环境不变。
 
 `-Tls` 只操作本次回环测试库。临时 CA 不安装到系统，子进程使用独立的根证书文件。先核对 `DATABASE_RECOVERY_PASS` 与 `CLUSTER_TLS_PASS`，再核对两服的传输结果。
 

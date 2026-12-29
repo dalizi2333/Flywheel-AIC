@@ -146,6 +146,7 @@ final class ClusterClient {
 		if (frames++ == 0) started = now;
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(2)) return;
 		if (HANDOFF) {
+			ColorwheelCheck.check(phase, true);
 			PartCheck.report(role, view());
 			if (moving) GunCheck.transfer.checkpoint(phase, frames);
 			if (SHADERS && first) LogUtils.getLogger().info("HANDOFF_IRIS phase={} installed={} pack={}", phase, (mask & 1) != 0, read("shaderpack"));

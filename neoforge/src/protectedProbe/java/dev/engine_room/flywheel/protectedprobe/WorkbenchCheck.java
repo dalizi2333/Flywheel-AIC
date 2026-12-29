@@ -98,6 +98,8 @@ public final class WorkbenchCheck {
 			throw new AssertionError("Workbench " + test.step + " incomplete: vertices=" + vertices + " samples=" + samples);
 		LogUtils.getLogger().info("WORKBENCH_DRAW step={} collector={} independent={} samples={} guiScale={} zoom={}",
 				test.step, vertices, test.mesh() ? GunCheck.MARE : 0, samples, scale, test.zoom());
+		if (test.step == Step.HOT || test.step == Step.SHADER_HOT || test.step == Step.RELOADED_HOT)
+			ColorwheelCheck.check(test.step.ordinal(), test.step == Step.SHADER_HOT);
 		test.next();
 	}
 

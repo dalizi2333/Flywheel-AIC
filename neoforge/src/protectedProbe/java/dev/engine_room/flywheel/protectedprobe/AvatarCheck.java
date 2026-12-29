@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 
 import com.mojang.logging.LogUtils;
 
+import dev.engine_room.flywheel.api.asset.RenderAssets;
 import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
 import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 import net.minecraft.client.CameraType;
@@ -122,6 +123,15 @@ public final class AvatarCheck {
 		} catch (ReflectiveOperationException e) {
 			throw new AssertionError("Unexpected YSM field " + name, e);
 		}
+	}
+
+	@SuppressWarnings("unchecked")
+	static RenderAssets<String, ?> pool(Object others) {
+		return (RenderAssets<String, ?>) field(others, "uploads");
+	}
+
+	static RenderAssets<?, ?>.Asset sharedAsset(Object model) {
+		return (RenderAssets<?, ?>.Asset) field(model, "shared");
 	}
 
 	static Object avatar() {

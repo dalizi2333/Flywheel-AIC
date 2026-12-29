@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import com.mojang.blaze3d.systems.RenderPass;
 import dev.engine_room.flywheel.backend.item.RigidPartMesh;
 import dev.engine_room.flywheel.protectedprobe.GunCheck;
+import dev.engine_room.flywheel.protectedprobe.SubmissionProbe;
 import dev.engine_room.flywheel.protectedprobe.WorkbenchCheck;
 import dev.engine_room.flywheel.protectedprobe.WorkbenchMeshCheck;
 
@@ -17,7 +18,8 @@ import dev.engine_room.flywheel.protectedprobe.WorkbenchMeshCheck;
 abstract class WorldSamplesMixin {
 	@Redirect(method = "draw", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderPass;drawIndexed(IIII)V"))
 	private void protectedProbe$samples(RenderPass pass, int base, int first, int count, int instances) {
-		if (!GunCheck.measureWorld()) {
+		if (SubmissionProbe.replaying() || !GunCheck.measureWorld()) {
+			SubmissionProbe.draw(instances);
 			pass.drawIndexed(base, first, count, instances);
 			return;
 		}

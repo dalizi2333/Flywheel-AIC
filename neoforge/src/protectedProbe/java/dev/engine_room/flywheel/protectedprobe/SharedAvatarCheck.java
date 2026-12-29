@@ -69,7 +69,7 @@ final class SharedAvatarCheck {
 			if (!expected) return draws == 0;
 			return draws == 1 && samples > 0 && Math.abs(pitchSin - Math.sin(Math.toRadians(pitch))) < 0.06
 					&& field(model, "leftArm") == null && field(model, "rightArm") == null
-					&& (int) field(field(model, "shared"), "references") == count;
+					&& sharedAsset(model).references() == count;
 		}
 
 		@Override
@@ -119,7 +119,7 @@ final class SharedAvatarCheck {
 
 	// Inspect GL names immediately. The next allocation may recycle them, including on disconnect.
 	static void closed(Object model) {
-		int refs = (int) field(field(model, "shared"), "references");
+		int refs = sharedAsset(model).references();
 		int pose = (int) field(field(model, "driver"), "palette");
 		if (refs < 0 || refs > 1 || texture == 0 || texture != (int) field(model, "texture")
 				|| glIsTexture(texture) != (refs == 1) || glIsBuffer(vertices) != (refs == 1)
@@ -146,13 +146,19 @@ final class SharedAvatarCheck {
 
 	private static int entries() {
 		var others = field(field(field(null, "active"), "variants"), "others");
-		var uploads = (Map<?, ?>) field(others, "uploads");
-		resident = (long) field(others, "resident");
-		if (uploads.size() > 1) throw new AssertionError("Multiple uploads for the same avatar");
+		var uploads = pool(others);
+		resident = uploads.bytes();
+		if (uploads.uploads() > 1) throw new AssertionError("Multiple uploads for the same avatar");
 		long expected = 0;
-		for (var shared : uploads.values())
-			expected += (long) field(shared, "staticBytes") + (int) field(shared, "references") * (long) field(shared, "poseBytes");
-		if (resident != expected || uploads.isEmpty() != (resident == 0))
+		int active = 0;
+		for (var entry : ((Map<?, ?>) field(others, "entries")).values()) {
+			var model = field(entry, "model");
+			if (model == null) continue;
+			var shared = sharedAsset(model);
+			if (active++ == 0) expected += shared.bytes();
+			expected += (long) field(shared.gpu(), "poseBytes");
+		}
+		if (resident != expected || (uploads.uploads() == 0) != (resident == 0) || uploads.instances() != active)
 			throw new AssertionError("Incorrect YSM GPU budget accounting");
 		return ((Map<?, ?>) field(others, "entries")).size();
 	}

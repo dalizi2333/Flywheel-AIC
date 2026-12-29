@@ -53,7 +53,7 @@ final class SplitAvatarCheck {
 
 	// AvatarCheck.closed also checks the GL texture and vertex buffer before their names can be reused.
 	static void closed(Object model) {
-		if (live == null || model != live.get() || (int) field(field(model, "shared"), "references") != 0
+		if (live == null || model != live.get() || sharedAsset(model).references() != 0
 				|| palette != 0 && glIsBuffer(palette))
 			failure = "Unexpected avatar close or leaked pose buffer";
 		closes++;
@@ -61,7 +61,7 @@ final class SplitAvatarCheck {
 		palette = 0;
 		if (Probe.HOT) {
 			solid = translucent = 0;
-			resident = (long) field(others(), "resident");
+			resident = pool(others()).bytes();
 		}
 	}
 
@@ -72,21 +72,21 @@ final class SplitAvatarCheck {
 	static void checkUpload(Object model, String expectedDigest, boolean mare, long applied) {
 		var others = others();
 		var entries = (Map<?, ?>) field(others, "entries");
-		var uploads = (Map<?, ?>) field(others, "uploads");
+		var uploads = pool(others);
 		var entry = entries.get(C_ID);
-		if (entry == null || entries.size() != 1 || uploads.size() != 1 || field(entry, "model") != model
+		if (entry == null || entries.size() != 1 || uploads.uploads() != 1 || uploads.instances() != 1 || field(entry, "model") != model
 				|| field(entry, "player") != Minecraft.getInstance().level.getEntity(C_ID))
 			throw new AssertionError("Expected exactly one tracked installation for C");
 		var asset = (SkinAsset) field(entry, "asset");
 		var update = (SkinUpdate) field(entry, "update");
-		var shared = field(model, "shared");
-		var body = field(shared, "data");
-		resident = (long) field(others, "resident");
+		var shared = sharedAsset(model);
+		var body = shared.gpu();
+		resident = pool(others).bytes();
 		if (!asset.isAvatar() || !expectedDigest.equals(asset.digest()) || !TARGET.equals(update.target())
 				|| update.revision() != applied || update.base() != asset.palette()
 				|| update.base().width() != 128 || update.base().height() != 64
-				|| uploads.get(asset.digest()) != shared || (int) field(shared, "references") != 1
-				|| resident != (long) field(shared, "staticBytes") + (long) field(shared, "poseBytes")
+				|| uploads.find(asset.digest()) != body || shared.references() != 1
+				|| resident != shared.bytes() + (long) field(body, "poseBytes")
 				|| field(body, "mesh") != field(model, "mesh") || (int) field(body, "texture") != (int) field(model, "texture")
 				|| (int) field(body, "textureWidth") != 128 || (int) field(body, "textureHeight") != 64
 				|| (mare ? solid != 1596 || translucent != 96 : solid != 864 || translucent != 0))
@@ -131,9 +131,9 @@ final class SplitAvatarCheck {
 		if (failure != null) throw new AssertionError(failure);
 		AvatarCheck.released();
 		var others = others();
-		resident = (long) field(others, "resident");
+		resident = pool(others).bytes();
 		if (live != null || closes != installs || installs != expectedInstalls || resident != 0
-				|| !((Map<?, ?>) field(others, "entries")).isEmpty() || !((Map<?, ?>) field(others, "uploads")).isEmpty()
+				|| !((Map<?, ?>) field(others, "entries")).isEmpty() || pool(others).uploads() != 0 || pool(others).instances() != 0
 				|| remote("remoteModel", C_ID) != null || (long) remote("remoteRevision", C_ID) != 0)
 			throw new AssertionError("Retained unauthorized YSM state " + status());
 	}

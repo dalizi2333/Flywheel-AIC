@@ -10,7 +10,8 @@
   ],
   "server": ["LookupMixin"],
   "client": [
-    "WorldSamplesMixin", "InboxMixin", "AvatarSamplesMixin", "AvatarVanillaMixin", "AvatarCloseMixin",
+    "SubmissionMixin", "SubmissionCountsMixin", "SubmissionHostMixin", "SubmissionGroupMixin",
+    "WorldInstanceMixin", "WorldSamplesMixin", "InboxMixin", "AvatarSamplesMixin", "AvatarVanillaMixin", "AvatarCloseMixin",
     "BakeGateMixin", "BakeDiscardMixin", "BakeTakeMixin",
     "SelectorCardMixin", "SelectorMaterialMixin",
     "WorkbenchPipMixin", "WorkbenchSubmitMixin", "WorkbenchClockMixin", "OpticCompositeMixin", "GuiItemAtlasMixin"

@@ -3,6 +3,8 @@ package dev.engine_room.flywheel.protectedprobe;
 import static dev.engine_room.flywheel.protectedprobe.Probe.*;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.security.DigestInputStream;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -19,6 +21,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -26,6 +29,7 @@ import net.neoforged.neoforge.common.NeoForge;
 /** Receipts are per JVM, including fresh logins with the same UUID. */
 @Mod(value = "flywheel_protected_probe", dist = Dist.CLIENT)
 public final class ProtectedClient {
+	private boolean recorded;
 	private String role;
 	private int phase, frames, walkPhase;
 	private long started, lastLog;
@@ -37,6 +41,11 @@ public final class ProtectedClient {
 
 	public ProtectedClient(IEventBus bus) {
 		bus.addListener(FMLLoadCompleteEvent.class, event -> checkLibrary());
+		NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> {
+			if (!recorded) recordLocalProducts();
+			recorded = true;
+		});
+		if (net.neoforged.fml.ModList.get().isLoaded("colorwheel")) ColorwheelCheck.install();
 		if (REFIT) AtlasCheck.install();
 		if (WORKBENCH) WorkbenchCheck.install();
 		if (AVATAR || REMOTE_PAIR) AvatarCheck.install();
@@ -50,10 +59,13 @@ public final class ProtectedClient {
 			return;
 		}
 		if (TRACKING) NeoForge.EVENT_BUS.addListener(ClientTickEvent.Pre.class, event -> walk(Minecraft.getInstance()));
+		boolean measureSubmission = has("submission");
+		if (measureSubmission) NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> SubmissionProbe.beginFrame());
 		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, event -> {
 			if (finished) return;
 			var mc = Minecraft.getInstance();
 			try {
+				if (measureSubmission && SubmissionProbe.endFrame()) return;
 				if (REFIT) AtlasCheck.finishFrame();
 				step(mc);
 			} catch (Exception | AssertionError e) {
@@ -81,6 +93,30 @@ public final class ProtectedClient {
 			LogUtils.getLogger().info("PROTECTED_LIBRARY_EMPTY sha256={}", HexFormat.of().formatHex(digest));
 		} catch (Exception failed) {
 			throw new AssertionError("Cannot verify client library", failed);
+		}
+	}
+
+	// The local resource reload has finished by login. Record once, including across server handoffs.
+	private static void recordLocalProducts() {
+		var directory = FMLPaths.GAMEDIR.get().resolve(".cache/flywheel-aic");
+		int count = 0;
+		try {
+			if (Files.exists(directory)) {
+				try (var paths = Files.list(directory)) {
+					for (var file : paths.toList()) {
+						var digest = MessageDigest.getInstance("SHA-256");
+						try (var stream = new DigestInputStream(Files.newInputStream(file), digest)) {
+							stream.transferTo(OutputStream.nullOutputStream());
+						}
+						LogUtils.getLogger().info("PROTECTED_PACK_BASE file={} sha256={}", file.getFileName(),
+								HexFormat.of().formatHex(digest.digest()));
+						count++;
+					}
+				}
+			}
+			LogUtils.getLogger().info("PROTECTED_PACK_BASE count={}", count);
+		} catch (Exception failed) {
+			throw new AssertionError("Cannot record public compilation cache", failed);
 		}
 	}
 
@@ -266,6 +302,7 @@ public final class ProtectedClient {
 		}
 		// Hold stable frames long enough for the server to check a fresh registry page.
 		if (frames < 12 || now - started < TimeUnit.SECONDS.toNanos(RETRY && phase == 5 ? 6 : 2)) return;
+		if (COMBINED && first && phase == 1 && has("submission") && !SubmissionProbe.await()) return;
 		if (REFIT && phase == 5 && refit == null) {
 			refit = new RefitCheck(first);
 			frames = 0;

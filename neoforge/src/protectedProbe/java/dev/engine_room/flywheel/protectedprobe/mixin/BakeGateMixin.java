@@ -6,6 +6,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
+import org.spongepowered.asm.mixin.injection.Group;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -19,8 +20,16 @@ abstract class BakeGateMixin {
 		BakeGate.prepared(asset, arms, result.getReturnValue());
 	}
 
+	@Group(name = "modelUpload", min = 1, max = 1)
+	@Inject(method = "uploadBody", at = @At("RETURN"), require = 0)
+	private static void protectedProbe$uploadedBody(@Coerce Object data, @Coerce Object mode,
+			CallbackInfoReturnable<Object> ci) {
+		BakeGate.adopted(data, true);
+	}
+
+	@Group(name = "modelUpload", min = 1, max = 1)
 	@Inject(method = "<init>(Lcom/elfmcys/ysm/client/render/gpu/ModelPack$Prepared;Lcom/elfmcys/ysm/client/render/gpu/BonePalette;)V",
-			at = @At("RETURN"))
+			at = @At("RETURN"), require = 0)
 	private void protectedProbe$uploaded(@Coerce Object data, @Coerce Object mode, CallbackInfo ci) {
 		BakeGate.adopted(data, true);
 	}

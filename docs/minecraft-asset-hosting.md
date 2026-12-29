@@ -39,6 +39,12 @@ YSM 仅索引自带示例和 `config/yes_steve_model/custom/<名字>/ysm.json` �
 - TaCZ 分开管理本地刚体与会话替换。只有逐段顶点来源和烘焙光照相同的本地布局才能共用。手部、地面、他人持有、工作台、光影及附件的替换布局分别校验。最后一个引用关闭时销毁对应缓冲。
 - 在上下文可用时调用 `invalidate(false)`，确认上下文已经丢失后调用 `invalidate(true)`，避免删除新上下文中同名资源。后续由宿主从仍有效的来源重新申请。真实资源重载已测，失去整个显卡上下文的情况只验证了接口语义，未触发驱动重置。
 
+### 本次客户端回归
+
+- 使用[单人脚本](../neoforge/src/verification/database/singleplayer.ps1)在两个世界间重启。主人只导入一次 FWY2，初次启动和重新进入分别连续 20 次观测到角色绘制。在第二次启动时写入无效的外部库配置，内置服仍只读写本机库。在线撤权后连续 20 次确认已退出模型绘制。
+- 三个客户端使用[同一观察者在线切换外观](flywheel-aic-postgres.md#同一观察者在线切换外观)的 `-HotSwap` 路径。A 三次正常替换均为零原版插帧。另故意暂停三次烘焙，旧权限失效时未保留旧角色，另两次旧权限仍有效时各保留 3 帧，首末帧间隔约 50 毫秒，随后回到原版。过期任务未上传。B 只收到自己获准的一个模型，C 收到 0 字节。三端退出释放和 JFR 文件写入审计通过。
+- 热切换与重载的复测使用隔离的测试实例。这里的零原版插帧仅适用于正常完成的三次切换。没有做大规模负载测试。
+
 ## 服务端数据包
 
 在当前世界启用的原版数据包里放置下列文件，按数据包优先级取有效内容。目录中的所有文件都纳入依赖。使用 Minecraft 合法的命名空间和小写路径。服务端在启动及全服 `/reload` 后后台扫描，本地编译库为 `.cache/flywheel-aic/server_compiled.sqlite`。同一区域切换数据源时重新校验库代次。只有成功完成同步的整批结果才能发布。观察日志中的 `server pack index` 确认刷新结果。
@@ -80,7 +86,7 @@ java -cp $cp $tool --local $game equip-index $id 0 acme:ysm/mare '<sha256>'
 
 ## 本地复测
 
-下列验证需要 JDK 25、PowerShell 7.4+、与本仓库一起构建的 YSM 和 TaCZ，以及可自行用于测试的模型。只在新建的测试目录运行。源目录 `build/fixture/raw/ysm/mare/` 放入[已通过 FWY2 打包](flywheel-aic-postgres.md#选择-fwy2-材质和动作)的明文源，`advanced.fwavatar` 须来自这份输入。枪械生成器会同时得到已打包与未打包两份输入。
+下列验证需要 JDK 25、PowerShell 7.4+、配套的 [YSM 7c39efc1](https://github.com/dalizi2333/YesSteveModel/commit/7c39efc123ae8b72741a19437ea610e45c81f0f5) 和 [TaCZ 3d71f297](https://github.com/dalizi2333/TaCZ_Renovated/commit/3d71f297d199af2358b504a72341e6060c23622d)，以及可自行用于测试的模型。只在新建的测试目录运行。源目录 `build/fixture/raw/ysm/mare/` 放入[已通过 FWY2 打包](flywheel-aic-postgres.md#选择-fwy2-材质和动作)的明文源，`advanced.fwavatar` 须来自这份输入。枪械生成器会同时得到已打包与未打包两份输入。
 
 ```powershell
 node tools/skin-service/make-mare.mjs build/fixture/mare.fwskin --pbr --source build/fixture/raw/tacz/mare

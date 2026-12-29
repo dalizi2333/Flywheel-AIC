@@ -140,7 +140,7 @@ final class HotAvatarCheck {
 		if (entries.size() != 1 || field(entry, "player") != mc.level.getEntity(C_ID) || field(entry, "model") != null
 				|| !asset.digest().equals(digest(selected(Probe.A, phase))) || update.base() != asset.palette()
 				|| !SplitViews.TARGET.equals(update.target()) || update.revision() != Receipt.avatarRevision()
-				|| !((Map<?, ?>) field(others, "uploads")).isEmpty() || (long) field(others, "resident") != 0)
+				|| pool(others).uploads() != 0 || pool(others).instances() != 0 || pool(others).bytes() != 0)
 			throw new AssertionError("Expected a pending bake without uploaded resources at " + phase);
 		blockedRevision = update.revision();
 		return true;

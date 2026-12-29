@@ -15,9 +15,13 @@ param(
     [switch] $Optics,
     [switch] $RequirePbrSamplers,
     [string] $IrisFixture,
+    [string] $ColorwheelJar,
     [string] $AvatarAsset,
+    [string] $ServerSources,
     [string] $PgBin,
     [switch] $Combined,
+    [switch] $Submission,
+    [switch] $SubmissionReverse,
     [switch] $SharedAvatars,
     [switch] $SplitViews,
     [switch] $HotSwap,
@@ -46,9 +50,18 @@ if ($Handoff) {
     $Cluster = $Parts = $true
 }
 if ($Tls -and !$Cluster) { throw '-Tls requires -Cluster or -Handoff' }
+if ($ServerSources) {
+    if (!$Combined) { throw '-ServerSources requires the two-adapter -Combined fixture' }
+    $ServerSources = (Resolve-Path -LiteralPath $ServerSources).Path
+}
+if ($SubmissionReverse) { $Submission = $true }
+if ($Submission -and (!$Combined -or $Workbench -or $IrisFixture)) { throw '-Submission needs -Combined without the workbench or Iris' }
 if ($Workbench -and !$Combined) { throw '-Workbench requires -Combined' }
 if ($Parts -and !$Handoff -and !$Workbench -and !($Observers -and $Instances -and !$YsmJar -and !$Tracking -and !$Cluster -and !$Realms -and !$Retry)) {
     throw '-Parts requires -Combined -Workbench or -Instances -Observers'
+}
+if ($ColorwheelJar -and (!$IrisFixture -or !$YsmJar -or !($Handoff -or ($Combined -and $Workbench)))) {
+    throw '-ColorwheelJar requires Iris, YSM and the handoff or combined workbench fixture'
 }
 if ($IrisFixture -and !$Parts) { throw '-IrisFixture requires -Parts' }
 if (($Refit -or $Optics) -and (!$Parts -or $Workbench)) { throw '-Refit and -Optics require -Parts -Instances -Observers' }
@@ -168,6 +181,8 @@ if ($LegacyYsmJar) {
     $digest | Set-Content -Encoding ascii "$base/hash-x"
 }
 if ($Selector) { $null = New-Item -ItemType File "$base/selector" }
+if ($Submission) { $null = New-Item -ItemType File "$base/submission" }
+if ($SubmissionReverse) { $null = New-Item -ItemType File "$base/submission-reverse" }
 if ($Workbench) { $null = New-Item -ItemType File "$base/workbench" }
 if ($Parts) {
     $null = New-Item -ItemType File "$base/parts"
@@ -194,6 +209,7 @@ if ($IrisFixture) {
         if ($jar.Count -ne 1) { throw "Expected one $prefix JAR" }
         Copy-Item -LiteralPath $jar[0].FullName -Destination "$viewer/mods"
     }
+    if ($ColorwheelJar) { Copy-Item -LiteralPath $ColorwheelJar -Destination "$viewer/mods/colorwheel.jar" }
     Copy-Item -LiteralPath "$iris/shaderpacks" -Destination "$viewer/shaderpacks" -Recurse
     $enable = if ($Handoff) { 'true' } else { 'false' }
     @("shaderPack=$pack", "enableShaders=$enable", 'disableUpdateMessage=true', 'maxShadowRenderDistance=32') |
@@ -210,6 +226,9 @@ if ($YsmJar) {
         Copy-Item -LiteralPath $jar -Destination "$dir/mods"
     }
 }
+if ($ServerSources) {
+    & "$PSScriptRoot/../database/Install-ServerSources.ps1" -Server $serverDir -ServerSources $ServerSources -YsmJar $YsmJar
+}
 if (!$avatar) {
     foreach ($game in $servers + $clients) {
         $null = New-Item "$game/mods","$game/tacz" -ItemType Directory -Force
@@ -223,6 +242,7 @@ foreach ($dir in $clients) {
     'showLoadWarnings = false' | Set-Content -Encoding ascii "$dir/config/neoforge-client.toml"
     Copy-Item -LiteralPath "$PSScriptRoot/writes.jfc" -Destination $dir
 }
+$packBaselines = @{}
 function Test-ProtectedClientFiles([switch] $SelfTest) {
     if (!$SelfTest) {
         foreach ($dir in $clients) {
@@ -233,7 +253,25 @@ function Test-ProtectedClientFiles([switch] $SelfTest) {
                     (Get-ChildItem -LiteralPath "$dir/flywheel-aic" -Force | Where-Object Name -ne 'skins.sqlite')) {
                 throw "Client library changed or has unexpected sidecars for $role"
             }
-            Write-Host "PROTECTED_LIBRARY_PASS $role empty=true unchanged=true"
+            $cache = "$dir/.cache/flywheel-aic"
+            $files = @()
+            if (Test-Path -LiteralPath $cache) { $files = @(Get-ChildItem -LiteralPath $cache -Force | Sort-Object Name) }
+            $recorded = @(Select-String -LiteralPath "$dir/$role.log" -Pattern 'PROTECTED_PACK_BASE ' | ForEach-Object { $_.Line })
+            if (!($recorded -match "PROTECTED_PACK_BASE count=$($files.Count)\b")) { throw "Local pack count changed for $role" }
+            $hashes = foreach ($file in $files) {
+                if ($file.Name -cnotin 'ysm_local.sqlite','tacz_geometry.sqlite' -or $file.PSIsContainer -or $file.LinkType) {
+                    throw "Unexpected pack cache file for $role"
+                }
+                $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash
+                $name = [regex]::Escape($file.Name)
+                if (!($recorded -match "PROTECTED_PACK_BASE file=$name sha256=$hash")) { throw "Local pack content changed for $role" }
+                "$($file.Name)=$hash"
+            }
+            if ($packBaselines.ContainsKey($role) -and $packBaselines[$role] -cne ($hashes -join ',')) {
+                throw "Changed local pack cache across logins for $role"
+            }
+            $packBaselines[$role] = $hashes -join ','
+            Write-Host "PROTECTED_LIBRARY_PASS $role empty=true unchanged=true localIndexes=$($files.Count)"
         }
     }
     $extraChecks = @{}
@@ -499,6 +537,14 @@ database = "postgres"
     if ($Cluster) { Wait-ProbeFiles 'second.pass' }
     foreach ($proc in $procs) { Confirm-ProbeExit $proc }
     Test-ProtectedClientFiles
+    if ($ServerSources) {
+        $serviceLog = Get-Content "$serverDir/Server.log"
+        if (!($serviceLog -match 'server pack index total=2 hits=0 compiled=2 removed=0') -or
+                !($serviceLog -match 'authorized pack reads=2\b') -or $serviceLog -match 'server pack scan failed') {
+            throw 'Expected both cold server products to be read by their authorized digests'
+        }
+        Write-Host 'SERVER_PACK_PASS compiled=2 authorizedReads=2'
+    }
     if ($LocalStore) {
         $serviceLog = Get-Content "$serverDir/Server.log"
         $fallback = $LocalStore -eq 'Fallback'
@@ -523,6 +569,13 @@ database = "postgres"
     if ($LASTEXITCODE) { throw 'Client file write audit failed' }
     if ($Cluster) { Assert-ClusterEvidence }
     $required = @()
+    if ($Submission) {
+        $required += 'SUBMISSION_END frames=560 liveFrames=1120 draws=verified fallback=0'
+        foreach ($size in 1..4) {
+            $required += "SUBMISSION_PASS kind=ysm size=$size ", "SUBMISSION_PASS kind=tacz size=$size ",
+                "SUBMISSION_FRAME_PASS size=$size pairs=120 "
+        }
+    }
     if ($LegacyTaCZJar -and !(Select-String -LiteralPath "$serverDir/Server.log" -SimpleMatch 'MIXED_ITEM phase=9 authorizedB=true materialA=true materialB=false sentB=0' -Quiet)) {
         throw 'Missing FWS2 legacy client capability check'
     }
@@ -547,6 +600,12 @@ database = "postgres"
                     throw "Missing HUD redraw check for $role phase $stage"
                 }
             }
+        }
+    }
+    if ($ColorwheelJar) {
+        $required += 'backend=colorwheel:indirect live=1 instances=1 visible=1 calls='
+        foreach ($other in $servers + @("$base/ViewerB")) {
+            if (Test-Path -LiteralPath "$other/mods/colorwheel.jar") { throw 'Colorwheel escaped ViewerA' }
         }
     }
     if ($IrisFixture -and $Handoff) {
@@ -637,7 +696,7 @@ database = "postgres"
     if ($restartB) { $logs += "$base/ViewerB/Rejoin$rejoinB.log" }
     if ($Cluster) { $logs += "$secondDir/Second.log" }
     Select-String -Path $logs `
-        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|HANDOFF_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|IRIS_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
+        -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|COLORWHEEL_WORLD_|SUBMISSION_|CLUSTER_|HANDOFF_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|IRIS_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
 } finally {
     if ($offline) { $offline.Dispose() }
     foreach ($proc in $procs) {
