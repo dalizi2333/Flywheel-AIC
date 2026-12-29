@@ -4,15 +4,21 @@ import static dev.engine_room.flywheel.protectedprobe.Probe.*;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.concurrent.TimeUnit;
 
 import com.mojang.logging.LogUtils;
+import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
 import dev.engine_room.flywheel.api.skin.SkinRejection;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.Identifier;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.event.lifecycle.FMLLoadCompleteEvent;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -29,10 +35,11 @@ public final class ProtectedClient {
 	private RefitCheck refit;
 	private boolean transferStarted;
 
-	public ProtectedClient() {
+	public ProtectedClient(IEventBus bus) {
+		bus.addListener(FMLLoadCompleteEvent.class, event -> checkLibrary());
 		if (REFIT) AtlasCheck.install();
 		if (WORKBENCH) WorkbenchCheck.install();
-		if (AVATAR || COMBINED) AvatarCheck.install();
+		if (AVATAR || REMOTE_PAIR) AvatarCheck.install();
 		if (HOT) {
 			new HotSwapClient();
 			return;
@@ -55,6 +62,26 @@ public final class ProtectedClient {
 				mc.stop();
 			}
 		});
+	}
+
+	// Record the empty owner's database before connecting. The runner rechecks the exact file
+	// at each checkpoint and after shutdown, in addition to the content scans and JFR audit.
+	private static void checkLibrary() {
+		var file = LocalAssetDatabase.file(FMLPaths.GAMEDIR.get());
+		if (!Files.isRegularFile(file)) throw new AssertionError("Missing client SQLite library");
+		try {
+			try (var db = LocalAssetDatabase.open(file); var sql = db.createStatement();
+					var row = sql.executeQuery("""
+							SELECT (SELECT count(*) FROM fw_asset) + (SELECT count(*) FROM fw_entitlement)
+							     + (SELECT count(*) FROM fw_binding)
+							""")) {
+				if (!row.next() || row.getLong(1) != 0) throw new AssertionError("Preinstalled client data");
+			}
+			byte[] digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file));
+			LogUtils.getLogger().info("PROTECTED_LIBRARY_EMPTY sha256={}", HexFormat.of().formatHex(digest));
+		} catch (Exception failed) {
+			throw new AssertionError("Cannot verify client library", failed);
+		}
 	}
 
 	// Exercise normal player movement packets and the server's actual view-distance boundary.

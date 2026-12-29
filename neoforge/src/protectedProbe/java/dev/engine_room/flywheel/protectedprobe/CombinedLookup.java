@@ -37,21 +37,26 @@ final class CombinedLookup {
 		});
 	}
 
-	static synchronized void verify(int phase) {
-		if (invalid || !latest.containsKey(A_SELF) || !latest.containsKey(B_SELF) || !latest.containsKey(B_GUN))
-			throw new AssertionError("Invalid combined lookup or missing local / holder checks at " + phase);
-		if (phase != Combined.AWAY) {
-			if (!latest.containsKey(B_VIEW)) throw new AssertionError("Missing denied view of A at " + phase);
-			check(A_VIEW, Combined.BODY, phase);
-			check(A_GUN, Combined.GUN, phase);
-		}
-		LogUtils.getLogger().info("COMBINED_LOOKUP phase={} gun={} avatar={} deniedHolder=true", phase,
-				Combined.GUN.active(phase), Combined.BODY.active(phase));
+	static void verify(int phase) {
+		verify(phase, Combined.GUN.active(phase), Combined.BODY.active(phase), phase == Combined.AWAY);
 	}
 
-	private static void check(Target key, Combined.Channel channel, int phase) {
+	static synchronized void verify(int phase, boolean gun, boolean avatar, boolean away) {
+		if (invalid || !latest.containsKey(A_SELF) || !latest.containsKey(B_SELF) || !latest.containsKey(B_GUN))
+			throw new AssertionError("Invalid combined lookup or missing local / holder checks at " + phase);
+		if (!away) {
+			if (!latest.containsKey(B_VIEW)) throw new AssertionError("Missing denied view of A at " + phase);
+			check(A_VIEW, Combined.BODY, avatar, phase);
+			check(A_GUN, Combined.GUN, gun, phase);
+		}
+		LogUtils.getLogger().info("COMBINED_LOOKUP phase={} gun={} avatar={} deniedHolder=true", phase,
+				gun, avatar);
+	}
+
+	private static void check(Target key, Combined.Channel channel, boolean allowed, int phase) {
 		var row = latest.get(key);
-		if (row == null || !Objects.equals(row.digest(), channel.active(phase) ? Probe.hash(channel.key()) : null))
+		if (row == null || !Objects.equals(row.digest(), allowed ? Probe.hash(channel.key()) : null)
+				|| !allowed && row.asset() != null)
 			throw new AssertionError("Unexpected result for " + key + " at " + phase);
 	}
 }

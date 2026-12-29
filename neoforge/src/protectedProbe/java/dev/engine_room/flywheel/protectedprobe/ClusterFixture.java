@@ -16,6 +16,7 @@ import com.tacz.guns.api.item.builder.GunItemBuilder;
 import dev.engine_room.flywheel.api.skin.ItemSkinInstance;
 import dev.engine_room.flywheel.api.skin.SkinDatabase;
 import dev.engine_room.flywheel.api.skin.SkinModelUpdate;
+import dev.engine_room.flywheel.api.skin.SkinRemoteAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.resources.Identifier;
@@ -33,16 +34,16 @@ final class ClusterFixture {
 	private static final Path X = Path.of("mare-io.fwskin"), Y = Path.of("variant.fwskin");
 
 	static int[] prepare(boolean second) throws Exception {
-		if (!"127.0.0.1".equals(System.getenv("FW_PG_HOST")) || !SkinDatabase.realm().equals(REALMS && second ? SECONDARY : PRIMARY))
+		if (!ClusterDatabase.local() || !SkinDatabase.realm().equals(REALMS && second ? SECONDARY : PRIMARY))
 			throw new IllegalStateException("Isolated loopback realm required");
-		if (TWO_GUNS && (TARGET.equals(OTHER) || hash(TARGET).equals(hash(OTHER))))
+		if (OTHER != null && (TARGET.equals(OTHER) || hash(TARGET).equals(hash(OTHER))))
 			throw new AssertionError("Expected two distinct instance keys and assets");
 		try (var db = SkinDatabase.connect()) {
 			verifyReader(db);
-			if (second && (Files.exists(X) || Files.exists(Y))) {
+			if (second && (Files.exists(X) || Files.exists(Y) || Files.exists(Path.of("mare-io.fwavatar")))) {
 				throw new AssertionError("S2 must start without fixture assets");
 			}
-			return new int[]{size(db, TARGET), TWO_GUNS ? size(db, OTHER) : 0};
+			return new int[]{size(db, TARGET), OTHER != null ? size(db, OTHER) : 0};
 		}
 	}
 
@@ -76,7 +77,8 @@ final class ClusterFixture {
 				}
 			}
 		}
-		LogUtils.getLogger().info("CLUSTER_READER role=probe_reader denied=9 inventoryIsolated={}", HANDOFF);
+		LogUtils.getLogger().info("CLUSTER_READER role=probe_reader denied=9 inventoryIsolated={} transport={}",
+				HANDOFF, ClusterDatabase.transport(db));
 	}
 
 	// Read both partitions independently of the production lookup. A switch must not mutate the idle realm.
@@ -90,7 +92,7 @@ final class ClusterFixture {
 				while (result.next()) {
 					if (!SUBJECT_A.equals(result.getObject(2, UUID.class))) throw new AssertionError("Unexpected entitled viewer");
 					String digest = result.getString(3);
-					int bit = hash(TARGET).equals(digest) ? 1 : TWO_GUNS && hash(OTHER).equals(digest) ? 2 : 0;
+					int bit = hash(TARGET).equals(digest) ? 1 : OTHER != null && hash(OTHER).equals(digest) ? 2 : 0;
 					if (bit == 0) throw new AssertionError("Unexpected entitlement digest");
 					if (PRIMARY.equals(result.getString(1))) primary |= bit;
 					else secondary |= bit;
@@ -135,7 +137,8 @@ final class ClusterFixture {
 
 	private static void channels(ServerPlayer player, UUID subject) {
 		if (!subject.equals(player.getUUID()) || !NetworkRegistry.hasChannel(player.connection, SkinModelUpdate.TYPE.id())
-				|| !NetworkRegistry.hasChannel(player.connection, SkinUpdate.TYPE.id()))
+				|| !NetworkRegistry.hasChannel(player.connection, SkinUpdate.TYPE.id())
+				|| HANDOFF_AVATAR && !NetworkRegistry.hasChannel(player.connection, SkinRemoteAvatarUpdate.TYPE.id()))
 			throw new AssertionError("Wrong viewer identity or missing model/clear channel for " + subject);
 	}
 
@@ -163,7 +166,7 @@ final class ClusterFixture {
 			check(b, OTHER);
 		}
 		if (a.level() != b.level() || Math.abs(a.distanceTo(b) - 6) > 0.1)
-			throw new AssertionError("Expected paired players six blocks apart");
+			throw new AssertionError("Expected paired players six blocks apart, A=" + a.position() + " B=" + b.position());
 		var map = a.level().getChunkSource().chunkMap;
 		return map.getPlayersWatching(a).stream().anyMatch(viewer -> viewer == b)
 				&& map.getPlayersWatching(b).stream().anyMatch(viewer -> viewer == a);

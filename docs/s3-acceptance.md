@@ -4,6 +4,8 @@
 
 2026-12-29，Minecraft 26.1.2，NeoForge 26.1.2.126，Java 25，Windows，GeForce RTX 3060 Laptop GPU。本次覆盖 Flywheel-AIC、配套 TaCZ 和 YSM。使用独立游戏目录、回环专服与一次性 PostgreSQL 实例。下文记录功能结果和复测条件，帧数来自同步读回开启的探针，不能换算成帧率。
 
+后续[双服联合复测](item-handoff.md#光影角色和授权交接)在同一画面同时验证枪身、会话角色和光影合成。它还覆盖玩家携带唯一物品跨服、回到原服与两个客户端的 SQLite 文件检查。
+
 ## 同一把枪在两端的显示
 
 A 和 B 都只装公开的 264 顶点齿轮枪和附件。A 持有两把同型号的枪，服务端只允许 A 看见其中一把的 Mare-io 外观。标记绑定在物品上，收件人取决于观察者的授权。B 可以捡起、装备和改装这把枪。
@@ -40,7 +42,7 @@ Iris 借用已上传的纹理，缓存查询命中时不会再把底色排进下
 使用 PowerShell 7.4 或更新版本，从仓库根目录运行。构建含 PostgreSQL 驱动的 Flywheel，用配套的 [TaCZ 分支](https://github.com/dalizi2333/TaCZ_Renovated/tree/codex/26.1.2-flywheel)和 [YSM 分支](https://github.com/dalizi2333/YesSteveModel/tree/codex/26.1.2-gpu-vertices)的 26.1.2 JAR。TaCZ 本机复测使用 ModDevGradle 2.0.141 与 NeoForge 26.1.2.126 的缓存，不改其发行版本属性。准备 Node.js、独立的 PostgreSQL 17 工具目录及本机游戏运行环境。不要设置正式数据库的环境变量。[运行器](../neoforge/src/verification/protected/run.ps1)在隔离目录内起服并连接，测试完成会关闭进程。
 
 ```powershell
-./gradlew.bat -PwithPostgres :flywheel-neoforge:jar
+./gradlew.bat :flywheel-neoforge:jar
 node ../TaCZ_Renovated/src/probe/make-gear.mjs 1 build/fixture
 node tools/skin-service/make-mare.mjs build/fixture/mare.fwskin --pbr
 node tools/skin-service/make-mare.mjs build/fixture/legacy.fwskin

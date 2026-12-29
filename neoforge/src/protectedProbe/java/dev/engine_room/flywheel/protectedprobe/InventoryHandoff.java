@@ -52,11 +52,12 @@ final class InventoryHandoff {
 		var props = new Properties();
 		props.setProperty("user", "probe_host");
 		props.setProperty("password", System.getenv("FW_PROBE_INVENTORY"));
-		props.setProperty("sslmode", "disable");
+		props.setProperty("sslmode", ClusterDatabase.TLS ? "verify-full" : "disable");
+		if (ClusterDatabase.TLS) props.setProperty("sslrootcert", System.getenv("FW_PG_ROOT_CERT"));
 		props.setProperty("socketTimeout", "5");
 		props.setProperty("ApplicationName", "InventoryHandoff");
 		var driver = (Driver) Class.forName("org.postgresql.Driver").getConstructor().newInstance();
-		return driver.connect("jdbc:postgresql://127.0.0.1:" + port + "/postgres", props);
+		return driver.connect("jdbc:postgresql://" + ClusterDatabase.HOST + ":" + port + "/postgres", props);
 	}
 
 	static void join(ServerPlayer a, ServerPlayer b, int phase) throws Exception {

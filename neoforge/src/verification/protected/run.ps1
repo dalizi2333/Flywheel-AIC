@@ -26,6 +26,8 @@ param(
     [switch] $Tracking,
     [switch] $Cluster,
     [switch] $Handoff,
+    [switch] $Tls,
+    [ValidateSet('SQLite','Fallback')][string] $LocalStore,
     [switch] $Realms,
     [switch] $Burst,
     [switch] $Retry,
@@ -33,14 +35,17 @@ param(
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
-$avatar = $YsmJar -and !$Combined
+$handoffAvatar = $Handoff -and $YsmJar
+$avatar = $YsmJar -and !$Combined -and !$handoffAvatar
 $restartB = $SharedAvatars -or $SplitViews
 $twoAvatars = $SplitViews -or $HotSwap
 $threeViewers = $restartB -or $HotSwap
 if ($Handoff) {
-    if ($YsmJar -or $Refit -or $Optics -or $Combined) { throw '-Handoff runs with the two-server TaCZ inventory fixture' }
+    if ($Refit -or $Optics -or $Combined) { throw '-Handoff runs with the two-server TaCZ inventory fixture' }
+    if ([bool]$YsmJar -ne [bool]$AvatarAsset) { throw 'Use -YsmJar and -AvatarAsset together with -Handoff' }
     $Cluster = $Parts = $true
 }
+if ($Tls -and !$Cluster) { throw '-Tls requires -Cluster or -Handoff' }
 if ($Workbench -and !$Combined) { throw '-Workbench requires -Combined' }
 if ($Parts -and !$Handoff -and !$Workbench -and !($Observers -and $Instances -and !$YsmJar -and !$Tracking -and !$Cluster -and !$Realms -and !$Retry)) {
     throw '-Parts requires -Combined -Workbench or -Instances -Observers'
@@ -64,8 +69,8 @@ if ($Combined) {
     if ($Tracking -or $Cluster -or $Realms -or $Burst -or $Retry -or $Reuse) { throw '-Combined runs independently' }
     $Instances = $Observers = $true
 }
-if ($Combined -or $twoAvatars) { $AvatarAsset = (Resolve-Path -LiteralPath $AvatarAsset).Path }
-elseif ($AvatarAsset) { throw 'Use -AvatarAsset only with -Combined, -SplitViews or -HotSwap' }
+if ($Combined -or $twoAvatars -or $handoffAvatar) { $AvatarAsset = (Resolve-Path -LiteralPath $AvatarAsset).Path }
+elseif ($AvatarAsset) { throw 'Use -AvatarAsset only with -Combined, -Handoff, -SplitViews or -HotSwap' }
 if ($YsmJar) { $YsmJar = (Resolve-Path -LiteralPath $YsmJar).Path }
 if ($avatar) {
     if ($HostPack -or $Instances -or $Observers -or $Tracking -or $Cluster -or $Realms -or $Burst -or $Retry -or $Reuse) {
@@ -93,7 +98,16 @@ if ($LegacyTaCZJar) {
     $LegacyTaCZJar = (Resolve-Path -LiteralPath $LegacyTaCZJar).Path
     if ((Get-FileHash $TaCZJar).Hash -eq (Get-FileHash $LegacyTaCZJar).Hash) { throw 'Expected a distinct legacy TaCZ jar' }
 }
-if (!$Burst) {
+if ($LocalStore) {
+    if ($threeViewers -or $LegacyYsmJar -or $LegacyTaCZJar -or $Burst -or $Cluster -or $Retry -or $Reuse) {
+        throw '-LocalStore requires a single-server, two-viewer YSM, TaCZ or combined fixture'
+    }
+    if (Get-ChildItem Env: | Where-Object Name -match '^FW_(PG_|REALM$|ADAPTER$|TARGET$|ITEM_|AVATAR_|PLAYER_)') {
+        throw 'Run the zero-config viewer test without asset service variables'
+    }
+}
+$pgFixture = !$Burst -and !$LocalStore
+if ($pgFixture) {
     if (!$PgBin) { throw '-PgBin is required for database probes' }
     $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
 }
@@ -104,13 +118,12 @@ if (($LegacyYsmJar -or $Selector) -and [Text.Encoding]::ASCII.GetString([byte[]]
 if ($threeViewers -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $Asset -AsByteStream -TotalCount 4)) -cne 'FWY1') {
     throw 'Three-viewer tests require a FWY1 avatar'
 }
-if ($env:FW_PG_PASSWORD) { throw 'Run the isolated probe without database credentials' }
+if ($env:FW_PG_PASSWORD -or $env:FW_PG_ROOT_CERT) { throw 'Run the isolated probe without database credentials or root certificates' }
 if (!$avatar) {
     $HostPack = (Resolve-Path -LiteralPath $HostPack).Path
     if (!(Select-String -LiteralPath "$HostPack/FWPROBE.txt" -SimpleMatch '= 264')) { throw 'Expected the 264-vertex gear' }
 }
 $GradleArgs += "-PprotectedTaczJar=$TaCZJar"
-if (!$Burst) { $GradleArgs += '-PwithPostgres' }
 . "$PSScriptRoot/../s2c/prepare.ps1" -ThirdViewer:$threeViewers
 
 $serverDir = "$base/Server"
@@ -130,18 +143,18 @@ if ($Cluster) {
     . "$PSScriptRoot/cluster.ps1"
     $servers += $secondDir
 }
-if ($Combined -or $twoAvatars) {
+if ($Combined -or $twoAvatars -or $handoffAvatar) {
     $serverAvatar = if ($twoAvatars) { "$serverDir/second.fwavatar" } else { "$serverDir/mare-io.fwavatar" }
     Copy-Item -LiteralPath $AvatarAsset -Destination $serverAvatar
-    if ($Combined -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAsset -AsByteStream -TotalCount 4)) -cnotin 'FWS1','FWS2') {
-        throw 'Expected FWS1 or FWS2 for -Combined -Asset'
+    if (!$twoAvatars -and [Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $serverAsset -AsByteStream -TotalCount 4)) -cnotin 'FWS1','FWS2') {
+        throw 'Expected FWS1 or FWS2 for the gun'
     }
     $avatarDigest = (Get-FileHash -LiteralPath $serverAvatar).Hash.ToLowerInvariant()
     $avatarLength = (Get-Item -LiteralPath $serverAvatar).Length
     if ($twoAvatars -and $avatarDigest -eq $digest) { throw 'Expected two distinct FWY1 assets' }
     $digest | Set-Content -Encoding ascii "$base/hash-x"
     $avatarDigest | Set-Content -Encoding ascii "$base/hash-y"
-    $marker = if ($HotSwap) { 'hot-swap' } elseif ($SplitViews) { 'split-views' } else { 'combined' }
+    $marker = if ($HotSwap) { 'hot-swap' } elseif ($SplitViews) { 'split-views' } elseif ($handoffAvatar) { 'handoff-avatar' } else { 'combined' }
     $null = New-Item -ItemType File "$base/$marker"
     if ($HotSwap) { $port | Set-Content -Encoding ascii "$base/primary.port" }
 }
@@ -211,8 +224,20 @@ foreach ($dir in $clients) {
     Copy-Item -LiteralPath "$PSScriptRoot/writes.jfc" -Destination $dir
 }
 function Test-ProtectedClientFiles([switch] $SelfTest) {
+    if (!$SelfTest) {
+        foreach ($dir in $clients) {
+            $role = Split-Path $dir -Leaf
+            $dbFile = "$dir/flywheel-aic/skins.sqlite"
+            $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $dbFile).Hash
+            if (!(Select-String -LiteralPath "$dir/$role.log" -Quiet -Pattern "PROTECTED_LIBRARY_EMPTY sha256=$digest") -or
+                    (Get-ChildItem -LiteralPath "$dir/flywheel-aic" -Force | Where-Object Name -ne 'skins.sqlite')) {
+                throw "Client library changed or has unexpected sidecars for $role"
+            }
+            Write-Host "PROTECTED_LIBRARY_PASS $role empty=true unchanged=true"
+        }
+    }
     $extraChecks = @{}
-    if ($Combined -or $twoAvatars) {
+    if ($Combined -or $twoAvatars -or $handoffAvatar) {
         # Run the second fixture's controls independently, then scan both signatures in a single pass.
         if ($SelfTest) { & "$PSScriptRoot/Inspect-Clients.ps1" -Asset $serverAvatar -SelfTest }
         $extraChecks.AvatarAsset = $serverAvatar
@@ -221,12 +246,9 @@ function Test-ProtectedClientFiles([switch] $SelfTest) {
 }
 Test-ProtectedClientFiles -SelfTest
 
-if ($Burst) {
-    $digest | Set-Content -Encoding ascii "$base/hash-x"
-    $null = New-Item "$base/burst" -ItemType File
-    $lastPhase = 5
-    $vars = @{}
-} else {
+$vars = @{}
+if ($LocalStore) { $null = New-Item "$base/local-library" -ItemType File }
+if ($pgFixture) {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
     try {
         $listener.Start()
@@ -238,8 +260,19 @@ if ($Burst) {
     $vars = @{
         FW_PG_HOST='127.0.0.1'; FW_PG_PORT="$dbPort"; FW_PG_DATABASE='postgres'
         FW_PG_USER='postgres'; FW_PG_PASSWORD=[guid]::NewGuid().ToString('N'); FW_PG_INIT='false'
-        FW_REALM="probe_$test"; FW_ADAPTER='tacz:display'; FW_TARGET='fwprobe:gear'
+        FW_REALM="probe_$test"
     }
+}
+if ($Burst) {
+    $digest | Set-Content -Encoding ascii "$base/hash-x"
+    $null = New-Item "$base/burst" -ItemType File
+    $lastPhase = 5
+} elseif ($LocalStore -and $avatar) {
+    # Exercise the zero-config owner avatar defaults, including a completely empty environment.
+    $lastPhase = 3
+} else {
+    $vars.FW_ADAPTER = 'tacz:display'
+    $vars.FW_TARGET = 'fwprobe:gear'
     $vars.FW_ITEM_INSTANCES = $Instances.IsPresent.ToString().ToLowerInvariant()
     $vars.FW_ITEM_OBSERVERS = $Observers.IsPresent.ToString().ToLowerInvariant()
     if ($Retry) { $null = New-Item "$base/retry" -ItemType File }
@@ -249,7 +282,7 @@ if ($Burst) {
     }
     if ($Observers) { $null = New-Item "$base/observers" -ItemType File }
     if ($Tracking) { $null = New-Item "$base/tracking" -ItemType File }
-    $lastPhase = if ($Combined) {
+    $lastPhase = if ($Combined -or $handoffAvatar) {
         $vars.FW_PLAYER_AVATARS = 'true'
         $vars.FW_AVATAR_OBSERVERS = 'true'
         7
@@ -264,6 +297,8 @@ if ($Burst) {
     if ($Instances) {
         [guid]::NewGuid().ToString() | Set-Content -Encoding ascii "$base/instance"
     }
+}
+if ($pgFixture) {
     $db = "$serverDir/pgdata"
     $pw = "$serverDir/pg-init.txt"
     try {
@@ -295,16 +330,50 @@ function Confirm-ProbeExit($Process) {
 }
 $procs = @()
 $second = $viewerA = $viewerB = $viewerC = $null
+$offline = $null
 try {
-    if (!$Burst) {
+    if ($LocalStore -eq 'Fallback') {
+        # Non-listening, exclusively bound loopback port. Never contact an existing service.
+        $offline = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork, 'Stream', 'Tcp')
+        $offline.ExclusiveAddressUse = $true
+        $offline.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0))
+        $null = New-Item -ItemType Directory -Path "$serverDir/config" -Force
+        @"
+[database]
+enabled = true
+host = "127.0.0.1"
+port = $($offline.LocalEndPoint.Port)
+username = "probe"
+password = "unreachable-probe-only"
+database = "postgres"
+"@ | Set-Content -Encoding utf8 -LiteralPath "$serverDir/config/flywheel-aic.toml"
+    }
+    if ($pgFixture) {
+        if ($Tls) {
+            . "$PSScriptRoot/tls.ps1"
+            Initialize-ProbeTls $db
+            $null = New-Item "$base/tls" -ItemType File
+            $vars.FW_PG_HOST = 'localhost'
+            $vars.FW_PG_ROOT_CERT = "$db/probe.crt"
+        }
         # Don't let postgres inherit a PowerShell output pipe and hold it open after pg_ctl exits.
+        # NeoForge may prefer IPv6 for the same localhost certificate as the IPv4 operator.
+        $listen = if ($Tls) { '127.0.0.1,::1' } else { '127.0.0.1' }
         $ctl = Start-Process -FilePath "$PgBin/pg_ctl.exe" -WindowStyle Hidden -PassThru `
-            -ArgumentList @('-D',"`"$db`"",'-l',"`"$serverDir/postgres.log`"",'-o',"`"-h 127.0.0.1 -p $dbPort`"",'-w','start') `
+            -ArgumentList @('-D',"`"$db`"",'-l',"`"$serverDir/postgres.log`"",'-o',"`"-h $listen -p $dbPort`"",'-w','start') `
             -RedirectStandardOutput "$serverDir/start.log" -RedirectStandardError "$serverDir/start.err"
         if (!$ctl.WaitForExit(75000) -or $ctl.ExitCode) { throw 'Cannot start disposable database' }
     }
     if ($Cluster) {
+        if ($Tls) {
+            Invoke-ClusterOperator (-3)
+            Invoke-ClusterOperator (-2)
+            Copy-Item -LiteralPath "$db/next.crt" -Destination "$db/server.crt" -Force
+            & "$PgBin/pg_ctl.exe" -D $db reload
+            if ($LASTEXITCODE) { throw 'Cannot reload the disposable server certificate' }
+        }
         Invoke-ClusterOperator (-1)
+        if ($Tls) { Test-DatabaseRecovery }
         $vars.FW_PG_USER = 'probe_reader'
         $vars.FW_PG_PASSWORD = $readerPassword
         if ($Handoff) { $vars.FW_PROBE_INVENTORY = $inventoryPassword }
@@ -430,6 +499,18 @@ try {
     if ($Cluster) { Wait-ProbeFiles 'second.pass' }
     foreach ($proc in $procs) { Confirm-ProbeExit $proc }
     Test-ProtectedClientFiles
+    if ($LocalStore) {
+        $serviceLog = Get-Content "$serverDir/Server.log"
+        $fallback = $LocalStore -eq 'Fallback'
+        $backend = if ($fallback) { 'SQLITE_FALLBACK' } else { 'SQLITE' }
+        $adapterCount = if ($Combined) { 2 } else { 1 }
+        if (@($serviceLog -match "Flywheel-AIC asset service started \($backend, $adapterCount adapters\)").Count -ne 1 -or
+                @($serviceLog -match 'PostgreSQL unavailable').Count -ne [int]$fallback -or
+                $serviceLog -match 'unreachable-probe-only' -or !(Test-Path "$serverDir/flywheel-aic/skins.sqlite")) {
+            throw "Unexpected backend or warning for $LocalStore"
+        }
+        Write-Host "LOCAL_LIBRARY_SERVER_PASS backend=$backend clients=2"
+    }
     $java = (Get-Content -Raw "$serverDir/launch.json" | ConvertFrom-Json).java
     $recordings = @("$base/ViewerA/ViewerA.jfr", "$base/ViewerB/ViewerB.jfr")
     if ($LegacyYsmJar) { $recordings += "$base/ViewerA/Rejoin4.jfr" }
@@ -558,11 +639,13 @@ try {
     Select-String -Path $logs `
         -Pattern 'PROTECTED_(SERVER_PASS|PHASE|RELEASE_PASS|TRACK|WALK|GUN_)|SLOT_CHECK|CLUSTER_|HANDOFF_|BURST_SEND|RETRY_PROBE|REUSE_PASS|AVATAR_(ARM|SELECTOR|RELOAD|RELEASE)|MIXED_AVATAR|FWY2_|WORKBENCH_|IRIS_|COMBINED_|SHARED_|SPLIT_|HOT_' | ForEach-Object { $_.Line }
 } finally {
+    if ($offline) { $offline.Dispose() }
     foreach ($proc in $procs) {
         if (!$proc.HasExited -and !$proc.WaitForExit(3000)) { Stop-Process -InputObject $proc -ErrorAction SilentlyContinue }
     }
-    if (!$Burst -and (Test-Path "$db/postmaster.pid")) {
+    if ($pgFixture -and (Test-Path "$db/postmaster.pid")) {
         & "$PgBin/pg_ctl.exe" -D $db -m fast -w stop
         if ($LASTEXITCODE) { throw 'Failed to stop disposable database' }
     }
+    if ($Tls) { Remove-Item -LiteralPath "$db/server.key" -ErrorAction SilentlyContinue }
 }

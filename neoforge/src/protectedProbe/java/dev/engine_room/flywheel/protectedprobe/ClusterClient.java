@@ -17,6 +17,7 @@ import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.Connection;
 import net.minecraft.resources.Identifier;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
@@ -31,6 +32,19 @@ final class ClusterClient {
 	private boolean busy, acknowledged, detached, finished;
 
 	ClusterClient() {
+		// These two windows are unattended. A key held across the reconnect screen must
+		// not walk a player out of the calibrated hand / world view.
+		NeoForge.EVENT_BUS.addListener(ClientTickEvent.Pre.class, event -> {
+			var mc = Minecraft.getInstance();
+			if (mc.player == null) return;
+			var keys = mc.options;
+			keys.keyUp.setDown(false);
+			keys.keyDown.setDown(false);
+			keys.keyLeft.setDown(false);
+			keys.keyRight.setDown(false);
+			keys.keyJump.setDown(false);
+			keys.keyShift.setDown(false);
+		});
 		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, event -> {
 			// Disconnect and ConnectScreen can render nested frames.
 			if (busy || finished) return;
@@ -64,6 +78,7 @@ final class ClusterClient {
 		if (!first) {
 			Receipt.assertEmpty();
 			GunCheck.neverMounted();
+			if (HANDOFF_AVATAR) AvatarCheck.denied();
 		}
 		if (detached) {
 			if (mc.level != null || mc.player != null || mc.getConnection() != null || connection.isConnected())
@@ -123,7 +138,8 @@ final class ClusterClient {
 			if (now - lastLog > TimeUnit.SECONDS.toNanos(5)) {
 				lastLog = now;
 				LogUtils.getLogger().info("CLUSTER_WAIT {} phase={} X={} Y={} {} screen={}", role, phase,
-						report(TARGET), TWO_GUNS ? report(OTHER) : "-", GunCheck.status(), mc.screen);
+						report(TARGET), OTHER != null ? report(OTHER) : "-", GunCheck.status()
+								+ (HANDOFF_AVATAR ? " " + AvatarCheck.status() : ""), mc.screen);
 			}
 			return;
 		}
@@ -132,9 +148,11 @@ final class ClusterClient {
 		if (HANDOFF) {
 			PartCheck.report(role, view());
 			if (moving) GunCheck.transfer.checkpoint(phase, frames);
-			if (SHADERS && first) LogUtils.getLogger().info("HANDOFF_IRIS phase={} installed={} pack={}", phase, mask != 0, read("shaderpack"));
+			if (SHADERS && first) LogUtils.getLogger().info("HANDOFF_IRIS phase={} installed={} pack={}", phase, (mask & 1) != 0, read("shaderpack"));
+			if (HANDOFF_AVATAR) LogUtils.getLogger().info("HANDOFF_AVATAR {} phase={} enabled={} {}", role, phase,
+					(mask & 2) != 0, AvatarCheck.status());
 		}
-		String report = report(TARGET) + (TWO_GUNS ? " " + report(OTHER) : "");
+		String report = report(TARGET) + (OTHER != null ? " " + report(OTHER) : "");
 		LogUtils.getLogger().info("CLUSTER_PHASE {} phase={} port={} mask={} X/Y={} {} {}", role, phase, port(), mask,
 				report, GunCheck.status(), Receipt.codecStats());
 		Files.writeString(DIR.resolve(role + ".receipt" + phase), report);
@@ -149,8 +167,15 @@ final class ClusterClient {
 
 	private boolean drawn(boolean first, int mask) {
 		if (TWO_GUNS) return GunCheck.clusterMatches(first, mask);
-		boolean installed = mask != 0;
+		boolean installed = (mask & 1) != 0;
 		if (!SlotCheck.matches(role, view(), TARGET, installed)) return false;
+		if (HANDOFF_AVATAR) {
+			boolean body = (mask & 2) != 0;
+			HandoffAvatarCheck.healthy();
+			if (!AvatarCheck.remoteMatches(body, false)) return false;
+			HandoffAvatarCheck.check(body);
+			if (body && SHADERS && !AvatarFrame.verify(phase)) return false;
+		}
 		if (first && SHADERS) {
 			if (!GunCheck.handoffShader(view(), installed)) return false;
 			if (!REALMS && phase >= 3 && phase <= 5 && !GunCheck.transfer.matches(phase)) return false;
@@ -165,6 +190,7 @@ final class ClusterClient {
 		else {
 			GunCheck.released();
 			SlotCheck.disconnect();
+			if (HANDOFF_AVATAR) AvatarCheck.disconnected();
 		}
 	}
 
@@ -173,7 +199,7 @@ final class ClusterClient {
 			Receipt.assertEmpty();
 			return true;
 		}
-		return received(TARGET, 1) && (!TWO_GUNS || received(OTHER, 2));
+		return received(TARGET, 1) && (OTHER == null || received(OTHER, 2));
 	}
 
 	private boolean received(Identifier key, int bit) {

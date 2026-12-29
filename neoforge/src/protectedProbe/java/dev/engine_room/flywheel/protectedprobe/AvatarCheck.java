@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 import com.mojang.logging.LogUtils;
 
 import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
+import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
@@ -37,6 +38,8 @@ public final class AvatarCheck {
 	}
 
 	public static void vanilla(int id) {
+		// Count the colour pass separately. Iris can also submit the host for a shadow map.
+		if (Probe.SHADERS && ShadersModHelper.isRenderingShadowPass()) return;
 		if (Probe.SPLIT || Probe.HOT) {
 			int bit = SplitAvatarCheck.vanillaBit(id);
 			if (Probe.HOT && bit == 4 && (vanilla & bit) == 0) HotAvatarCheck.vanillaFrame();
@@ -47,7 +50,7 @@ public final class AvatarCheck {
 			SharedAvatarCheck.vanilla(id);
 			return;
 		}
-		if (Probe.COMBINED) {
+		if (Probe.REMOTE_PAIR) {
 			var mc = Minecraft.getInstance();
 			if (mc.level != null && mc.level.getEntity(id) instanceof Player player
 					&& player != mc.player && peer().equals(player.getUUID())) vanilla++;
@@ -59,18 +62,21 @@ public final class AvatarCheck {
 	}
 
 	public static void beginDraw() {
-		if (!Probe.AVATAR && !Probe.COMBINED) return;
+		if (!Probe.AVATAR && !Probe.REMOTE_PAIR) return;
+		if (Probe.HANDOFF_AVATAR && Probe.SHADERS) AvatarFrame.begin();
 		query = glGenQueries();
 		glBeginQuery(GL_SAMPLES_PASSED, query);
 	}
 
 	public static void endDraw(boolean success, Object mesh, ByteBuffer bones, Object inputs, int gpuPalette) {
-		if (!Probe.AVATAR && !Probe.COMBINED) return;
+		if (!Probe.AVATAR && !Probe.REMOTE_PAIR) return;
 		try {
 			glEndQuery(GL_SAMPLES_PASSED);
 			if (success) {
 				int passed = glGetQueryObjecti(query, GL_QUERY_RESULT);
 				if (Probe.SELECTOR) SelectorCheck.drawn(mesh, bones, inputs, gpuPalette, passed);
+				if (Probe.HANDOFF_AVATAR) HandoffAvatarCheck.drawn(mesh, bones, gpuPalette);
+				if (Probe.HANDOFF_AVATAR && Probe.SHADERS) AvatarFrame.end();
 				if (Probe.SHARED) SharedAvatarCheck.drawn(mesh, bones, gpuPalette, passed);
 				if (Probe.SPLIT || Probe.HOT) SplitAvatarCheck.drawn(mesh, bones, inputs, gpuPalette);
 				samples += passed;
@@ -140,15 +146,19 @@ public final class AvatarCheck {
 	}
 
 	static boolean remoteMatches(boolean first, int phase) {
+		return remoteMatches(first && Combined.BODY.active(phase), phase == Combined.AWAY);
+	}
+
+	static boolean remoteMatches(boolean active, boolean away) {
 		if (!ModList.get().isLoaded("ysm") || !ModList.get().isLoaded("tacz"))
 			throw new AssertionError("Expected both YSM and TaCZ");
 		checkLocal();
-		if (!first || !Combined.BODY.active(phase)) {
+		if (!active) {
 			// Losing tracking can hide the old entry before its next render-thread prune.
 			if ((boolean) remote("remoteModelActive") || (boolean) remote("remoteBodyDrawn") || revision != closedRevision)
 				return false;
 			released();
-			return draws == 0 && (phase == Combined.AWAY ? vanilla == 0 : vanilla > 0);
+			return draws == 0 && (away ? vanilla == 0 : vanilla > 0);
 		}
 		if (!(boolean) remote("remoteModelActive") || !(boolean) remote("remoteBodyDrawn")
 				|| (long) remote("remoteRevision") != Receipt.avatarRevision() || vanilla != 0 || draws != 1 || samples <= 0)
@@ -265,11 +275,12 @@ public final class AvatarCheck {
 
 	public static void closed(Object model) {
 		if (Probe.SELECTOR) SelectorCheck.closed(model);
+		if (Probe.HANDOFF_AVATAR) HandoffAvatarCheck.closed(model);
 		if (Probe.SHARED) {
 			SharedAvatarCheck.closed(model);
 			return;
 		}
-		if (!Probe.AVATAR && !Probe.COMBINED) return;
+		if (!Probe.AVATAR && !Probe.REMOTE_PAIR) return;
 		if (Probe.SPLIT || Probe.HOT) SplitAvatarCheck.closed(model);
 		int id = (int) field(model, "texture");
 		boolean alive = glIsTexture(id);
@@ -287,11 +298,18 @@ public final class AvatarCheck {
 		}
 	}
 
+	static void disconnected() {
+		released();
+		HandoffAvatarCheck.check(false);
+		// A new server connection starts its own revision sequence.
+		revision = closedRevision = 0;
+	}
+
 	static void released() {
 		if (Probe.SELECTOR) SelectorCheck.released();
 		if (closeFailure != null) throw new AssertionError(closeFailure);
 		if (revision != closedRevision) throw new AssertionError("Missing ModelPack.close for revision " + revision);
-		if (Probe.COMBINED && (remote("remoteModel") != null || (long) remote("remoteRevision") != 0
+		if (Probe.REMOTE_PAIR && (remote("remoteModel") != null || (long) remote("remoteRevision") != 0
 				|| (boolean) remote("remoteModelActive") || (boolean) remote("remoteBodyDrawn")))
 			throw new AssertionError("Remote YSM state survived release");
 		if (avatar() != null || (boolean) state("sessionModelActive") || (long) state("sessionRevision") != 0
@@ -310,7 +328,7 @@ public final class AvatarCheck {
 
 	static String status() {
 		var current = Probe.SPLIT || Probe.HOT ? remote("remoteRevision", SplitViews.C_ID)
-				: Probe.COMBINED ? remote("remoteRevision") : state("sessionRevision");
+				: Probe.REMOTE_PAIR ? remote("remoteRevision") : state("sessionRevision");
 		return "Avatar[revision=" + current + ",closed=" + closedRevision + ",vanilla=" + vanilla + ",draws=" + draws
 				+ ",samples=" + samples + ",buffers=" + buffers.size() + "]";
 	}

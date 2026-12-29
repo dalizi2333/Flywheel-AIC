@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Optional test-only YSM target. No readback of pixels, model bytes or texture data. */
+/** Optional test-only YSM target. The shader handoff test also compares main-target pixels. */
 @Pseudo
 @Mixin(targets = "com.elfmcys.ysm.client.render.gpu.PlayerModels", remap = false)
 abstract class AvatarSamplesMixin {

@@ -75,11 +75,13 @@ final class GunTransfer {
 	}
 
 	private static void face(ServerPlayer a, ServerPlayer b, double x, double y, double z, float pitch) {
-		a.connection.teleport(x, y, z, 0, pitch);
+		// Leave B to the left of A's first-person scope so that both are in the same frame.
+		int yaw = Probe.HANDOFF_AVATAR ? 28 : 0;
+		a.connection.teleport(x, y, z, yaw, pitch);
 		b.connection.teleport(x, y, z + 6, 180, pitch);
 		if (Probe.OBSERVERS) {
-			a.setYHeadRot(0);
-			a.setYBodyRot(0);
+			a.setYHeadRot(yaw);
+			a.setYBodyRot(yaw);
 			b.setYHeadRot(180);
 			b.setYBodyRot(180);
 		}

@@ -64,6 +64,10 @@ final class ClusterServer {
 	// satisfy a phase, but even there B must have a real binding and get no digest or body.
 	static synchronized void resolved(Map<SkinRegistry.Target, SkinRegistry.Resolved> rows) {
 		completed++;
+		if (HANDOFF_AVATAR) {
+			CombinedLookup.resolved(rows);
+			return;
+		}
 		int mask = 0;
 		for (var entry : rows.entrySet()) {
 			var key = entry.getKey();
@@ -200,7 +204,7 @@ final class ClusterServer {
 			if (invalid || completed != drained) throw new AssertionError("Lookup after server drained");
 		}
 		check(step, TARGET, 1, sizes[0]);
-		if (TWO_GUNS) check(step, OTHER, 2, sizes[1]);
+		if (OTHER != null) check(step, OTHER, 2, sizes[1]);
 		LogUtils.getLogger().info("PROTECTED_CLUSTER_IDLE {} noLookups=true noPackets=true", name);
 	}
 
@@ -208,6 +212,7 @@ final class ClusterServer {
 		phase = step;
 		synchronized (ClusterServer.class) {
 			baseline = pages;
+			if (HANDOFF_AVATAR) CombinedLookup.reset();
 		}
 		mark("phase" + phase);
 	}
@@ -215,12 +220,13 @@ final class ClusterServer {
 	private void audit(int step) throws Exception {
 		if (REALMS) ClusterFixture.verifyRealms(step);
 		synchronized (ClusterServer.class) {
-			if (invalid || pages <= baseline || lastMask != MASK[step])
+			if (HANDOFF_AVATAR) CombinedLookup.verify(step, (MASK[step] & 1) != 0, (MASK[step] & 2) != 0, false);
+			else if (invalid || pages <= baseline || lastMask != MASK[step])
 				throw new AssertionError("Expected all bindings and A mask " + MASK[step] + " at " + step
 						+ ", got mask " + lastMask + ", full pages=" + (pages - baseline) + ", invalid=" + invalid);
 		}
 		check(step, TARGET, 1, sizes[0]);
-		if (TWO_GUNS) check(step, OTHER, 2, sizes[1]);
+		if (OTHER != null) check(step, OTHER, 2, sizes[1]);
 		Receipt.assertNotSent(B);
 		if (HANDOFF) {
 			if (Receipt.sentReferences(A) != 0) throw new AssertionError("Unexpected cross-server reference");

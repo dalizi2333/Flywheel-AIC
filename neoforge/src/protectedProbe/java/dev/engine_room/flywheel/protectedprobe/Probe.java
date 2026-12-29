@@ -39,6 +39,8 @@ final class Probe {
 	static final boolean OBSERVERS = TRANSFER && has("observers");
 	static final boolean CLUSTER = OBSERVERS && has("cluster");
 	static final boolean HANDOFF = CLUSTER && has("handoff");
+	static final boolean HANDOFF_AVATAR = HANDOFF && has("handoff-avatar");
+	static final boolean REMOTE_PAIR = COMBINED || HANDOFF_AVATAR;
 	static final boolean TWO_GUNS = CLUSTER && !HANDOFF;
 	static final boolean REALMS = CLUSTER && has("realms");
 	static final boolean RETRY = has("retry");
@@ -51,12 +53,12 @@ final class Probe {
 	static final boolean TRACKING = OBSERVERS && has("tracking");
 	static final UUID ITEM = TRANSFER ? UUID.fromString(read("instance")) : null;
 	static final UUID SECOND = TWO_GUNS ? UUID.fromString(read("other")) : null;
-	static final Identifier OTHER = TWO_GUNS ? ItemSkinInstance.key(SECOND) : null;
-	static final String HASH_X = CLUSTER || MANY || COMBINED || THREE || MIXED || MIXED_ITEM ? read("hash-x") : "";
-	static final String HASH_Y = TWO_GUNS || COMBINED || SPLIT || HOT ? read("hash-y") : "";
-	static final int[] MASK = ClusterOperator.grants(HANDOFF, REALMS);
 	static final Identifier TARGET = AVATAR ? Identifier.parse("ysm:active") :
 			TRANSFER ? ItemSkinInstance.key(ITEM) : Identifier.parse("fwprobe:gear");
+	static final Identifier OTHER = TWO_GUNS ? ItemSkinInstance.key(SECOND) : HANDOFF_AVATAR ? Combined.BODY.key() : null;
+	static final String HASH_X = CLUSTER || MANY || COMBINED || THREE || MIXED || MIXED_ITEM ? read("hash-x") : "";
+	static final String HASH_Y = TWO_GUNS || REMOTE_PAIR || SPLIT || HOT ? read("hash-y") : "";
+	static final int[] MASK = ClusterOperator.grants(HANDOFF, REALMS, HANDOFF_AVATAR);
 	static final int REVOKED_LOGIN = 3, GRANTED_LOGIN = 5;
 	static final int AWAY = 10, RETURN = 11, REJOIN = 12;
 	static final int LAST = HOT ? HotSwap.END : SPLIT ? SplitViews.END : SHARED ? SharedAvatars.END : COMBINED ? Combined.RETURN : MIXED ? 4 : AVATAR ? 3 : REUSE ? 8 : BURST ? 5 : CLUSTER ? MASK.length - 1 : TRACKING ? REJOIN : OBSERVERS ? 9 : TRANSFER ? 5 : 6;
@@ -95,7 +97,7 @@ final class Probe {
 		if (SHARED && SharedAvatars.KEYS.contains(key)) return HASH_X;
 		if (TARGET.equals(key) || MANY && KEYS.contains(key)) return HASH_X;
 		if (TWO_GUNS && OTHER.equals(key)) return HASH_Y;
-		if (COMBINED && Combined.BODY.key().equals(key)) return HASH_Y;
+		if (REMOTE_PAIR && Combined.BODY.key().equals(key)) return HASH_Y;
 		throw new IllegalArgumentException("Unexpected target " + key);
 	}
 

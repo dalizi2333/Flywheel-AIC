@@ -96,7 +96,7 @@ public final class Receipt {
 		Counts add(CustomPacketPayload payload, String role) {
 			if (payload instanceof SkinRemoteAvatarUpdate remote) {
 				return new Counts(models + 1, references, clears, bytes + remote.asset().encodedSize(),
-						remote.asset().digest(), valid && (Probe.COMBINED || Probe.THREE) && remote.asset().isAvatar()
+						remote.asset().digest(), valid && (Probe.REMOTE_PAIR || Probe.THREE) && remote.asset().isAvatar()
 								&& expected(remote.adapter().toString(), remote.target())
 								&& (Probe.HOT ? validHot(role, remote.asset().digest())
 										: (Probe.SPLIT ? SplitViews.digest(role) : Probe.hash(remote.target())).equals(remote.asset().digest())));
@@ -138,7 +138,7 @@ public final class Receipt {
 			if (Probe.SPLIT || Probe.HOT) return adapter.equals("ysm:avatar") && SplitViews.TARGET.equals(target);
 			if (Probe.SHARED) return adapter.equals("ysm:avatar") && SharedAvatars.KEYS.contains(target);
 			if (Probe.AVATAR) return adapter.equals("ysm:avatar") && Probe.TARGET.equals(target);
-			if (Probe.COMBINED && adapter.equals("ysm:avatar")) return Combined.BODY.key().equals(target);
+			if (Probe.REMOTE_PAIR && adapter.equals("ysm:avatar")) return Combined.BODY.key().equals(target);
 			if (Probe.MANY) return adapter.equals("tacz:display") && Probe.KEYS.contains(target);
 			return adapter.equals("tacz:display") && (target.equals(Probe.TARGET) || Probe.TWO_GUNS && target.equals(Probe.OTHER));
 		}

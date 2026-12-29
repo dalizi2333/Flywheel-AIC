@@ -48,7 +48,7 @@ public final class SelectorCheck {
 		throw new AssertionError("Missing FWY2 fixture joint");
 	}
 
-	private static void sampler(int program, int unit, String uniform, int expected) {
+	static void sampler(int program, int unit, String uniform, int expected) {
 		int location = glGetUniformLocation(program, uniform);
 		check(location >= 0 && glGetUniformi(program, location) == unit, "Incorrect material sampler");
 		glActiveTexture(GL_TEXTURE0 + unit);
@@ -60,6 +60,10 @@ public final class SelectorCheck {
 
 	/** Called after the program has installed the uniforms and before the geometry is drawn. */
 	public static void bound(Object inputs) {
+		if (Probe.HANDOFF_AVATAR) {
+			HandoffAvatarCheck.bound(inputs);
+			return;
+		}
 		if (!enabled() || failure != null) return;
 		int active = glGetInteger(GL_ACTIVE_TEXTURE);
 		try {

@@ -30,7 +30,7 @@ pwsh -NoProfile -File neoforge/src/verification/handoff/run.ps1
 
 - 源端使用一把原版弓，写入耐久损耗、宿主字段和实例标记，检查添加标记没有改变其他组件。通过 `ItemStack.CODEC` 及 `NbtIo` 写出 `item.nbt`。
 - 目的端只从该 NBT 恢复新物品对象。检查实例 UUID、`flywheel:instance/<UUID>`、宿主字段及损耗保持一致。错误的适配器、内容 ID、数量、无效 UUID 和缺失标记均不能解析出目标。
-- 两端分别调用生产 `SkinRegistry.resolveTargets`。测试用 JDBC 记录器捕获 `PostgresSkinStore` 在 `executeQuery` 前绑定的参数，核对观察者、目标、空的旧摘要、绑定服组、适配器和授权服组。两行 `ITEM_HANDOFF_PASS` 应显示不同的 `realm` 和 `viewer`，相同的 `target`。
+- 两端分别调用生产 `SkinRegistry.resolveTargets`。测试用 JDBC 记录器捕获 `JdbcSkinStore` 在 `executeQuery` 前绑定的参数，核对观察者、目标、空的旧摘要、绑定服组、适配器和授权服组。两行 `ITEM_HANDOFF_PASS` 应显示不同的 `realm` 和 `viewer`，相同的 `target`。
 
 默认模式在执行 SQL 前停止，不模拟授权结果。它覆盖单件物品持久化和查询参数。[双标记枪对照](flywheel-aic-postgres.md#跨服重连与两把枪同时授权)分别在两个世界创建同 UUID 的物品。
 
@@ -83,6 +83,33 @@ pwsh -NoProfile -File neoforge/src/verification/handoff/run.ps1 -PgBin build/pgt
 
 给 A 开启 Complementary Unbound r5.8.1 后，八个阶段均确认 Iris 正在使用选定光影包。第一人称、掉落和第三人称都读到了 FWS2 法线与材质采样器。共享服组的二服交接区间连续监测 680 帧，原枪回退、空白和额外模型下发均为零。交接动画期间有 7 帧在多个位置提交枪身，统计覆盖从 A 持枪稳定可见到 B 拾取稳定可见的区间，切服加载画面不在其中。
 
+### 同时验证 YSM 角色
+
+给 `-Handoff` 同时传入 `-YsmJar` 和 `-AvatarAsset`，客户端加载 TaCZ 与 YSM，游戏服再开启 `FW_PLAYER_AVATARS` 和 `FW_AVATAR_OBSERVERS`。管理进程用 B 的玩家 UUID 为 A 绑定角色外观，也给 B 建立观察 A 的绑定，但只给 A 授权。两个玩家自己的 `ysm:active` 均为空。切服后重新查询每个观察者的绑定，YSM 数据不进入库存交接表。
+
+| 阶段 | A 对枪的授权 | A 看到的 B | 要检查的变化 |
+| --- | --- | --- | --- |
+| 0 → 1 → 2 | 有 → 无 → 有 | 始终是 Mare-io | 只切换枪皮，角色的 GPU 资源不变 |
+| 3 | 同组有，异组无 | 同组 Mare-io，异组原角色 | 进入新服后从零建立会话 |
+| 4 | 有 | 原角色 | 同组只撤角色，异组只授予地面枪 |
+| 5 | 有 | Mare-io | B 拾取时授予角色，枪不重发 |
+| 6 → 7 | 有 → 无 | 始终是 Mare-io | 返回一服后独立撤销 B 手里的枪皮 |
+
+[角色绘制检查](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/HandoffAvatarCheck.java)核对 B 的模型、独立姿态、已绑定的 128×64 底色、法线及材质纹理。授权时必须有角色样本通过深度测试，原版人物不能同时绘制。撤权或断线后检查网格、姿态和贴图已关闭。只有完整释放旧会话后，才允许新服务器从较小的版本号开始。
+
+### 光影、角色和授权交接
+
+开启 Iris 时，旧版 YSM 会拒绝上传会话角色。配套的 [YSM 版本](https://github.com/dalizi2333/YesSteveModel/commit/ee7d43eab92f531edf3171e17504ab78043ac03c)在光影合成后、清除世界深度前绘制角色。模型仍走 YSM 的材质光照，不参与光影包的投影、景深和实体着色。第一人称手臂及阴影阶段保留宿主路径。TaCZ 独立枪身则接入光影包的手部或实体程序。
+
+两轮使用共享服组、三件附件、FWS2 马娘枪和 FWY2 角色。仅 A 安装光影。A 在二服持枪、丢地、看 B 拾取期间逐帧检查可见样本。另在角色授权有效的七个阶段各抽一帧，用[主目标回读](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/AvatarFrame.java)比较角色绘制前后及最终画面 RGB。测试时调整了相机方向，让第一人称武器与 B 分开，避免近处武器挡住角色。下表统计功能探针开启时的样本，不能据此比较帧率。
+
+| 光影包 | 持枪至拾取 | 空白 / 原枪回退 / 漏绘 | 同帧多位置绘制 | 每次抽查角色改变的像素 | 最终保留 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Complementary Unbound r5.8.1 | 748 帧 | 0 / 0 / 0 | 8 帧 | 3,556 至 4,895 | 7 次均全部保留 |
+| Photon v1.4 | 777 帧 | 0 / 0 / 0 | 8 帧 | 3,953 至 5,039 | 7 次均全部保留 |
+
+每轮 A 收到四份枪身和四份角色，共 677,944 字节。B 收到零字节。共核对八次双端回执、22 次[客户端本地库](asset-database.md)摘要、24 次客户端目录和两份 JFR。没有发现测试资产写入客户端文件。两台只读游戏服均使用 TLS 1.3 连接临时 PostgreSQL，错误根证书与错误主机名分别被拒绝。另用独立服组复测，A 收到四份枪身、三份角色，共 573,492 字节，B 仍为零。
+
 ### 复测双服交接
 
 按[专服运行环境](flywheel-aic-postgres.md#如何复测)准备 TaCZ 和本机 PostgreSQL，替换示例路径。每条测试命令独立创建世界、客户端和临时库。
@@ -103,6 +130,20 @@ $gun = @{
 ```
 
 最后一条命令可选，参照 [S3 光影配置](s3-acceptance.md)准备测试目录。仅 A 安装 Iris。客户端从首次登录前就开启光影，持续到最终退出。
+
+联合测试另需构建 [YSM 26.1.2](https://github.com/dalizi2333/YesSteveModel/commit/ee7d43eab92f531edf3171e17504ab78043ac03c)，按 [FWY2 打包方法](flywheel-aic-postgres.md#选择-fwy2-材质和动作)准备有权使用的 128×64 角色样本，示例路径需换成本机路径。
+
+```powershell
+$body = @{
+    YsmJar = '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar'
+    AvatarAsset = './build/fixture/advanced.fwavatar'
+}
+& $test @gun @body -Handoff -Realms -Tls
+& $test @gun @body -Handoff -Tls -IrisFixture build/photon -RequirePbrSamplers
+& $test @gun @body -Handoff -Tls -IrisFixture build/complementary -RequirePbrSamplers
+```
+
+`-Tls` 只操作本次回环测试库。临时 CA 不安装到系统，子进程使用独立的根证书文件。先核对 `DATABASE_RECOVERY_PASS` 与 `CLUSTER_TLS_PASS`，再核对两服的传输结果。
 
 [脚本](../neoforge/src/verification/protected/cluster.ps1)交叉核对两服的发放序号、交接记录、持有者、最终玩家存档和两端逐阶段回执。以脚本正常退出并打印 `HANDOFF_PASS` 为准。
 

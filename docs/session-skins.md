@@ -80,7 +80,7 @@ TaCZ 用 [SkinTextures.installItem](../neoforge/src/api/java/dev/engine_room/fly
 
 ## 共享 PostgreSQL 资产库
 
-[Flywheel-AIC 随服资产服务](flywheel-aic-postgres.md)通过 `FW_PG_HOST` 启用。Java 后台线程直接向 PostgreSQL 请求元数据和模型，不需要额外服务。按服组和主体维护绑定及授权，连接内下发序号独立于持久版本。
+[Flywheel-AIC 随服资产服务](asset-database.md)默认从本地 SQLite 读取授权。专服也能连接 [PostgreSQL](flywheel-aic-postgres.md)。两种后端都在 Java 后台线程按服组和观察者查询绑定与授权，连接内下发序号独立于持久版本。
 
 ## 模组决定逐实体外观
 
