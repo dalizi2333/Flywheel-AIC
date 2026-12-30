@@ -1,14 +1,21 @@
-import java.nio.file.*;
-import org.graalvm.polyglot.*;
+import java.nio.charset.StandardCharsets;
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.HostAccess;
+import org.graalvm.polyglot.Source;
 class Probe {
+ private static String read(String file) throws java.io.IOException {
+  try (var stream = Probe.class.getResourceAsStream("/dev/flywheelui/vendor/" + file)) {
+   return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+  }
+ }
  public static void main(String[] args) throws Exception {
   try(var c = Context.newBuilder("js").allowHostAccess(HostAccess.NONE).allowHostClassLookup(x->false).build()) {
     c.getBindings("js").putMember("atob",(org.graalvm.polyglot.proxy.ProxyExecutable) a->new String(java.util.Base64.getDecoder().decode(a[0].asString()),java.nio.charset.StandardCharsets.ISO_8859_1));
-    c.eval(Source.newBuilder("js", Files.readString(Path.of("package/worker.js")) + """
+    c.eval(Source.newBuilder("js", read("linkedom/worker.js") + """
       const env = parseHTML('<html><head></head><body><div id="app"></div></body></html>');
       Object.assign(globalThis,{window:env.window, document:env.document, Node, Element, SVGElement, HTMLElement, Event:env.window.Event, MutationObserver:env.window.MutationObserver});
     ""","dom.mjs").mimeType("application/javascript+module").build());
-    c.eval("js",Files.readString(Path.of("package/dist/vue.runtime.global.prod.js")));
+    c.eval("js",read("vue/vue.runtime.global.prod.js"));
     c.eval("js","""
       const { h,ref,createApp }=Vue, items=ref([1,2,3]);
       const app=createApp({render(){return h('section',{},[

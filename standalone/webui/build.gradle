@@ -3,66 +3,62 @@ group = 'dev.flywheelui'
 version = '0.1.0-SNAPSHOT'
 repositories { mavenCentral() }
 java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
 
 sourceSets {
+    gl {
+        compileClasspath += main.output
+        runtimeClasspath += main.output
+    }
+    web {
+        compileClasspath += main.output + gl.output
+        runtimeClasspath += main.output + gl.output
+    }
     probe {
-        compileClasspath += sourceSets.main.output
-        runtimeClasspath += sourceSets.main.output
+        compileClasspath += web.compileClasspath + web.output
+        runtimeClasspath += web.runtimeClasspath
+    }
+    layoutProbe {
+        java.srcDir 'layout/src/main/java'
     }
 }
+apply from: 'webui-runtime.gradle'
 dependencies {
-    def graal = '25.3.4.1'
-    probeImplementation "org.graalvm.polyglot:polyglot:$graal"
-    probeRuntimeOnly "org.graalvm.polyglot:js-community:$graal"
-    probeRuntimeOnly "org.graalvm.polyglot:wasm-community:$graal"
-    for (module in ['lwjgl','lwjgl-glfw','lwjgl-opengl']) {
+    for (module in ['lwjgl', 'lwjgl-opengl']) {
+        glCompileOnly "org.lwjgl:$module:3.3.6"
+        webCompileOnly "org.lwjgl:$module:3.3.6"
+    }
+    for (module in ['lwjgl', 'lwjgl-glfw', 'lwjgl-opengl']) {
         probeImplementation "org.lwjgl:$module:3.3.6"
         probeRuntimeOnly "org.lwjgl:$module:3.3.6:natives-windows"
     }
+    probeRuntimeOnly 'org.graalvm.polyglot:wasm-community:25.3.4.1'
+    layoutProbeImplementation 'org.graalvm.polyglot:polyglot:25.3.4.1'
+    layoutProbeRuntimeOnly 'org.graalvm.polyglot:js-community:25.3.4.1'
+    layoutProbeRuntimeOnly 'org.graalvm.polyglot:wasm-community:25.3.4.1'
 }
-['polyglotProbe':'PolyglotProbe','glProbe':'GlProbe'].each { taskName, entry ->
+
+def runtimeJar = tasks.register('runtimeJar', Jar) {
+    archiveClassifier = 'runtime'
+    from sourceSets.main.output, sourceSets.gl.output, sourceSets.web.output
+}
+assemble.dependsOn runtimeJar
+tasks.register('runtimeBundle', Sync) {
+    from runtimeJar, configurations.webRuntimeClasspath
+    into layout.buildDirectory.dir('runtime')
+}
+
+[polyglotProbe:'PolyglotProbe', glProbe:'GlProbe', renderProbe:'RenderProbe', vueProbe:'Probe',
+ pageProbe:'PageProbe', desktopDemo:'DesktopDemo', layoutProbe:'dev.flywheelui.layout.LayoutProbe'].each { taskName, entry ->
     tasks.register(taskName, JavaExec) {
-        dependsOn probeClasses
-        classpath = sourceSets.probe.runtimeClasspath
+        classpath = taskName == 'layoutProbe' ? sourceSets.layoutProbe.runtimeClasspath : sourceSets.probe.runtimeClasspath
         mainClass = entry
-        jvmArgs '--enable-native-access=ALL-UNNAMED'
-        timeout = Duration.ofSeconds(45)
+        jvmArgs '--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8'
+        if (taskName == 'layoutProbe') workingDir file('layout')
+        if (taskName != 'desktopDemo') timeout = Duration.ofSeconds(120)
     }
 }
-interface ProbeServices {
-    @javax.inject.Inject org.gradle.api.file.ArchiveOperations getArchives()
-    @javax.inject.Inject org.gradle.api.file.FileSystemOperations getFiles()
-}
-def probeServices = objects.newInstance(ProbeServices)
-tasks.register('vueProbe', JavaExec) {
-    dependsOn probeClasses
-    classpath = sourceSets.probe.runtimeClasspath
-    mainClass = 'Probe'
-    def dir = layout.buildDirectory.dir('vue-probe').get().asFile
-    workingDir dir
-    doFirst {
-        dir.mkdirs()
-        def packages = [
-            ['linkedom','0.18.15','package/worker.js','8497b257d8d2960b38639345452c1f91ae191b236d075441941e900a93ca3c3a'],
-            ['vue','3.5.48','package/dist/vue.runtime.global.prod.js','2c712a9044916d182c210200db6d548ba487c602f6ebb186ef8bc2111aaf85a0']
-        ]
-        packages.each { name, ver, path, hash ->
-            def archive = new File(dir, "$name-${ver}.tgz")
-            if (!archive.exists()) {
-                new URI("https://registry.npmjs.org/$name/-/$name-${ver}.tgz").toURL().withInputStream { input ->
-                    archive.bytes = input.bytes
-                }
-            }
-            assert java.security.MessageDigest.getInstance('SHA-256').digest(archive.bytes).encodeHex().toString() == hash
-            probeServices.files.copy {
-                from probeServices.archives.tarTree(probeServices.archives.gzip(archive))
-                include path
-                into dir
-            }
-        }
-    }
-}
-
-
-
 check.dependsOn vueProbe, polyglotProbe
