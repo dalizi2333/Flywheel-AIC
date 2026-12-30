@@ -1,0 +1,8 @@
+modLoader = "javafml"
+loaderVersion = "[0,)"
+license = "${mod_license}"
+
+[[mods]]
+modId = "${flywheel_id}_webui"
+version = "1.0.0"
+displayName = "${flywheel_name} Web UI Test Client"

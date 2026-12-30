@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     idea
     java
@@ -18,6 +20,9 @@ val stubs = sourceSets.create("stubs")
 val main = sourceSets.getByName("main")
 val testMod = sourceSets.create("testMod")
 val testModelMod = sourceSets.create("testModelMod")
+// Keep the experimental client and its GraalJS runtime outside the shipped mod and normal runs.
+val webUi = if (providers.gradleProperty("flywheelWebUi").isPresent) sourceSets.create("webUi") else null
+val webUiDir = rootProject.file("standalone/webui")
 
 // Classpath-only source set used by runs that should load Sodium/Iris at runtime.
 // It has no sources of its own; it only carries the extra runtime dependencies.
@@ -42,6 +47,11 @@ configurations {
 
     named("compatMainRuntimeClasspath") {
         extendsFrom(configurations.named("runtimeClasspath").get())
+    }
+    webUi?.let { ui ->
+        named(ui.compileClasspathConfigurationName) {
+            extendsFrom(configurations.named("compileClasspath").get())
+        }
     }
 }
 
@@ -142,6 +152,11 @@ neoForge {
         create("flywheel_testmodelmod") {
             sourceSet(testModelMod)
         }
+        webUi?.let { ui ->
+            create("flywheel_webui") {
+                sourceSet(ui)
+            }
+        }
     }
 
     runs {
@@ -165,12 +180,64 @@ neoForge {
             // CI run 1: audits mixin injection without any other mods loaded.
             client()
             gameDirectory.set(layout.projectDirectory.dir("run-test"))
+            if (webUi != null) loadedMods.set(mods.filter { it.name != "flywheel_webui" }.toSet())
         }
         create("testCompat") {
             // CI run 2: audits mixin injection with Sodium/Iris loaded.
             client()
             gameDirectory.set(layout.projectDirectory.dir("run-test-compat"))
             sourceSet.set(compatMain)
+            if (webUi != null) loadedMods.set(mods.filter { it.name != "flywheel_webui" }.toSet())
+        }
+        if (webUi != null) {
+            val bundle = tasks.register<GradleBuild>("prepareWebUiRuntime") {
+                dir = webUiDir
+                tasks = listOf("runtimeBundle")
+            }
+            for (run in listOf("webUi", "webUiTest", "webUiTestCompat")) {
+                val verify = run != "webUi"
+                val compat = run == "webUiTestCompat"
+                val report = layout.buildDirectory.file("reports/webui/$run.txt").get().asFile
+                create(run) {
+                    client()
+                    gameDirectory.set(layout.projectDirectory.dir("run/$run"))
+                    loadedMods.set(setOf(mods.getByName("flywheel"), mods.getByName("flywheel_webui")))
+                    if (compat) sourceSet.set(compatMain)
+                    programArguments.addAll("--width", "1120", "--height", "700")
+                    systemProperty("flywheel.webui.bundle", webUiDir.resolve("build/runtime").absolutePath)
+                    if (verify) {
+                        systemProperty("flywheel.webui.report", report.absolutePath)
+                        systemProperty("flywheel.webui.compat", compat.toString())
+                    } else {
+                        providers.gradleProperty("flywheelWebUiPage").orNull?.let { path ->
+                            systemProperty("flywheel.webui.page", path)
+                        }
+                    }
+                    taskBefore(bundle)
+                }
+                if (verify) {
+                    tasks.matching { it.name == "run" + run.replaceFirstChar(Char::uppercase) }.configureEach {
+                        timeout.set(Duration.ofMinutes(4))
+                        doFirst { check(!report.exists() || report.delete()) { "Could not clear $report" } }
+                        doLast {
+                            check(report.isFile && report.readText().startsWith("PASS ")) {
+                                "Web UI client exited before completing the framebuffer and input checks"
+                            }
+                        }
+                    }
+                } else {
+                    providers.gradleProperty("flywheelWebUiPage").orNull?.let { path ->
+                        tasks.matching { it.name == "runWebUi" }.configureEach {
+                            doFirst {
+                                val page = File(path)
+                                require(page.isAbsolute && page.isFile && page.canRead()) {
+                                    "-PflywheelWebUiPage must name a readable absolute HTML path"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
