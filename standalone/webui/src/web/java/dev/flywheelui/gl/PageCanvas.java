@@ -13,7 +13,7 @@ import org.lwjgl.system.MemoryUtil;
 import dev.flywheelui.api.UiFrame;
 
 /** Atlas of shaped text masks and premultiplied inline vector images. All UI layers retain their DOM paint order. */
-public final class PageCanvas implements AutoCloseable {
+public final class PageCanvas implements PageTarget, AutoCloseable {
 	public static final int SIZE = 2048;
 	private final GlUiRenderer renderer = new GlUiRenderer(true);
 	private final ArrayList<UiFrame.Box> boxes = new ArrayList<>();
@@ -58,6 +58,7 @@ public final class PageCanvas implements AutoCloseable {
 		}
 	}
 
+	@Override
 	public void box(UiFrame.Box box, Clip clip) {
 		append(box, clip, -1, -1);
 	}
@@ -68,15 +69,8 @@ public final class PageCanvas implements AutoCloseable {
 	}
 
 	/** The cache key includes raster scale and all properties affecting mask geometry, excluding tint. */
-	public void mask(Object key, int x, int y, int w, int h, int argb, Clip clip, Supplier<byte[]> raster) {
-		tile(key, x, y, w, h, argb, clip, raster, false);
-	}
-
-	public void image(Object key, int x, int y, int w, int h, int tint, Clip clip, Supplier<byte[]> raster) {
-		tile(key, x, y, w, h, tint, clip, raster, true);
-	}
-
-	private void tile(Object key, int x, int y, int w, int h, int argb, Clip clip, Supplier<byte[]> raster, boolean rgba) {
+	@Override
+	public void tile(Object key, int x, int y, int w, int h, int argb, Clip clip, Supplier<byte[]> raster, boolean rgba) {
 		if (w < 1 || h < 1 || w > SIZE || h > SIZE) throw new IllegalArgumentException("Oversized atlas tile");
 		Slot slot = cache.get(key);
 		if (slot == null) {

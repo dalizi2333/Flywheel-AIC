@@ -43,6 +43,7 @@ public final class PageProbe {
 			}
 			AsyncPageProbe.verify();
 			try (var page = new WebPage(DOCUMENT)) {
+				page.prepare(960, 540, 1);
 				draw(page, "events", 1);
 				check(ImageIO.read(REPORT.resolve("events.png").toFile()).getRGB(270, 30) == 0xfffc005e, "SVG color");
 				page.lighting("{\"color\":\"#22aa99\"}");
@@ -83,6 +84,25 @@ public final class PageProbe {
 				page.present("{\"flood\":true}");
 				for (int i = 0; i < 32; i++) check(("q" + i).equals(page.pollAction()), "action FIFO");
 				check(page.pollAction() == null, "unbounded actions");
+			}
+			// The first image fills one RGBA atlas. The second must reuse the
+			// storage only after the first draw, even with CPU preparation enabled.
+			try (var page = new WebPage("""
+					<html><body>
+					<svg width="2048" height="2048" viewBox="0 0 2048 2048" style="position:absolute;left:0;top:0">
+					    <rect width="2048" height="2048" fill="#439bc0"/>
+					</svg>
+					<svg width="32" height="32" viewBox="0 0 32 32" style="position:absolute;left:0;top:0">
+					    <rect width="32" height="32" fill="#fed413"/>
+					</svg>
+					</body></html>
+					""")) {
+				page.prepare(960, 540, 1);
+				check(draw(page, "atlas-overflow", 1) == 0xff439bc0, "reused atlas before flush");
+				var image = ImageIO.read(REPORT.resolve("atlas-overflow.png").toFile());
+				check(image.getRGB(15, 15) == 0xfffed413, "missing second atlas");
+				check(page.lastDrawCalls() == 2 && page.lastUploadBytes() == 2048L * 2048 * 4 + 32 * 32 * 4 + 104,
+						"atlas overflow accounting");
 			}
 			try (var page = WebPage.stage()) {
 				page.present("""

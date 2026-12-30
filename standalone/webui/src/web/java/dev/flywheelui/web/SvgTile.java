@@ -12,15 +12,16 @@ import com.github.weisj.jsvg.parser.resources.ResourcePolicy;
 import com.github.weisj.jsvg.view.ViewBox;
 
 import dev.flywheelui.gl.PageCanvas;
+import dev.flywheelui.gl.PageTarget;
 
 /** Static, inline vector art only. The atlas reuses the raster until the SVG or its device size changes. */
 record SvgTile(String svg, int width, int height) {
-	static void paint(PageCanvas canvas, String svg, float scale, float x, float y, float w, float h,
+	static void paint(PageTarget canvas, String svg, float scale, float x, float y, float w, float h,
 			int tint, PageCanvas.Clip clip) {
 		int width = Math.round(w * scale), height = Math.round(h * scale);
 		if (width <= 0 || height <= 0) return;
 		var tile = new SvgTile(svg, width, height);
-		canvas.image(tile, Math.round(x * scale), Math.round(y * scale), width, height, tint, clip, tile::raster);
+		canvas.tile(tile, Math.round(x * scale), Math.round(y * scale), width, height, tint, clip, tile::raster, true);
 	}
 
 	private byte[] raster() {

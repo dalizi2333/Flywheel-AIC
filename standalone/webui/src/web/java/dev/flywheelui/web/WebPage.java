@@ -19,6 +19,7 @@ import org.graalvm.polyglot.proxy.ProxyExecutable;
 
 import dev.flywheelui.api.UiFrame;
 import dev.flywheelui.gl.PageCanvas;
+import dev.flywheelui.gl.PageTarget;
 
 /**
  * One trusted, self-contained HTML page, owned by a single render thread. No Java host access,
@@ -28,7 +29,7 @@ public final class WebPage implements AutoCloseable {
 	private final ArrayDeque<String> actions = new ArrayDeque<>();
 	@FunctionalInterface
 	interface Command {
-		void paint(PageCanvas canvas, TextRuns text, float scale);
+		void paint(PageTarget canvas, TextRuns text, float scale);
 	}
 
 	private final List<Command> displayList = new ArrayList<>();
@@ -36,6 +37,7 @@ public final class WebPage implements AutoCloseable {
 	private final Context context;
 	private final Value bridge;
 	private PageCanvas canvas;
+	private PreparedFrame prepared;
 	private boolean dirty = true, pendingPaint, closed;
 	private int width, height;
 	private float scale;
@@ -146,10 +148,18 @@ public final class WebPage implements AutoCloseable {
 	public void input(String text) { bridge.invokeMember("input", text); }
 
 	/**
-	 * Compute the display list without touching GL. Before first draw, a background
+	 * Compute the display list and rasterize visible tiles without touching GL. Before first draw, a background
 	 * thread may construct and prepare the page, then transfer exclusive ownership.
 	 */
 	public void prepare(int width, int height, float scale) {
+		if (layout(width, height, scale) || prepared == null) {
+			var previous = prepared;
+			prepared = null;
+			prepared = new PreparedFrame(displayList, text, scale, previous);
+		}
+	}
+
+	private boolean layout(int width, int height, float scale) {
 		if (closed) throw new IllegalStateException("Page is closed");
 		if (width <= 0 || height <= 0 || !Float.isFinite(scale) || scale <= 0)
 			throw new IllegalArgumentException("Invalid page dimensions");
@@ -166,23 +176,26 @@ public final class WebPage implements AutoCloseable {
 				dirty = true;
 				throw e;
 			}
+			return true;
 		}
+		return false;
 	}
 
 	/** Paint into the bound draw framebuffer. The host sets the viewport and clears when needed. */
 	public void draw(int width, int height, float scale) {
-		prepare(width, height, scale);
+		if (layout(width, height, scale)) prepared = null;
 		if (canvas == null) canvas = new PageCanvas();
 		canvas.draw(width, height, scale, () -> {
-			for (var command : displayList) command.paint(canvas, text, scale);
+			if (prepared != null) prepared.paint(canvas, text, scale);
+			else for (var command : displayList) command.paint(canvas, text, scale);
 		});
 		pendingPaint = false;
 	}
 
-	/** Transfer only immutable geometry and strings. No guest handles, Java2D caches or GL objects escape. */
-	List<Command> snapshot() {
+	/** No guest handles, Java2D caches or GL objects escape. */
+	PreparedFrame snapshot() {
 		pendingPaint = false;
-		return List.copyOf(displayList);
+		return Objects.requireNonNull(prepared);
 	}
 
 	public int lastDrawCalls() { return canvas == null ? 0 : canvas.lastDrawCalls(); }
@@ -193,6 +206,7 @@ public final class WebPage implements AutoCloseable {
 		if (closed) return;
 		if (canvas != null) canvas.close();
 		context.close();
+		prepared = null;
 		displayList.clear();
 		actions.clear();
 		closed = true;

@@ -73,6 +73,8 @@ final class AsyncPageProbe {
 					check(expected.getCause().getMessage().contains("SyntaxError"), "wrong JS error");
 				}
 			}
+			// Closing an idle page releases GL now and the JS context on the worker.
+			release(worker);
 			check(pending.isEmpty() && GL43C.glGetError() == GL43C.GL_NO_ERROR, "async cleanup");
 			System.out.println("PASS async publication, event order, resize, close and error handling");
 		}

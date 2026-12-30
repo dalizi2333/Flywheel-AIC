@@ -6,7 +6,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import dev.flywheelui.gl.PageCanvas;
 
@@ -23,26 +25,26 @@ public final class AsyncPage implements AutoCloseable {
 	private final ArrayDeque<Event> events = new ArrayDeque<>();
 	private final ArrayDeque<String> actions = new ArrayDeque<>();
 	private CompletableFuture<Update> running;
-	private List<WebPage.Command> frame;
+	private PreparedFrame frame;
 	private PageCanvas canvas;
 	private Viewport requested;
 	private boolean repaint, reflow, closed;
 
 	private record Viewport(int width, int height, float scale) {}
 	private record Event(boolean motion, Consumer<WebPage> dispatch) {}
-	private record Update(List<WebPage.Command> commands, List<String> actions, boolean reflow) {}
+	private record Update(PreparedFrame commands, List<String> actions, boolean reflow) {}
 
 	public static AsyncPage demo(Executor worker) {
-		return new AsyncPage(WebPage.demo(), worker);
+		return new AsyncPage(worker, WebPage::demo);
 	}
 
 	public AsyncPage(String html, Executor worker) {
-		this(new WebPage(html), worker);
+		this(worker, () -> new WebPage(html));
 	}
 
-	private AsyncPage(WebPage page, Executor worker) {
-		this.page = page;
+	private AsyncPage(Executor worker, Supplier<WebPage> open) {
 		this.worker = Objects.requireNonNull(worker);
+		this.page = open.get();
 	}
 
 	/** Initial load only. Subsequent size changes are submitted by draw(). */
@@ -54,9 +56,8 @@ public final class AsyncPage implements AutoCloseable {
 
 	private static Update update(WebPage page, Viewport view, List<Event> batch) {
 		for (Event event : batch) event.dispatch.accept(page);
-		boolean changed = page.dirty();
 		page.prepare(view.width, view.height, view.scale);
-		var commands = changed || page.dirty() ? page.snapshot() : null;
+		var commands = page.dirty() ? page.snapshot() : null;
 		List<String> actions = new ArrayList<>();
 		String action;
 		while ((action = page.pollAction()) != null) actions.add(action);
@@ -128,9 +129,7 @@ public final class AsyncPage implements AutoCloseable {
 			reflow = true;
 		}
 		if (canvas == null) canvas = new PageCanvas();
-		canvas.draw(width, height, scale, () -> {
-			for (var command : frame) command.paint(canvas, fonts, scale);
-		});
+		canvas.draw(width, height, scale, () -> frame.paint(canvas, fonts, scale));
 		repaint = false;
 	}
 
@@ -147,8 +146,18 @@ public final class AsyncPage implements AutoCloseable {
 			events.clear();
 			actions.clear();
 			frame = null;
-			if (running == null) page.close();
-			else running.whenComplete((result, failure) -> page.close());
+			if (running != null && !running.isDone()) {
+				running.whenComplete((result, failure) -> page.close());
+			} else if (canvas == null) {
+				// An unpublished page is still on the loader.
+				page.close();
+			} else {
+				try {
+					worker.execute(page::close);
+				} catch (RejectedExecutionException stopping) {
+					page.close();
+				}
+			}
 		}
 	}
 }

@@ -4,7 +4,7 @@ Flywheel UI 从内联 HTML、CSS、JavaScript 和 Vue 3 页面生成有序的绘
 
 ## 试用
 
-在本目录执行。使用 Windows x64、JDK 25 和有效的桌面图形会话。建议使用 GraalVM Community 25。首次构建从 Gradle、Maven Central 和 npm 下载依赖。固定版本的 LinkeDOM 和 Vue 压缩包经过 SHA-256 校验，缓存在本模块 `.gradle/web-packages` 中。运行时不需要网络、Node、Rust 或浏览器进程。
+在本目录执行。使用 Windows x64、JDK 25 和有效的桌面图形会话。建议使用 GraalVM Community 25。普通 JDK 25 也通过了离线包验收，在未启用 JVMCI 的环境中 GraalJS 会提示使用解释执行。首次构建从 Gradle、Maven Central 和 npm 下载依赖。固定版本的 LinkeDOM 和 Vue 压缩包经过 SHA-256 校验，缓存在本模块 `.gradle/web-packages` 中。运行时不需要网络、Node、Rust 或浏览器进程。
 
 ~~~powershell
 .\gradlew.bat desktopDemo
@@ -54,7 +54,7 @@ Vue.createApp({
 ## 嵌入宿主
 
 - `build/libs/*-SNAPSHOT.jar` 只含不可变的 [UiFrame](src/main/java/dev/flywheelui/api/UiFrame.java) 和 [UiRenderer](src/main/java/dev/flywheelui/api/UiRenderer.java)。`runtimeBundle` 在 `build/runtime/` 放置包含 API 的运行时 JAR 与 Java 依赖，LWJGL 由宿主提供。两者不应重复加载。
-- [WebPage](src/web/java/dev/flywheelui/web/WebPage.java) 一次只归一个线程使用。构造与 `prepare(width,height,scale)` 可在后台进行。prepare 只生成 CPU 绘制列表，首次绘制之前移交给渲染线程。使用同一个当前 GL 上下文和 LWJGL capabilities 执行绘制与释放。脚本、事件和绘制均同步执行。
+- [WebPage](src/web/java/dev/flywheelui/web/WebPage.java) 一次只归一个线程使用。构造与 `prepare(width,height,scale)` 可在后台进行。prepare 生成 CPU 绘制列表，提前栅格化文字和 SVG，首次绘制之前移交给渲染线程。每份准备好的绘制列表最多保留 16 MiB 像素数据。跨帧复用相同字形和图标。超出上限或缩放尚未同步时，按原始指令在渲染线程上按需栅格化。使用同一个当前 GL 上下文和 LWJGL capabilities 执行绘制与释放。脚本、事件和绘制均同步执行。
 - [AsyncPage](src/web/java/dev/flywheelui/web/AsyncPage.java) 供游戏渲染循环使用。将后台线程执行器交给构造函数，在后台完成 `prepare` 后将页面交给渲染线程。每帧调用 `dirty()`，它会提交待处理的输入批次、接收异步结果，仅在有新绘制列表时返回 true。随后读取 `pollAction()`，按需绘制。在后台完成前保留上一次显示的画面。窗口尺寸变化时直接调用 `draw`，下一帧继续轮询。相邻的移动事件合并，每批最多 256 个事件。一次仅有一批脚本在执行。用同一 GL 上下文关闭页面，后台任务完成后释放正在使用的 JS 上下文，最后关闭执行器。
 - 宿主设置 draw FBO 和第 0 个视口，尺寸为 `round(logicalSize * scale)`，可带偏移。使用单个颜色输出、默认左下角 GL 原点，调用时不要处于变换反馈中。外部宿主可用 3.3 core，桌面与 Stage 请求 4.3 core。渲染器不清屏、不换帧。若使用独立 UI 纹理，宿主在需要重新绘制时先清成透明黑。
 - `draw(width,height,scale)` 使用左上角逻辑坐标。传入 `move(x,y)`、`mouse(x,y,down)`、`key(name)`、`input(text)` 后消费 `pollAction()`。`present(json)` 调用页面的 `window.aicRender`，`lighting(json)` 调用可选的 `window.aicLight`。离屏纹理在 `dirty()` 或尺寸变化时重画，其他帧复用。直接绘制到被清空的目标时每帧调用 draw。
@@ -69,5 +69,5 @@ Vue.createApp({
 
 - `build` 运行独立 Vue DOM 回归与 JS → Wasm → Java 探针。`glProbe` 单独验证设备和读回。
 - `renderProbe` 与 `renderProbe33` 分别申请 4.3、3.3，检查 AA、预乘、绘制顺序、跨批次、缩放、视口、空帧和 GL 状态。`baseRenderProbe33` 另在 LWJGL 屏蔽部分 ARB 扩展后检查基础路径。
-- `pageProbe` 和 `pageProbe33` 经过完整 Vue、CSS、Wasm 和着色器路径，覆盖桌面与 2 倍离屏 FBO、文字及 SVG、键鼠、中文输入、已有样式修改和 Stage 选项。异步测试还会暂停工作队列，检查旧帧复用、连续点击和键盘输入的顺序、缩放、关闭和异常回传。截图在 `build/reports/pages` 和 `build/reports/pages33`。
+- `pageProbe` 和 `pageProbe33` 经过完整 Vue、CSS、Wasm 和着色器路径，覆盖桌面与 2 倍离屏 FBO、文字及 SVG、图集写满后的分批绘制、键鼠、中文输入、已有样式修改和 Stage 选项。异步测试还会暂停工作队列，检查旧帧复用、连续点击和键盘输入的顺序、缩放、关闭和异常回传。截图在 `build/reports/pages` 和 `build/reports/pages33`。
 - `layoutProbe` 测量内存批传和 Rust 布局。`interactionBench` 在同一进程打开两次示例，分别统计初始化、首绘和 Vue 点击到 CPU 提交的耗时，不包括 GPU 完成和显示器呈现。

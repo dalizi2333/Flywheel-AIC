@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 
 import dev.flywheelui.gl.PageCanvas;
+import dev.flywheelui.gl.PageTarget;
 
 /** Layout in logical pixels, rasterize at the target device scale. */
 final class TextRuns {
@@ -57,7 +58,7 @@ final class TextRuns {
 		return result;
 	}
 
-	void paint(PageCanvas canvas, Style style, float scale, float x, float y, float width,
+	void paint(PageTarget canvas, Style style, float scale, float x, float y, float width,
 			String align, int color, PageCanvas.Clip clip) {
 		var paragraph = measure(style);
 		for (int i = 0; i < paragraph.lines.size(); i++) {
@@ -83,8 +84,8 @@ final class TextRuns {
 				int w = Math.min(PageCanvas.SIZE, right - start);
 				if (originX + start + w <= clip.left() * scale) continue;
 				var mask = new Mask(style, i, scale, start, top, w, bottom - top);
-				canvas.mask(mask, originX + start, originY + top, w, mask.height, color, clip,
-						() -> raster(line, mask));
+				canvas.tile(mask, originX + start, originY + top, w, mask.height, color, clip,
+						() -> raster(line, mask), false);
 			}
 		}
 	}
