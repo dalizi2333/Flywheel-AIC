@@ -1,6 +1,7 @@
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 
 import javax.imageio.ImageIO;
 
@@ -10,12 +11,22 @@ import org.lwjgl.system.MemoryUtil;
 import dev.flywheelui.web.WebPage;
 
 public final class PageProbe {
-	private static final Path REPORT = Path.of("build/reports/pages");
+	private static final Path REPORT = Path.of(ProbeWindow.GL33 ? "build/reports/pages33" : "build/reports/pages");
 
 	public static void main(String[] args) throws Exception {
 		Files.createDirectories(REPORT);
 		try (var window = new ProbeWindow(false)) {
-			try (var page = WebPage.demo()) {
+			try (var page = CompletableFuture.supplyAsync(() -> {
+				var result = WebPage.demo();
+				try {
+					result.prepare(960, 540, 1);
+					check(result.dirty() && result.lastDrawCalls() == 0, "CPU-only preparation");
+					return result;
+				} catch (RuntimeException | Error error) {
+					result.close();
+					throw error;
+				}
+			}).join()) {
 				int before = draw(page, "desktop", 1);
 				check(!page.dirty(), "idle repaint");
 				long cold = page.lastUploadBytes();
@@ -54,6 +65,23 @@ public final class PageProbe {
 				page.key("Backspace");
 				check("拼音".equals(page.pollAction()), "code point deletion");
 				draw(page, "events-typed", 1);
+				// Change an ancestor selector, width and clip after several cached repaints.
+				page.present("{\"active\":true}");
+				draw(page, "changed", 1);
+				var output = ImageIO.read(REPORT.resolve("changed.png").toFile());
+				check(output.getRGB(420, 50) == 0xffffa500, "ancestor class change");
+				check(output.getRGB(462, 50) != 0xffffa500, "overflow clip");
+				click(page, 422, 50, "marker");
+				page.mouse(462, 50, true);
+				page.mouse(462, 50, false);
+				check(page.pollAction() == null, "clipped element accepted input");
+				page.present("{\"active\":false}");
+				draw(page, "reverted", 1);
+				check(ImageIO.read(REPORT.resolve("reverted.png").toFile()).getRGB(420, 50) == 0xff0000ff,
+						"ancestor style did not revert");
+				page.present("{\"flood\":true}");
+				for (int i = 0; i < 32; i++) check(("q" + i).equals(page.pollAction()), "action FIFO");
+				check(page.pollAction() == null, "unbounded actions");
 			}
 			try (var page = WebPage.stage()) {
 				page.present("""
@@ -73,12 +101,21 @@ public final class PageProbe {
 			button { position:absolute; top:100px; left:100px; width:100px; height:100px; background:blue;
 			    border-radius:50%; corner-shape:superellipse(2) }
 			input { position:absolute; top:210px; left:10px; width:200px; height:40px; background:white }
+			#clip {position:absolute; left:400px; top:40px; width:55px; height:40px; overflow:hidden}
+			#marker {position:absolute; width:90px; height:40px; background:blue}
+			.active #marker {background:orange; width:80px}
 			</style></head><body>
+			<div id="clip"><div id="marker"></div></div>
 			<button style="color:white">Test</button><input>
 			<svg width="40" height="40" viewBox="0 0 40 40" style="position:absolute;left:250px;top:10px">
 			    <circle cx="20" cy="20" r="18" fill="#fc005e"/>
 			</svg>
 			<script>
+			window.aicRender = state => {
+			    document.body.classList.toggle("active", !!state.active);
+			    if (state.flood) for (let i = 0; i < 48; i++) window.aicSend("q" + i);
+			};
+			document.querySelector("#marker").onclick = () => window.aicSend("marker");
 			window.aicLight = light => document.querySelector("button").style.backgroundColor = light.color;
 			document.querySelector("button").onclick = () => window.aicSend("squircle");
 			const edit = document.querySelector("input");

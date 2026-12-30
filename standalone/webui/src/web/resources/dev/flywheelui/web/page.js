@@ -50,6 +50,23 @@
         return [entry.text, s.family, s.size, s.weight, s.line,
             ['nowrap','pre'].includes(s['white-space']) ? Infinity : Math.max(1, width)];
     }
+    // A tint or an interaction pseudo-class often changes only paint. Reuse layout
+    // only when every Taffy field and every text measurement input is identical.
+    const measurements = new Map();
+    let previous = null;
+    function sameGeometry(rows, nodes, width, height) {
+        if (!previous || width !== previous.width || height !== previous.height || rows.length !== previous.rows.length)
+            return false;
+        for (let i = 0; i < rows.length; i++) {
+            for (let k = 0; k < 32; k++) if (!Object.is(rows[i][k], previous.rows[i][k])) return false;
+            const entry = nodes[i], old = previous.nodes[i];
+            if (old.text !== entry.text) return false;
+            if (entry.text && (old.s.family !== entry.s.family || old.s.weight !== entry.s.weight ||
+                old.s.size !== entry.s.size || old.s.line !== entry.s.line ||
+                old.s['white-space'] !== entry.s['white-space'])) return false;
+        }
+        return true;
+    }
     function layout(width, height, scale) {
         if (width !== innerWidth || height !== innerHeight || scale !== devicePixelRatio) {
             globalThis.innerWidth = width;
@@ -75,11 +92,8 @@
             const i = nodes.length;
             nodes.push({parent, node, s});
             rows.push(css.row(parent, s, false));
-            if (node.localName === 'svg') {
-                if (!s.width) s.width = node.getAttribute('width') || '300px';
-                if (!s.height) s.height = node.getAttribute('height') || '150px';
-                rows[i] = css.row(parent, s, false);
-            } else if (node.tagName === 'INPUT') {
+            if (node.localName === 'svg') return;
+            if (node.tagName === 'INPUT') {
                 const value = node.value || node.placeholder;
                 if (value) visit(document.createTextNode(value), i, s);
             } else {
@@ -89,12 +103,20 @@
         hitList.length = 0;
         visit(document.body, -1, css.style(document.documentElement, null, sheets));
         if (!rows.length) return;
-        const boxes = layoutTree(rows, width, height, (index, knownW, knownH, availableW) => {
-            const max = Number.isFinite(knownW) ? knownW : availableW;
-            const size = __measure(...textStyle(nodes[index], max));
-            return [size[0], size[1]];
-        });
+        const boxes = sameGeometry(rows, nodes, width, height) ? previous.boxes :
+            layoutTree(rows, width, height, (index, knownW, knownH, availableW) => {
+                const max = Number.isFinite(knownW) ? knownW : availableW;
+                const args = textStyle(nodes[index], max);
+                const key = JSON.stringify(args);
+                if (!measurements.has(key)) {
+                    if (measurements.size >= 512) measurements.clear();
+                    const size = __measure(...args);
+                    measurements.set(key, [size[0], size[1]]);
+                }
+                return measurements.get(key);
+            });
 
+        previous = {rows, nodes, boxes, width, height};
         const viewport = [0, 0, width, height];
         for (let i = 0; i < nodes.length; i++) {
             const entry = nodes[i], {parent, node, s} = entry;

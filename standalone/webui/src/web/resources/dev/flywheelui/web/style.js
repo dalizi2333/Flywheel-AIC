@@ -29,36 +29,53 @@
         return Array.from(style, key => [key, style.getPropertyValue(key).trim(),
             style.getPropertyPriority(key) === 'important' ? 1e9 : 0]);
     }
-    function rules() {
-        const sheets = [];
-        for (const el of document.querySelectorAll('style')) {
-            for (const rule of el.sheet.cssRules) {
-                if (!rule.selectorText) continue;
-                const properties = declarations(rule.style);
-                for (let selector of rule.selectorText.split(',')) {
-                    // ID, class/attribute/pseudo-class, type. Ties use source order.
-                    const score = (selector.match(/#/g)?.length || 0) * 10000
-                        + (selector.match(/[.:\[]/g)?.length || 0) * 100
-                        + (selector.match(/(?:^|[\s>+~])[a-zA-Z]/g)?.length || 0);
-                    selector = selector.trim().replace(/:(hover|active|focus)\b/g, '[data-fw-$1]');
-                    sheets.push({selector, score, properties});
-                }
+    const parsedSheets = new WeakMap();
+    function parse(sheet) {
+        if (parsedSheets.has(sheet)) return parsedSheets.get(sheet);
+        const rules = [];
+        for (const rule of sheet.cssRules) {
+            if (!rule.selectorText) continue;
+            const properties = declarations(rule.style);
+            for (let selector of rule.selectorText.split(',')) {
+                // ID, class/attribute/pseudo-class, type. Ties use source order.
+                const score = (selector.match(/#/g)?.length || 0) * 10000
+                    + (selector.match(/[.:\[]/g)?.length || 0) * 100
+                    + (selector.match(/(?:^|[\s>+~])[a-zA-Z]/g)?.length || 0);
+                selector = selector.trim().replace(/:(hover|active|focus)\b/g, '[data-fw-$1]');
+                rules.push({matches:__selector(selector), score, properties});
             }
         }
-        return sheets;
+        parsedSheets.set(sheet, rules);
+        return rules;
+    }
+    function rules() {
+        return Array.from(document.querySelectorAll('style')).flatMap(el => parse(el.sheet));
     }
     const inlineCache = new Map();
     function inline(css) {
         if (!inlineCache.has(css)) {
             if (inlineCache.size >= 256) inlineCache.clear();
-            const el = __styleElement();
-            el.textContent = 'x{' + css + '}';
-            const rule = el.sheet.cssRules[0];
-            inlineCache.set(css, rule ? declarations(rule.style) : []);
+            // Color and opacity updates on existing elements need no shorthand expansion.
+            const simple = /^\s*(background-color|color|opacity)\s*:\s*([#\w.,%() /-]+?)\s*;?\s*$/.exec(css);
+            if (simple) {
+                inlineCache.set(css, [[simple[1], simple[2], 0]]);
+            } else {
+                const el = __styleElement();
+                el.textContent = 'x{' + css + '}';
+                const rule = el.sheet.cssRules[0];
+                inlineCache.set(css, rule ? declarations(rule.style) : []);
+            }
         }
         return inlineCache.get(css);
     }
+    const computed = new WeakMap();
     function style(node, parent, sheets) {
+        const matched = sheets.filter(rule => rule.matches(node));
+        const local = node.getAttribute('style');
+        const cached = computed.get(node);
+        if (cached && cached.parent === parent && cached.local === local && cached.hidden === node.hidden &&
+            cached.width === innerWidth && cached.height === innerHeight && matched.length === cached.matched.length &&
+            matched.every((rule, i) => rule === cached.matched[i])) return cached.s;
         const s = Object.create(null), priority = Object.create(null);
         const put = (properties, score) => {
             for (const [key, value, important] of properties) {
@@ -68,8 +85,7 @@
                 }
             }
         };
-        for (const rule of sheets) if (node.matches(rule.selector)) put(rule.properties, rule.score);
-        const local = node.getAttribute('style');
+        for (const rule of matched) put(rule.properties, rule.score);
         if (local) put(inline(local), 1e8);
         if (parent) {
             for (const key of inherited) if (!s[key] || s[key] === 'inherit') s[key] = parent[key];
@@ -93,6 +109,12 @@
         s.line = !lh || lh === 'normal' ? s.size * 1.3 :
             isFinite(+lh) ? +lh * s.size : length(lh, s.size, s.size);
         s.alpha = (parent?.alpha ?? 1) * Math.max(0, Math.min(1, Number(s.opacity ?? 1)));
+        if (node.localName === 'svg') {
+            s.width ||= node.getAttribute('width') || '300px';
+            s.height ||= node.getAttribute('height') || '150px';
+        } else {
+            computed.set(node, {s, parent, matched, local, hidden:node.hidden, width:innerWidth, height:innerHeight});
+        }
         return s;
     }
     function length(value, em, reference = NaN) {
@@ -112,7 +134,10 @@
         if (v === 'start' || v === 'end') v = 'flex-' + v;
         return Math.max(0, list.indexOf(v));
     }
+    const layoutRows = new WeakMap();
     function row(parent, s, leaf) {
+        const cached = leaf ? null : layoutRows.get(s);
+        if (cached && cached[0] === parent) return cached;
         const r = new Array(32).fill(0);
         r[0] = parent;
         r[7] = 1;
@@ -156,6 +181,7 @@
             r[30] = +a / +b || 0;
         }
         r[31] = index(justify, s['align-content']);
+        layoutRows.set(s, r);
         return r;
     }
     function corner(s, w, h) {

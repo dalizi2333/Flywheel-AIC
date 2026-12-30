@@ -31,7 +31,7 @@ public final class WebPage implements AutoCloseable {
 	private final Context context;
 	private final Value bridge;
 	private PageCanvas canvas;
-	private boolean dirty = true, closed;
+	private boolean dirty = true, pendingPaint, closed;
 	private int width, height;
 	private float scale;
 
@@ -67,6 +67,9 @@ public final class WebPage implements AutoCloseable {
 					delete globalThis.__html;
 					const parser = parseHTML('<html><head></head><body></body></html>').document;
 					globalThis.__styleElement = () => parser.createElement('style');
+					// Pinned worker.js embeds css-select. Compile once without caching ancestor
+					// results, which would become stale across Vue class or topology changes.
+					globalThis.__selector = selector => compile(selector, {adapter, xmlMode:false, cacheResults:false});
 					Object.assign(globalThis, {window: env.window, document: env.document, Node,
 						Element, SVGElement, HTMLElement, Event: env.window.Event,
 						MutationObserver: env.window.MutationObserver});
@@ -133,22 +136,25 @@ public final class WebPage implements AutoCloseable {
 	public String pollAction() { return actions.pollFirst(); }
 	public void move(float x, float y) { bridge.invokeMember("move", x, y); }
 	public void mouse(float x, float y, boolean down) { bridge.invokeMember("mouse", x, y, down); }
-	public boolean dirty() { return dirty; }
+	public boolean dirty() { return dirty || pendingPaint; }
 	public void key(String key) { bridge.invokeMember("key", key); }
 	public void input(String text) { bridge.invokeMember("input", text); }
 
-	/** Paint into the bound draw framebuffer. The host sets the viewport and clears when needed. */
-	public void draw(int width, int height, float scale) {
+	/**
+	 * Compute the display list without touching GL. Before first draw, a background
+	 * thread may construct and prepare the page, then transfer exclusive ownership.
+	 */
+	public void prepare(int width, int height, float scale) {
 		if (closed) throw new IllegalStateException("Page is closed");
 		if (width <= 0 || height <= 0 || !Float.isFinite(scale) || scale <= 0)
 			throw new IllegalArgumentException("Invalid page dimensions");
-		if (canvas == null) canvas = new PageCanvas();
 		if (dirty || this.width != width || this.height != height || this.scale != scale) {
 			this.width = width;
 			this.height = height;
 			this.scale = scale;
 			displayList.clear();
 			dirty = false;
+			pendingPaint = true;
 			try {
 				bridge.invokeMember("layout", width, height, scale);
 			} catch (RuntimeException | Error e) {
@@ -156,7 +162,14 @@ public final class WebPage implements AutoCloseable {
 				throw e;
 			}
 		}
+	}
+
+	/** Paint into the bound draw framebuffer. The host sets the viewport and clears when needed. */
+	public void draw(int width, int height, float scale) {
+		prepare(width, height, scale);
+		if (canvas == null) canvas = new PageCanvas();
 		canvas.draw(width, height, scale, () -> displayList.forEach(Runnable::run));
+		pendingPaint = false;
 	}
 
 	public int lastDrawCalls() { return canvas == null ? 0 : canvas.lastDrawCalls(); }
