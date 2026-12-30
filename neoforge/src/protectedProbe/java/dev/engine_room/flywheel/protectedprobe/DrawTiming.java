@@ -5,13 +5,28 @@ import static org.lwjgl.opengl.GL33C.*;
 import java.util.Arrays;
 
 import com.mojang.blaze3d.opengl.GlTexture;
-import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import dev.engine_room.flywheel.backend.engine.TextureBinder;
 
 /** One pair per client frame. No screenshots, query reads or clears in the timed interval. */
-final class DrawTiming {
+public final class DrawTiming {
+	/** One render-thread counter per probe. Count actual submissions, including unexpected fallbacks. */
+	public static final class Counter {
+		int calls, emitted;
+
+		public void draw(int count) {
+			calls++;
+			emitted += count;
+		}
+
+		void reset() {
+			calls = emitted = 0;
+		}
+	}
+
+	private final Counter counter;
 	static final int WARM = 20;
 	static final int SAMPLES = 120;
 	private static final int RING = 8;
@@ -19,23 +34,32 @@ final class DrawTiming {
 	private final int size;
 	private final long[][] cpu = new long[2][SAMPLES], gpu = new long[2][SAMPLES];
 	private final int[][] queries = new int[2][2 * RING];
-	private int cursor = -WARM, coverage, checks;
+	private final int warmup;
+	private int cursor, coverage, checks;
 	private String layout;
 
-	DrawTiming(String kind, int size) {
+	DrawTiming(String kind, int size, Counter counter) {
+		this(kind, size, counter, WARM);
+	}
+
+	public DrawTiming(String kind, int size, Counter counter, int warmup) {
+		if (warmup < 2) throw new IllegalArgumentException("Two warmup checks required");
+		this.warmup = warmup;
+		this.cursor = -warmup;
+		this.counter = counter;
 		this.kind = kind;
 		this.size = size;
 		for (int[] side : queries) glGenQueries(side);
 	}
 
 	@FunctionalInterface
-	interface Replay {
+	public interface Replay {
 		void draw() throws Throwable;
 	}
 
-	boolean next(TextureTarget target, Replay baseline, Replay grouped, int expectedHost, int expectedGroup, String layout) throws Throwable {
+	public boolean next(RenderTarget target, Replay baseline, Replay grouped, int expectedHost, int expectedGroup, String layout) throws Throwable {
 		if (cursor >= RING) collect(cursor - RING);
-		boolean check = cursor == -WARM || cursor == -1 || cursor == SAMPLES - 1 || cursor > 0 && cursor % 24 == 0;
+		boolean check = cursor == -warmup || cursor == -1 || cursor == SAMPLES - 1 || cursor > 0 && cursor % 24 == 0;
 		int[] firstColor = null, firstDepth = null;
 		for (int order = 0; order < 2; order++) {
 			// AB then BA. Adjacent pairs have opposite first-use, cache and scheduling bias.
@@ -46,7 +70,7 @@ final class DrawTiming {
 			// Blaze3D ends clearColorAndDepthTextures on FBO zero. BonePipeline consumes the
 			// currently bound target, whereas the item path opens a new render pass.
 			if ("ysm".equals(kind)) TextureBinder.bindRenderTarget(target);
-			SubmissionProbe.calls = SubmissionProbe.emitted = 0;
+			counter.reset();
 			if (cursor < 0) {
 				run.draw();
 			} else {
@@ -58,8 +82,8 @@ final class DrawTiming {
 				glQueryCounter(queries[side][slot + 1], GL_TIMESTAMP);
 			}
 			int expected = side == 0 ? expectedHost : expectedGroup;
-			if (SubmissionProbe.calls != expected || SubmissionProbe.emitted != ("tacz".equals(kind) ? size : expected))
-				throw new AssertionError(kind + " side=" + side + " calls=" + SubmissionProbe.calls + " instances=" + SubmissionProbe.emitted);
+			if (counter.calls != expected || counter.emitted != ("tacz".equals(kind) ? size : expected))
+				throw new AssertionError(kind + " side=" + side + " calls=" + counter.calls + " instances=" + counter.emitted);
 			if (check) {
 				var color = read(target, false);
 				var depth = read(target, true);
@@ -91,11 +115,11 @@ final class DrawTiming {
 		layout += " " + fields;
 	}
 
-	void report(TextureTarget target) {
+	public void report(RenderTarget target) {
 		if (cursor != SAMPLES) throw new AssertionError("Incomplete A/B timing");
 		LogUtils.getLogger().info("SUBMISSION_PASS kind={} size={} resolution={}x{} pairs={} warm={} exactRGBAandDepth={} pixels={} {} "
 						+ "cpuNs={} gpuNs={} cpuPairedDeltaNs={} gpuPairedDeltaNs={}",
-				kind, size, target.width, target.height, SAMPLES, WARM, checks, coverage, layout,
+				kind, size, target.width, target.height, SAMPLES, warmup, checks, coverage, layout,
 				stats(cpu), stats(gpu), delta(cpu), delta(gpu));
 	}
 
@@ -113,7 +137,7 @@ final class DrawTiming {
 		return "host/" + percentiles(pair[0].clone()) + ",flywheel/" + percentiles(pair[1].clone());
 	}
 
-	private static String percentiles(long[] values) {
+	static String percentiles(long[] values) {
 		Arrays.sort(values);
 		return values[SAMPLES / 2] + "/" + values[(SAMPLES * 95 - 1) / 100];
 	}
@@ -125,7 +149,7 @@ final class DrawTiming {
 		return differences[SAMPLES / 2];
 	}
 
-	private static int[] read(TextureTarget target, boolean depth) {
+	private static int[] read(RenderTarget target, boolean depth) {
 		int old = glGetInteger(GL_TEXTURE_BINDING_2D);
 		int[] pixels = new int[target.width * target.height];
 		try {

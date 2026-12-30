@@ -29,13 +29,10 @@ import net.minecraft.client.Minecraft;
 public final class SubmissionProbe {
 	private static TextureTarget target;
 	private static boolean running;
-	static int calls, emitted;
+	static final DrawTiming.Counter COUNTER = new DrawTiming.Counter();
 
 	public static void draw(int count) {
-		if (running) {
-			calls++;
-			emitted += count;
-		}
+		if (running) COUNTER.draw(count);
 	}
 	private static int next, frame;
 	private static final int[] SIZES = Probe.has("submission-reverse") ? new int[]{4, 3, 2, 1} : new int[]{1, 2, 3, 4};
@@ -84,8 +81,8 @@ public final class SubmissionProbe {
 	}
 
 	private static void start() {
-		timing[0] = new DrawTiming("tacz", SIZES[next]);
-		timing[1] = new DrawTiming("ysm", SIZES[next]);
+		timing[0] = new DrawTiming("tacz", SIZES[next], COUNTER);
+		timing[1] = new DrawTiming("ysm", SIZES[next], COUNTER);
 	}
 
 	public static boolean wholeFrame() {
@@ -110,7 +107,7 @@ public final class SubmissionProbe {
 		if (running || !wholeFrame() || mesh.vertexCount() != GunCheck.MARE || !"Flywheel rigid world".equals(label)) return false;
 		if (clip || matrices.length != 3 || !RigidPartPass.fits(mesh, live.size)) throw new AssertionError("Live rigid layout");
 		running = true;
-		calls = emitted = 0;
+		COUNTER.reset();
 		try {
 			var poses = poses(matrices, live.size);
 			if (live.grouped()) RigidPartPass.draw(mesh, tick, poses, color, depth, texture, light, linear, nearest);
@@ -127,7 +124,7 @@ public final class SubmissionProbe {
 	public static boolean liveActor(Object pipeline, Object mesh, ByteBuffer bones, Object input, int palette) {
 		if (running || !wholeFrame()) return false;
 		running = true;
-		calls = emitted = 0;
+		COUNTER.reset();
 		try {
 			SubmissionActors.replay(Minecraft.getInstance().getMainRenderTarget(), null, live,
 					pipeline, mesh, bones, input, palette, live.size);
@@ -153,7 +150,8 @@ public final class SubmissionProbe {
 			GpuTextureView depth, GpuTextureView texture, GpuTextureView light, GpuSampler linear,
 			GpuSampler nearest, String label) throws Throwable {
 		for (var pose : poses) {
-			boolean ok = (boolean) original.invokeExact(mesh, pose, tick, color, depth, texture, light, linear, nearest, label, false);
+			// Match the world pass. Neither a scope aperture nor a picture-in-picture preview is active.
+			boolean ok = (boolean) original.invokeExact(mesh, pose, tick, color, depth, texture, light, linear, nearest, label, false, false);
 			if (!ok) throw new AssertionError("TaCZ fell back");
 		}
 	}
@@ -173,7 +171,7 @@ public final class SubmissionProbe {
 				var type = Class.forName("cn.sh1rocu.tacz.compat.meshloader.render.FlywheelParts");
 				var method = type.getDeclaredMethod("submit", RigidPartMesh.class, Matrix4fc[].class, int.class,
 						GpuTextureView.class, GpuTextureView.class, GpuTextureView.class, GpuTextureView.class,
-						GpuSampler.class, GpuSampler.class, String.class, boolean.class);
+						GpuSampler.class, GpuSampler.class, String.class, boolean.class, boolean.class);
 				method.setAccessible(true);
 				original = MethodHandles.lookup().unreflect(method);
 			}

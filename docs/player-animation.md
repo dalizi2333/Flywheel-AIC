@@ -45,6 +45,12 @@ $combat = @{ PalJar=$pal; BetterCombatJar=$bc; ClothJar=$cloth }
 - 本人角色两只手都完成 TaCZ 单臂提交，逐帧检查同侧无重复。远端持枪者 B 没有 YSM 模型，保持原有手臂。模型的 3 个弹簧仍在，耳部自带局部动作峰值约 12°。测试没有回读发丝或裙摆的物理解算结果。
 - 本人场景 4 个阶段，A 累计收 208,904 B。旁观场景 8 个阶段，A 累计收 508,458 B。均按模型载荷计算。六轮 B 全程 0 B。检查覆盖撤权、重新下发、释放、两端 JFR 写入、目录内容与本地索引。只证明本次对照场景，无法防止客户端自行抓取内存。
 
+### 1.0.7.4 配套回归
+
+使用 TaCZ 1.2.0 R1-hotfix、YSM-AIC 3.0.1、官方 PAL 和 Better Combat 重跑双客户端 SQLite 场景。A 操作自己时 149 / 149 帧采用 PAL 姿态，A 观察 B 时为 150 / 150，六个部位均有有效输入。双剑阶段分别有 113、194 帧双手姿态。两轮各核对 84 次第一人称通道，整身替换均为零。A 的 YSM 手臂成功提交 80 次，B 没有 YSM 身体，替换手臂次数为零。两轮均由服务端确认开火和换弹。
+
+A 分别收到 208,904 B 和 508,458 B 模型载荷。两个场景的 B 都为零。两轮各自通过客户端目录、SQLite 和 JFR 写入检查。上述手臂计数包含实际游戏动作，独立的[手部性能对照](minecraft-submission.md)只测测试枪身的绘制提交。
+
 ## Epic Fight 可行性
 
 2026-12-30（本机时间）核对 [Modrinth 发行列表](https://modrinth.com/mod/epic-fight/versions)、[上游分支](https://github.com/Antikythera-Studios/epicfight/branches)与[新分支版本表](https://github.com/Antikythera-Studios/epicfight/blob/52930fca4def2d188124cd71dc99ca151ed4d85b/gradle/libs.versions.toml)。未找到目标 26.1.2 可安装版。新版工程声明 Minecraft 26.2、NeoForge 26.2.0.59。下列是待验证的映射设计，未宣称可用。
