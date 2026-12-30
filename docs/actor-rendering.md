@@ -30,7 +30,7 @@ DokiMobs 负责概率、数据附件、交互和是否替换。Eyelib 负责模�
 
 ## SlashBlade Resharped
 
-独立的 `slashblade_aic` 需要两端安装 `flywheel_aic [1.0.7.3,1.1)`。保留 `slashblade:` 的注册、配方和资产命名空间。入口和提交 API 已变，不能和 `slashblade` 同装。参见[开发分支](https://github.com/dalizi2333/SlashBlade_Resharped/tree/codex/26.1.2-flywheel)。
+独立的 `slashblade_aic` 需要两端安装 `flywheel_aic [1.0.7.5,1.1)`。保留 `slashblade:` 的注册、配方和资产命名空间。入口和提交 API 已变，不能和 `slashblade` 同装。参见[开发分支](https://github.com/dalizi2333/SlashBlade_Resharped/tree/codex/26.1.2-flywheel)。
 
 下游用 PMD/VMD 在 CPU 求出 `hardpointA` 和 `hardpointB`，在客户端按 OBJ 分组上传常驻网格。Flywheel-AIC 负责顶点变换、光照、发光和绘制。附魔闪光仍走宿主的 glint 通道。启用着色包时保留宿主提交，见下方光影对照。旧版的减色混合与只写颜色的特效目前使用标准透明或发光管线近似。这个路径没有把动作求解或跨实体合批计作 GPU 成果。
 
@@ -76,6 +76,10 @@ DokiMobs 负责概率、数据附件、交互和是否替换。Eyelib 负责模�
 
 上述数据取自不同的本地隔离场景。普通女仆另做下方光影对照。没有启用外部聊天、配音服务或测试下载站。兼容范围和测试代码见[下游说明](https://github.com/dalizi2333/TouhouLittleMaid/blob/codex/26.1.2-flywheel/README.md)。
 
+## 会话资产与光影
+
+配套的三个下游当前均要求 `flywheel_aic [1.0.7.5,1.1)`。[按观察者绑定模型](protected-actors.md)覆盖 Doki 生物、女仆和单把刀，允许复用当前骨骼与动作。YSM 的本地角色可以通过带 `SubmitNodeCollector` 的入口参与 [Iris 实体、手部与阴影阶段](ysm-iris.md)。下表保留此前公开模型的回归数据。
+
 ## 光影下的分工
 
 在同一台 RTX 3060 Laptop 上，测试用 [Iris、Sodium 和官方 Colorwheel 构建](minecraft-submission.md) 加载 Complementary Unbound r5.8.1。每一轮都从干净的独立服和客户端启动。只有客户端装光影相关模组。没有加任何强制宿主开关。每个可采样世界帧均确认光影开启且实际后端为 `colorwheel:indirect`。
@@ -88,7 +92,7 @@ DokiMobs 负责概率、数据附件、交互和是否替换。Eyelib 负责模�
 
 测量按主画面和 Iris 阴影阶段分别记录。把两遍混在一起会把正常投影误判为重复提交。检查实体、刀与刀鞘的事件和宿主计数，查看关键帧截图。没有逐像素验证每种光影、每件装备或全部角色。Colorwheel 在这些场景中负责常规 Flywheel 世界实例。上述三类模型的着色包路径沿用各自宿主提交。
 
-### 五个下游同装
+### 五个下游同装（1.0.7.4 验收）
 
 双端放入 Flywheel-AIC、TaCZ-AIC、YSM-AIC、DokiMobs AIC、SlashBlade AIC、Touhou Little Maid AIC 和未修改的 Eyelib。客户端另装 PAL 1.3.1。服务端确认三附件 M4A1 取得目标、射击命中、弹药 10 → 9。三名女仆包括近战、携带刀鞘和持枪。打开背包给其中一名选 YSM，均有 23 帧有效握点。DokiMobs 在此场景同时加载，变体由单独的生物场景验证。
 
@@ -98,7 +102,7 @@ DokiMobs 负责概率、数据附件、交互和是否替换。Eyelib 负责模�
 | Complementary | 2,037 次宿主提交 | 1,512 次宿主提交 | 1,009 次宿主提交 |
 | Photon 1.4 | 1,865 次宿主提交 | 1,386 次宿主提交 | 921 次宿主提交 |
 
-三轮的帧数和渲染遍数不同。上表只用于核对绘制权。Complementary 的 201 帧和 Photon 的 180 帧均检测到 `colorwheel:indirect`，YSM 仍使用 compute 和 SSBO，按[角色光影边界](minecraft-submission.md)合成。
+三轮的帧数和渲染遍数不同。上表只用于核对绘制权。Complementary 的 201 帧和 Photon 的 180 帧均检测到 `colorwheel:indirect`，YSM 仍使用 compute 和 SSBO，当时在合成后绘制。新版结果见 [YSM 光影验收](ysm-iris.md)。装备场景现检查已选 YSM 女仆在光影下实际到达实体与阴影阶段，另有[按观察者覆盖本地 YSM](protected-actors.md#女仆已有本地-ysm-时)的双客户端场景。
 
 ## 本机复现
 

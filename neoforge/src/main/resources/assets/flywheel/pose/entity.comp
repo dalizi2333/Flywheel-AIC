@@ -1,0 +1,78 @@
+#version 430 core
+// A triangle is the unit of work. The source remains immutable across eyes, passes and actors.
+layout(local_size_x = 64) in;
+struct Bone {
+    mat4 model;
+    mat3 normal;
+    uvec4 info;
+};
+layout(std430, binding = 0) readonly buffer Source { uint src[]; };
+layout(std140, binding = 1) readonly buffer Palette { Bone bones[]; };
+layout(std430, binding = 2) writeonly buffer OutputVertices { uint dst[]; };
+
+layout(location = 0) uniform mat4 pose;
+layout(location = 4) uniform mat3 poseNormal;
+layout(location = 7) uniform uvec4 range; // first vertex, triangle count, packed overlay and light
+layout(location = 8) uniform uvec2 ids;   // entity + block entity, item
+layout(location = 9) uniform vec4 tint;
+
+vec3 read3(uint n) {
+    return uintBitsToFloat(uvec3(src[n], src[n + 1u], src[n + 2u]));
+}
+
+vec3 unitOr(vec3 v, vec3 fallback) {
+    float len = dot(v, v);
+    return len > 1.e-14 ? v * inversesqrt(len) : fallback;
+}
+
+uint pack4(vec4 v) {
+    uvec4 b = uvec4(ivec4(round(v))) & 255u;
+    return b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
+}
+
+void main() {
+    uint tri = gl_GlobalInvocationID.x;
+    if (tri >= range.y) return;
+    vec3 p[3], n[3];
+    vec2 uv[3];
+    uvec2 material[3];
+    for (uint i = 0u; i < 3u; ++i) {
+        uint s = (range.x + tri * 3u + i) * 9u;
+        uint meta = src[s + 8u];
+        uint id = meta & 65535u;
+        uvec4 info = bones[id].info;
+        p[i] = info.z == 0u ? vec3(0.0) : (pose * (bones[id].model * vec4(read3(s), 1.0))).xyz;
+        n[i] = unitOr(poseNormal * (bones[id].normal * read3(s + 5u)), vec3(0, 1, 0));
+        uv[i] = uintBitsToFloat(uvec2(src[s + 3u], src[s + 4u]));
+        vec4 channels = vec4((uvec4(info.x) >> uvec4(0u, 8u, 16u, 24u)) & 255u);
+        if ((meta >> 16u) < 2u) channels.a = 255.0;
+        material[i] = uvec2(pack4(tint * channels), info.y == 0xffffffffu ? range.w : info.y);
+    }
+    vec3 a = p[1] - p[0], b = p[2] - p[0];
+    vec2 u = uv[1] - uv[0], v = uv[2] - uv[0];
+    float det = u.x * v.y - u.y * v.x;
+    float signUV = det < 0.0 ? -1.0 : 1.0;
+    vec3 tangent = (a * v.y - b * u.y) * signUV;
+    vec3 bitangent = (b * u.x - a * v.x) * signUV;
+    vec2 mid = 0.5 * (min(min(uv[0], uv[1]), uv[2]) + max(max(uv[0], uv[1]), uv[2]));
+    for (uint i = 0u; i < 3u; ++i) {
+        vec3 axis = abs(n[i].y) > .98 ? vec3(1, 0, 0) : vec3(0, 1, 0);
+        vec3 t = unitOr(tangent - n[i] * dot(tangent, n[i]), normalize(cross(axis, n[i])));
+        float handed = dot(cross(n[i], t), bitangent) < 0.0 ? -1.0 : 1.0;
+        uint d = (tri * 3u + i) * 14u;
+        dst[d] = floatBitsToUint(p[i].x);
+        dst[d + 1u] = floatBitsToUint(p[i].y);
+        dst[d + 2u] = floatBitsToUint(p[i].z);
+        dst[d + 3u] = material[i].x;
+        dst[d + 4u] = floatBitsToUint(uv[i].x);
+        dst[d + 5u] = floatBitsToUint(uv[i].y);
+        dst[d + 6u] = range.z;
+        dst[d + 7u] = material[i].y;
+        dst[d + 8u] = pack4(vec4(n[i], 0.0) * 127.0);
+        dst[d + 9u] = ids.x;
+        dst[d + 10u] = ids.y;
+        dst[d + 11u] = floatBitsToUint(mid.x);
+        dst[d + 12u] = floatBitsToUint(mid.y);
+        dst[d + 13u] = pack4(vec4(t, handed) * 127.0);
+    }
+}

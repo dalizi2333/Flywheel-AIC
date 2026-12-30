@@ -39,10 +39,22 @@ final class HandoffAvatarCheck {
 				if (pbr != (normal != 0) || pbr != (specular != 0)) throw new AssertionError("Wrong avatar maps");
 			}
 			int base = (int) field(model, "texture");
-			if (!live.refersTo(model) || base != (int) field(inputs, "baseTexture")
-					|| normal != (int) field(inputs, "normalTexture") || specular != (int) field(inputs, "specularTexture"))
+			if (!live.refersTo(model) || inputs != null && (base != (int) field(inputs, "baseTexture")
+					|| normal != (int) field(inputs, "normalTexture") || specular != (int) field(inputs, "specularTexture")))
 				throw new AssertionError("Changed avatar or texture while the grant was retained");
 			int program = glGetInteger(GL_CURRENT_PROGRAM);
+			if (inputs == null) {
+				// Packs choose their own units, and some use integrated materials without maps.
+				int slot = glGetUniformLocation(program, "gtexture");
+				String sampler = slot >= 0 ? "gtexture" : "tex";
+				checkPackSampler(program, sampler, base, true);
+				if (normal != 0) {
+					checkPackSampler(program, "normals", normal, Probe.REQUIRE_PBR);
+					checkPackSampler(program, "specular", specular, Probe.REQUIRE_PBR);
+				}
+				bound = true;
+				return;
+			}
 			SelectorCheck.sampler(program, 0, "Base", base);
 			if (normal != 0) {
 				if (normal == specular || base == normal || base == specular) throw new AssertionError("Aliased avatar maps");
@@ -55,6 +67,15 @@ final class HandoffAvatarCheck {
 		} finally {
 			glActiveTexture(active);
 		}
+	}
+
+	private static void checkPackSampler(int program, String uniform, int texture, boolean required) {
+		int location = glGetUniformLocation(program, uniform);
+		if (location < 0) {
+			if (required) throw new AssertionError("Missing avatar shader sampler " + uniform);
+			return;
+		}
+		SelectorCheck.sampler(program, glGetUniformi(program, location), uniform, texture);
 	}
 
 	static void drawn(Object mesh, ByteBuffer bones, int gpuPalette) {

@@ -14,6 +14,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.NeoForge;
@@ -25,30 +27,40 @@ final class ItemSkinViews {
 	private final Identifier adapter;
 	private final @Nullable Identifier content;
 	private final boolean observers;
-	private final Set<ItemEntity> drops = Collections.newSetFromMap(new IdentityHashMap<>());
+	private final Set<Entity> displays = Collections.newSetFromMap(new IdentityHashMap<>());
+	private boolean listening;
 
 	ItemSkinViews(Identifier adapter, @Nullable Identifier content, boolean observers) {
 		this.adapter = adapter;
 		this.content = content;
 		this.observers = observers;
-		if (!observers) return;
+	}
+
+	/** Register only retained routes, after all item hosts have registered. One bus per game process. */
+	void start() {
+		if (!observers || listening) return;
+		listening = true;
+		boolean equipment = ItemSkinInstance.displays(adapter);
 		// Track by entity identity. The stack may change in place or already be empty on pickup.
 		var bus = NeoForge.EVENT_BUS;
 		bus.addListener(PlayerEvent.StartTracking.class, event -> {
-			if (event.getEntity() instanceof ServerPlayer && event.getTarget() instanceof ItemEntity item)
-				drops.add(item);
+			var item = event.getTarget();
+			if (event.getEntity() instanceof ServerPlayer && (item instanceof ItemEntity
+					|| equipment && (item instanceof ItemFrame || item instanceof LivingEntity && !(item instanceof ServerPlayer))))
+				displays.add(item);
 		});
 		bus.addListener(PlayerEvent.StopTracking.class, event -> {
-			if (event.getTarget() instanceof ItemEntity item && item.level() instanceof ServerLevel level
-					&& !level.getChunkSource().chunkMap.isTrackedByAnyPlayer(item)) drops.remove(item);
+			var item = event.getTarget();
+			if (item.level() instanceof ServerLevel level && displays.contains(item)
+					&& !level.getChunkSource().chunkMap.isTrackedByAnyPlayer(item)) displays.remove(item);
 		});
 		bus.addListener(EntityLeaveLevelEvent.class, event -> {
-			if (event.getLevel() instanceof ServerLevel && event.getEntity() instanceof ItemEntity item) drops.remove(item);
+			if (event.getLevel() instanceof ServerLevel) displays.remove(event.getEntity());
 		});
 	}
 
 	void reset() {
-		drops.clear();
+		displays.clear();
 	}
 
 	Map<ServerPlayer, Map<Identifier, Entity>> scan(MinecraftServer server) {
@@ -64,7 +76,14 @@ final class ItemSkinViews {
 				expose(views, player, player.getOffhandItem());
 			}
 		}
-		for (var item : drops) expose(views, item, item.getItem());
+		for (var source : displays) {
+			if (source instanceof ItemEntity item) expose(views, item, item.getItem());
+			else if (source instanceof ItemFrame frame) expose(views, frame, frame.getItem());
+			else if (source instanceof LivingEntity holder && !holder.isSpectator()) {
+				expose(views, holder, holder.getMainHandItem());
+				expose(views, holder, holder.getOffhandItem());
+			}
+		}
 		for (var view : views.values()) view.values().removeIf(source -> source == null);
 		return views;
 	}
@@ -108,7 +127,9 @@ final class ItemSkinViews {
 		}
 		if (!observers || !level.getChunkSource().chunkMap.getPlayersWatching(source).contains(viewer)) return false;
 		if (source instanceof ItemEntity item) return key.equals(target(item.getItem()));
-		return source instanceof ServerPlayer holder && !holder.isSpectator()
+		if (!ItemSkinInstance.displays(adapter) && !(source instanceof ServerPlayer)) return false;
+		if (source instanceof ItemFrame frame) return key.equals(target(frame.getItem()));
+		return source instanceof LivingEntity holder && !holder.isSpectator()
 				&& (key.equals(target(holder.getMainHandItem())) ^ key.equals(target(holder.getOffhandItem())));
 	}
 }

@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string[]] $Mods,
-    [Parameter(Mandatory)][string[]] $Sources,
+    [string[]] $Sources = @(),
     [string[]] $ClientMods = @(),
     [string] $Gradle,
     [string[]] $GradleArgs = @(),
@@ -13,12 +13,20 @@ param(
     [ValidateRange(360,2160)][int] $Height = 480,
     [ValidatePattern('^[a-z]{2,3}_[a-z]{2,3}$')][string] $Language = 'en_us',
     [switch] $SecondViewer,
+    [switch] $ProtectedActors,
+    [string] $PgBin,
+    [switch] $ExactReturn,
+    [switch] $LegacyActors,
+    [switch] $YsmMaid,
+    [ValidateRange(512,16384)][int] $ViewerAHeapMiB = 1450,
     [string] $ViewerAConfig,
     [string] $HandPack,
     [switch] $HandReverse,
     [switch] $HandLive,
     [switch] $HandAtlas,
     [string] $ShaderPack,
+    [string[]] $PackOptions = @(),
+    [string] $LocalAvatar,
     [ValidatePattern('^[a-z0-9_.-]+:[a-z0-9_/.-]+$')][string] $ExpectedBackend = 'colorwheel:indirect',
     [string] $ClientConfig,
     [string] $ServerConfig
@@ -29,6 +37,23 @@ if (Get-ChildItem Env: | Where-Object Name -match '^FW_(PG_|REALM$|ADAPTER$|TARG
 }
 if (($HandReverse -or $HandLive -or $HandAtlas) -and !$HandPack) { throw 'Hand timing options require -HandPack' }
 if ($HandAtlas -and $HandLive) { throw 'Choose either atlas or live frame timing' }
+if ($PackOptions -and !$ShaderPack) { throw 'Pack options require a shader ZIP' }
+if ($LocalAvatar) {
+    if ($ProtectedActors -or $SecondViewer -or $HandPack) { throw 'Use a separate local lighting run' }
+    $LocalAvatar = (Resolve-Path -LiteralPath $LocalAvatar).Path
+    if (!(Test-Path -LiteralPath "$LocalAvatar/ysm.json")) { throw 'Specify a local plaintext avatar' }
+    $Sources += "$PSScriptRoot/lighting"
+}
+if (!$Sources -and !$ProtectedActors) { throw 'Supply scenario sources or select -ProtectedActors' }
+if (($ExactReturn -or $LegacyActors -or $YsmMaid) -and !$ProtectedActors) { throw 'These options require the protected actor tracking test' }
+if ($PgBin) {
+    if (!$ProtectedActors -or $ServerConfig) { throw 'Use -PgBin only for the isolated protected actors scene' }
+    $PgBin = (Resolve-Path -LiteralPath $PgBin).Path
+}
+if ($ProtectedActors) {
+    if (!$SecondViewer -or $HandPack -or $HostProperty) { throw 'Use two viewers with the actor hosts' }
+    $Sources += "$PSScriptRoot/skins"
+}
 if ($HandPack) {
     $HandPack = (Resolve-Path -LiteralPath $HandPack).Path
     if ($ShaderPack -or $Mode -ne 'flywheel' -or $SecondViewer -or
@@ -64,6 +89,17 @@ license="CC0-1.0"
 modId="$testId"
 version="1.0.0"
 "@ | Set-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
+if ($LocalAvatar) {
+    @('[[mixins]]', 'config="actor.lighting.mixins.json"') | Add-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
+    @{
+        required = $true
+        minVersion = '0.8'
+        package = 'dev.engine_room.flywheel.actorcheck.mixin'
+        compatibilityLevel = 'JAVA_25'
+        client = @('ShaderDrawMixin')
+        injectors = @{ defaultRequire = 1 }
+    } | ConvertTo-Json | Set-Content "$classes/actor.lighting.mixins.json" -Encoding ascii
+}
 if ($HandAtlas) {
     @('[[mixins]]', 'config="actor.atlas.mixins.json"') | Add-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
     @{
@@ -74,6 +110,26 @@ if ($HandAtlas) {
         client = @('GuiItemAtlasMixin')
         injectors = @{ defaultRequire = 1 }
     } | ConvertTo-Json | Set-Content "$classes/actor.atlas.mixins.json" -Encoding ascii
+}
+if ($ProtectedActors) {
+    $installedInputs = @{}
+    foreach ($file in ($Mods + $ClientMods)) {
+        $installedInputs[(Split-Path $file -Leaf)] = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
+    }
+    $null = New-Item "$base/protected-actors" -ItemType File
+    $formatArgs = @()
+    if ($LegacyActors) { $formatArgs += '--legacy' }
+    & node "$PSScriptRoot/../../../../tools/skin-service/make-actors.mjs" "$base/Server/test-input" @formatArgs
+    if ($LASTEXITCODE) { throw 'Cannot generate server-only actor fixtures' }
+    @('[[mixins]]', 'config="actor.traffic.mixins.json"') | Add-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
+    @{
+        required = $true
+        minVersion = '0.8'
+        package = 'dev.engine_room.flywheel.actorcheck.mixin'
+        compatibilityLevel = 'JAVA_25'
+        client = @('SkinTrafficMixin')
+        injectors = @{ defaultRequire = 1 }
+    } | ConvertTo-Json | Set-Content "$classes/actor.traffic.mixins.json" -Encoding ascii
 }
 foreach ($role in $actorRoles) {
     $dir = "$base/$role"
@@ -86,6 +142,12 @@ foreach ($role in $actorRoles) {
     @('-cp',('"' + ($runtime -join ';') + '"')) | Set-Content -Encoding utf8 "$dir/classpath.txt"
     $launch.args = @("-Dactor.mode=$Mode", "-Dactor.role=$role") +
         @($launch.args | Where-Object { $_ -notmatch '^-Dfml\.modFolders=' })
+    if ($LegacyActors) { $launch.args = @('-Dactor.legacy=true') + $launch.args }
+    if ($YsmMaid) { $launch.args = @('-Dactor.ysmMaid=true') + $launch.args }
+    if ($ExactReturn) { $launch.args = @('-Dactor.exactReturn=true') + $launch.args }
+    if ($ProtectedActors -and $role -ne 'Server') {
+        Copy-Item -LiteralPath "$PSScriptRoot/../protected/writes.jfc" -Destination $dir
+    }
     if ($HandAtlas -and $role -ne 'Server') { $launch.args = @('-Dhand.atlas=true') + $launch.args }
     if ($HandLive -and $role -ne 'Server') { $launch.args = @('-Dhand.live=true') + $launch.args }
     if ($HandReverse -and $role -ne 'Server') { $launch.args = @('-Dhand.reverse=true') + $launch.args }
@@ -95,6 +157,10 @@ foreach ($role in $actorRoles) {
     }
     if ($role -ne 'Server' -and $ShaderPack) {
         $launch.args = @("-Dactor.expectedBackend=$ExpectedBackend") + $launch.args
+        if ($LocalAvatar -and ('RP_MODE=3' -in $PackOptions -or
+                ('NORMAL_MAPPING=true' -in $PackOptions -and 'SPECULAR_MAPPING=true' -in $PackOptions))) {
+            $launch.args = @('-Dactor.expectMaps=true') + $launch.args
+        }
     }
     $launch | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 "$dir/launch.json"
     $null = New-Item "$dir/config","$dir/mods" -ItemType Directory -Force
@@ -115,9 +181,14 @@ foreach ($role in $actorRoles) {
         if ($role -eq 'ViewerA' -and $ViewerAConfig) {
             Copy-Item -LiteralPath $ViewerAConfig -Recurse -Destination "$dir/config"
         }
+        if ($LocalAvatar) {
+            $null = New-Item "$dir/config/yes_steve_model/custom" -ItemType Directory -Force
+            Copy-Item -LiteralPath $LocalAvatar -Destination "$dir/config/yes_steve_model/custom/light_probe" -Recurse
+        }
         if ($ShaderPack) {
             $null = New-Item -Path "$dir/shaderpacks" -ItemType Directory -Force
             Copy-Item -LiteralPath $ShaderPack -Destination "$dir/shaderpacks/actor.zip"
+            if ($PackOptions) { $PackOptions | Set-Content -Encoding ascii "$dir/shaderpacks/actor.zip.txt" }
             @('enableShaders=true', 'shaderPack=actor.zip') | Set-Content -Encoding ascii "$dir/config/iris.properties"
         }
         'showLoadWarnings = false' | Set-Content -Encoding ascii "$dir/config/neoforge-client.toml"
@@ -143,7 +214,7 @@ function Wait-ActorMilestone([string] $Role, [string] $Pattern) {
         foreach ($entry in $script:launched.GetEnumerator()) {
             $log = "$base/$($entry.Key)/$($entry.Key).log"
             $body = if (Test-Path $log) { Get-Content $log -Raw }
-            if ($body -match 'ACTOR_FAIL|Encountered an unexpected exception|Failed to load mods|ModLoadingException: Loading errors|Game crashed! Crash report saved') {
+            if ($body -match 'ACTOR_FAIL|java\.lang\.OutOfMemoryError|Encountered an unexpected exception|Failed to load mods|ModLoadingException: Loading errors|Game crashed! Crash report saved') {
                 throw "See $log"
             }
             if ($entry.Key -eq $Role -and $body -match $Pattern) { return }
@@ -155,10 +226,41 @@ function Wait-ActorMilestone([string] $Role, [string] $Pattern) {
     } while ((Get-Date) -lt $end)
     throw "Timed out waiting for $Role $Pattern"
 }
+$serverEnv = @{}
+$pgData = $null
 try {
-    $script:launched.Server = Start-ViewerProbeProcess Server -Isolate
+    if ($PgBin) {
+        # Disposable local writer for the same scenario as SQLite. No inherited settings or client credentials.
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+        try {
+            $listener.Start()
+            $dbPort = $listener.LocalEndpoint.Port
+        } finally { $listener.Stop() }
+        if ($dbPort -eq $port) { throw 'Game and database port collision' }
+        $serverEnv = @{
+            FW_PG_HOST = '127.0.0.1'; FW_PG_PORT = "$dbPort"; FW_PG_DATABASE = 'postgres'
+            FW_PG_USER = 'actor_probe'; FW_PG_PASSWORD = [guid]::NewGuid().ToString('N'); FW_PG_INIT = 'true'
+        }
+        $pgData = "$base/Server/actor-pg"
+        $pw = "$base/Server/pg-$([guid]::NewGuid().ToString('N')).tmp"
+        try {
+            Set-Content -LiteralPath $pw -Value $serverEnv.FW_PG_PASSWORD -Encoding ascii
+            & "$PgBin/initdb.exe" -D $pgData -U actor_probe --no-locale --no-sync -E UTF8 --auth=scram-sha-256 "--pwfile=$pw"
+            if ($LASTEXITCODE) { throw 'Cannot initialize disposable database' }
+        } finally { Remove-Item -LiteralPath $pw -ErrorAction SilentlyContinue }
+        $ctl = Start-Process -FilePath "$PgBin/pg_ctl.exe" -WindowStyle Hidden -PassThru `
+            -ArgumentList @('-D',"`"$pgData`"",'-l',"`"$base/Server/postgres.log`"",'-o',"`"-h 127.0.0.1 -p $dbPort`"",'-w','start') `
+            -RedirectStandardOutput "$base/Server/pg-start.log" -RedirectStandardError "$base/Server/pg-start.err"
+        if (!$ctl.WaitForExit(75000) -or $ctl.ExitCode) { throw 'Cannot start disposable database' }
+    }
+    $script:launched.Server = Start-ViewerProbeProcess Server -Isolate -Variables $serverEnv
     Wait-ActorMilestone Server 'Done \('
-    $script:launched.ViewerA = Start-ViewerProbeProcess ViewerA -Isolate
+    if ($ProtectedActors) {
+        $database = if ($PgBin) { 'POSTGRESQL' } else { 'SQLITE' }
+        Wait-ActorMilestone Server "Flywheel-AIC asset service started \($database,"
+        Write-Host "ACTOR_DATABASE $database"
+    }
+    $script:launched.ViewerA = Start-ViewerProbeProcess ViewerA -Isolate -HeapMiB $ViewerAHeapMiB
     if ($SecondViewer) { $script:launched.ViewerB = Start-ViewerProbeProcess ViewerB -Isolate }
     Wait-ActorMilestone ViewerA 'ACTOR_CLIENT_PASS'
     if ($SecondViewer) { Wait-ActorMilestone ViewerB 'ACTOR_CLIENT_PASS' }
@@ -171,10 +273,29 @@ try {
         if ($lines -match 'ACTOR_FAIL|Encountered an unexpected exception') { throw "See $role.log" }
         $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC|BLADE_|MAID_|HAND_TIMING_|HAND_FIXTURE_|HAND_ATLAS_|HAND_FRAME_PASS|SUBMISSION_PASS' }
     }
+    if ($ProtectedActors) {
+        & "$PSScriptRoot/Test-ActorTraffic.ps1" -RunDirectory $base
+        $clients = @("$base/ViewerA", "$base/ViewerB")
+        foreach ($client in $clients) {
+            if (!(Select-String -LiteralPath "$client/$(Split-Path $client -Leaf).log" -SimpleMatch 'ACTOR_SESSION_EMPTY')) {
+                throw "Missing logout check in $client"
+            }
+        }
+        $java = (Get-Content "$base/ViewerA/launch.json" -Raw | ConvertFrom-Json).java
+        & $java "$PSScriptRoot/../protected/WriteAudit.java" "$base/ViewerA/ViewerA.jfr" "$base/ViewerB/ViewerB.jfr"
+        if ($LASTEXITCODE) { throw 'Client file write audit failed' }
+        foreach ($asset in 'bell','courier','jade') {
+            & "$PSScriptRoot/../protected/Inspect-Clients.ps1" -Clients $clients -Asset "$base/Server/test-input/$asset.fwskin" -InstalledModHashes $installedInputs
+        }
+    }
     Write-Host "ACTOR_RUN_PASS mode=$Mode test=$test"
 } finally {
     foreach ($process in $script:launched.Values) {
         if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
         $process.Dispose()
+    }
+    if ($pgData -and (Test-Path -LiteralPath "$pgData/postmaster.pid")) {
+        & "$PgBin/pg_ctl.exe" -D $pgData -m fast -w stop
+        if ($LASTEXITCODE) { throw 'Cannot stop disposable database' }
     }
 }

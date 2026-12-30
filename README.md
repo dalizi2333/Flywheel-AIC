@@ -13,7 +13,7 @@
 
 ### Flywheel-AIC
 
-[Install Flywheel-AIC and verify standalone mods](docs/aic-install.md) · [Desktop libraries and companion forks](standalone/MODULES.md) · [Stage](standalone/README.md) · [Minecraft development plan](log/26.1.2-gpu-item-vertices-plan.md) · [Session skins](docs/session-skins.md) · [SQLite and PostgreSQL](docs/asset-database.md)
+[Install Flywheel-AIC and verify standalone mods](docs/aic-install.md) · [Desktop libraries and companion forks](standalone/MODULES.md) · [Stage](standalone/README.md) · [Minecraft development plan](log/26.1.2-gpu-item-vertices-plan.md) · [Session skins](docs/session-skins.md) · [Protected mobs and blades](docs/protected-actors.md) · [YSM and Iris](docs/ysm-iris.md) · [SQLite and PostgreSQL](docs/asset-database.md)
 
 Build the Java 21 renderer independently with `./gradlew -p standalone desktopLibraries`. The Minecraft build uses Java 25 and includes the shared renderer sources. Desktop hosts manage their own GL context. The standalone libraries do not require a Minecraft installation.
 

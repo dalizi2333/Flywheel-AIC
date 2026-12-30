@@ -8,7 +8,8 @@ param(
     [string] $Variant,
     [string] $AvatarAsset,
     [switch] $SelfTest,
-    [hashtable] $VerifiedFiles
+    [hashtable] $VerifiedFiles,
+    [hashtable] $InstalledModHashes
 )
 $ErrorActionPreference = 'Stop'
 if (!$SelfTest -and !$Clients.Count) { throw 'Supply -Clients or -SelfTest' }
@@ -395,10 +396,19 @@ foreach ($dir in $Clients) {
     if ($Variant) { $scan.IncludeVariant($data,$variantData) }
     if ($AvatarAsset) { $scan.IncludeAvatar($extraData) }
     $reused = 0
+    $installed = 0
     foreach ($item in Get-ChildItem -LiteralPath $root.FullName -Recurse -Force) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link $($item.FullName)" }
         if (!$item.PSIsContainer) {
             try {
+                # An exact input JAR match proves no bytes were added. Avoid unpacking the
+                # unrelated high-resolution art. Always inspect new files, databases and caches.
+                if ($InstalledModHashes -and $item.Extension -eq '.jar' -and
+                    $item.Directory.FullName -eq (Join-Path $root.FullName 'mods') -and $InstalledModHashes.ContainsKey($item.Name)) {
+                    if ((Get-ClientFileDigest $item.FullName) -cne $InstalledModHashes[$item.Name]) { throw 'Installed mod changed' }
+                    $installed++
+                    continue
+                }
                 if ($null -eq $VerifiedFiles -or $item.Length -lt 48) {
                     $scan.FileAt($item.FullName)
                     continue
@@ -423,7 +433,8 @@ foreach ($dir in $Clients) {
             catch { throw "Inspection failed for $($item.FullName): $($_.Exception.Message)" }
         }
     }
+    if ($InstalledModHashes -and $installed -ne $InstalledModHashes.Count) { throw "Missing original inputs in $dir" }
     $cacheStats = if ($null -ne $VerifiedFiles) { " sha256Reused=$reused" }
     $fixtures = if ($AvatarAsset) { "$magic+$extraMagic" } else { $magic }
-    Write-Output "PROTECTED_CLIENT_DISK_PASS $($root.Name) files=$($scan.Files + $reused) entries=$($scan.Entries) images=$($scan.Images) scannedBytes=$($scan.Bytes)$cacheStats fixture=$fixtures"
+    Write-Output "PROTECTED_CLIENT_DISK_PASS $($root.Name) files=$($scan.Files + $reused) unchangedInputs=$installed entries=$($scan.Entries) images=$($scan.Images) scannedBytes=$($scan.Bytes)$cacheStats fixture=$fixtures"
 }

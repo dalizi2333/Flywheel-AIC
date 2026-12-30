@@ -15,7 +15,7 @@ class WriteAudit {
 		if (args.length < 2 || args.length > 4) throw new IllegalArgumentException("Expected all clients plus any rejoins");
 		Path run = Path.of(args[0]).toAbsolutePath().getParent().getParent();
 		boolean tracking = Files.isRegularFile(run.resolve("tracking"));
-		boolean instances = Files.isRegularFile(run.resolve("instance")) || Files.isRegularFile(run.resolve("burst"))
+		boolean instances = Files.isRegularFile(run.resolve("protected-actors")) || Files.isRegularFile(run.resolve("instance")) || Files.isRegularFile(run.resolve("burst"))
 				|| Files.isRegularFile(run.resolve("avatar"));
 		var pending = new HashSet<>(Set.of("ViewerA.jfr", "ViewerB.jfr"));
 		int rejoin = rejoinB(run);
@@ -60,12 +60,13 @@ class WriteAudit {
 		if (tracking) last = role.equals("ViewerA") ? 11 : 12;
 		if (reuse) last = role.equals("ViewerA") ? 7 : 8;
 		if (Files.isRegularFile(run.resolve("cluster")) || Files.isRegularFile(run.resolve("combined"))) last = 7;
+		if (Files.isRegularFile(run.resolve("protected-actors"))) last = 13;
 		for (int phase = first; phase <= last; phase++) expected.add(role + ".receipt" + phase);
 		return expected;
 	}
 
 	static void inspect(Path file, boolean instances) throws Exception {
-		int writes = 0;
+		int writes = 0, resizeMessages = 0;
 		var paths = new HashSet<String>();
 		var receipts = new HashSet<String>();
 		try (var recording = new RecordingFile(file)) {
@@ -82,6 +83,26 @@ class WriteAudit {
 				if (trace == null) throw new AssertionError("Missing FileWrite stack");
 				for (var frame : trace.getFrames()) {
 					var type = frame.getMethod().getType().getName();
+					if (type.startsWith("dev.engine_room.flywheel.backend.actor.SessionParts") ||
+							type.startsWith("dev.engine_room.flywheel.backend.actor.SkinnedEntityPass") ||
+							type.startsWith("io.github.tt432.dokimobs.DokiSink") ||
+							type.startsWith("io.github.tt432.dokimobs.DokiSkinPose") ||
+							type.startsWith("mods.flammpfeil.slashblade.client.renderer.util.BladeRenderState") ||
+							type.startsWith("com.github.tartaricacid.touhoulittlemaid.client.renderer.BedrockPose$SkinPose") ||
+							type.startsWith("mods.flammpfeil.slashblade.client.renderer.util.BladeGeometry") ||
+							type.startsWith("com.github.tartaricacid.touhoulittlemaid.client.renderer.MaidGeometry")) {
+						// DynamicUniformStorage logs capacity changes even on a public blade. Count only
+						// that specific engine diagnostic, and still inspect both logs for byte residue.
+						boolean diagnostic = (path == null || path.replace('\\', '/').matches("logs/(latest|debug)\\.log"))
+								&& trace.getFrames().stream().anyMatch(f -> f.getMethod().getType().getName()
+										.equals("net.minecraft.client.renderer.DynamicUniformStorage")
+										&& f.getMethod().getName().equals("writeUniform"))
+								&& trace.getFrames().stream().anyMatch(f -> f.getMethod().getType().getName()
+										.startsWith("org.apache.logging.log4j."));
+						if (!diagnostic) throw new AssertionError("Client file write from " + type + " to " + path);
+						resizeMessages++;
+						continue;
+					}
 					if (type.startsWith("dev.engine_room.flywheel.api.skin.") ||
 							type.startsWith("com.elfmcys.ysm.client.render.gpu.") ||
 							type.startsWith("cn.sh1rocu.tacz.compat.meshloader.render.ShaderMesh") ||
@@ -100,7 +121,7 @@ class WriteAudit {
 		};
 		if (!receipts.equals(expected)) throw new AssertionError("Missing known writes in " + file + " " + receipts);
 		System.out.println("PROTECTED_WRITE_PASS " + file.getFileName() + " writes=" + writes +
-				" paths=" + paths.size() + " controls=" + receipts.size());
+				" paths=" + paths.size() + " controls=" + receipts.size() + " actorResizeFrames=" + resizeMessages);
 		if (Boolean.getBoolean("verbose")) paths.forEach(System.out::println);
 	}
 }

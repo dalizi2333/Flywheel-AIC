@@ -7,7 +7,7 @@
 |内容|不开光影|Iris 光影开启|
 |---|---|---|
 |常规世界实例|Flywheel indirect，取决于硬件和配置|无兼容扩展的既有测试回退到 `flywheel:off`。下述兼容组合运行 `colorwheel:indirect`|
-|YSM 角色|宿主选模型，算局部动作，Flywheel 的 GlBuffer 持有网格。可选 GpuPose 层次和约束求解，YSM 的 BonePipeline 驱动顶点蒙皮和透明合成|同一套骨骼路径，在世界合成后绘制身体。保持自身材质和深度，跳过阴影阶段和光影手部。可见不代表加入了光影包的 G-buffer、投影或全局光照|
+|YSM 角色|宿主选模型，算局部动作，Flywheel 的 GlBuffer 持有网格。可选 GpuPose 层次和约束求解，YSM 的 BonePipeline 驱动顶点蒙皮和透明合成|1.0.7.5 配套版在 [Iris 的实体、手部与阴影阶段](ysm-iris.md)使用同一套骨骼和材质。光影包可使用角色写入的场景深度做景深。不兼容时保留旧合成路径|
 |TaCZ 独立枪身|宿主更新时间线和刚体矩阵。符合条件的 cutout 走 FlywheelParts 和 RigidPartMesh，三段合并成一次索引绘制|宿主的 ShaderMesh 上传 Iris 格式网格，用对应的手部或世界程序逐段绘制。常规世界后端改变不会自动合并这些段|
 |TaCZ 原生方块枪身|近景高模的地面和第三人称可复用 ActorMesh 和逐部件姿态，附件仍由宿主处理|按宿主原有世界提交，不对该类枪开启 ActorMesh|
 

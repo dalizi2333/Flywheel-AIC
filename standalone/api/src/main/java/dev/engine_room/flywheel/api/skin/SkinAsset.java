@@ -6,10 +6,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Bounded immutable FWS1/FWS2 display mesh or FWY1/FWY2 avatar. No format accepts executable
@@ -140,6 +142,8 @@ public final class SkinAsset {
 	public SkinPixels icon() { return icon; }
 	public int partCount() { return parts.size(); }
 	public int vertexCount() { return vertices; }
+	/** Immutable, in the order the author supplied. */
+	public Set<String> partNames() { return Collections.unmodifiableSet(parts.keySet()); }
 	public Part part(String name) { return parts.get(name); }
 
 	@FunctionalInterface

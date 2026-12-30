@@ -99,7 +99,9 @@ pwsh -NoProfile -File neoforge/src/verification/handoff/run.ps1 -PgBin build/pgt
 
 ### 光影、角色和授权交接
 
-开启 Iris 时，旧版 YSM 会拒绝上传会话角色。配套的 [YSM 版本](https://github.com/dalizi2333/YesSteveModel/commit/ee7d43eab92f531edf3171e17504ab78043ac03c)在光影合成后、清除世界深度前绘制角色。模型仍走 YSM 的材质光照，不参与光影包的投影、景深和实体着色。第一人称手臂及阴影阶段保留宿主路径。TaCZ 独立枪身则接入光影包的手部或实体程序。
+当前 `flywheel_aic 1.0.7.5` 配套 YSM 使用[光影包的实体、手部和阴影程序](ysm-iris.md)。受保护角色按世界合成前写入和保留的深度验证，合成后检查最终画面对比度。以下保留旧版本的逐像素对照。
+
+开启 Iris 时，早期 YSM 会拒绝上传会话角色。上一轮的 [YSM 版本](https://github.com/dalizi2333/YesSteveModel/commit/ee7d43eab92f531edf3171e17504ab78043ac03c)在光影合成后、清除世界深度前绘制角色。模型仍走 YSM 的材质光照，不参与光影包的投影、景深和实体着色。第一人称手臂及阴影阶段保留宿主路径。TaCZ 独立枪身则接入光影包的手部或实体程序。
 
 两轮使用共享服组、三件附件、FWS2 马娘枪和 FWY2 角色。仅 A 安装光影。A 在二服持枪、丢地、看 B 拾取期间逐帧检查可见样本。另在角色授权有效的七个阶段各抽一帧，用[主目标回读](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/AvatarFrame.java)比较角色绘制前后及最终画面 RGB。测试时调整了相机方向，让第一人称武器与 B 分开，避免近处武器挡住角色。下表统计功能探针开启时的样本，不能据此比较帧率。
 

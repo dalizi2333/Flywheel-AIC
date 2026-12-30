@@ -29,7 +29,19 @@ public final class ItemSkinInstance {
 
 	private static final ConcurrentMap<Identifier, Function<ItemStack, @Nullable Identifier>> HOSTS = new ConcurrentHashMap<>();
 
+	private static final Set<Identifier> DISPLAY_HOSTS = ConcurrentHashMap.newKeySet();
+
 	private ItemSkinInstance() {}
+
+	/** Also inspect tracked non-player hands, item frames and subclasses (e.g. sword stands). */
+	public static void registerDisplayHost(Identifier adapter, Function<ItemStack, @Nullable Identifier> content) {
+		registerHost(adapter, content);
+		DISPLAY_HOSTS.add(adapter);
+	}
+
+	public static boolean displays(Identifier adapter) {
+		return DISPLAY_HOSTS.contains(adapter);
+	}
 
 	/** Register once from the common mod entry point. Inspect the server stack, not a client item ID. */
 	public static void registerHost(Identifier adapter, Function<ItemStack, @Nullable Identifier> content) {

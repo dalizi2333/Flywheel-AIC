@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
+import com.mojang.blaze3d.opengl.GlTexture;
 import com.mojang.logging.LogUtils;
 
 import dev.engine_room.flywheel.api.asset.RenderAssets;
@@ -15,9 +16,11 @@ import dev.engine_room.flywheel.backend.gl.buffer.GlBuffer;
 import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 /** Test-only observations of a client-only YSM jar. Never select a local skin or retain model data. */
@@ -27,11 +30,13 @@ public final class AvatarCheck {
 	private static int vanilla, query, draws, samples, texture;
 	private static long revision, closedRevision;
 	private static int armFrames;
-	private static boolean checkingArm, checkingSelector;
+	private static boolean checkingArm, checkingSelector, pack;
 	private static CompletableFuture<Void> reload;
 	private static String closeFailure;
 
 	static void install() {
+		if (Probe.HANDOFF_AVATAR && Probe.SHADERS)
+			NeoForge.EVENT_BUS.addListener(RenderLevelStageEvent.AfterLevel.class, event -> AvatarFrame.composited());
 		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> {
 			vanilla = draws = samples = 0;
 			if (Probe.SHARED) SharedAvatarCheck.beginFrame();
@@ -62,9 +67,33 @@ public final class AvatarCheck {
 		if (player != null && player.getId() == id) vanilla++;
 	}
 
+	public static void beginPack() {
+		if (!Probe.SHADERS || !Probe.REMOTE_PAIR || ShadersModHelper.isRenderingShadowPass()) return;
+		pack = true;
+		beginDraw();
+	}
+
+	public static void endPack(AbstractTexture texture, int buffer, int count, int palette, ByteBuffer cpu) {
+		if (!pack) return;
+		try {
+			var model = remote("remoteModel");
+			if (model == null || buffer(model) != buffer || field(model, "palette") != cpu
+					|| (int) field(field(model, "mesh"), "solidCount") != count
+					|| (int) field(model, "texture") != ((GlTexture) texture.getTexture()).glId())
+				throw new AssertionError("Wrong remote avatar mesh or material in entity pass");
+			if (Probe.HANDOFF_AVATAR) HandoffAvatarCheck.bound(null);
+			endDraw(true, field(model, "mesh"), cpu, null, palette);
+		} finally {
+			pack = false;
+		}
+	}
+
 	public static void beginDraw() {
 		if (!Probe.AVATAR && !Probe.REMOTE_PAIR) return;
-		if (Probe.HANDOFF_AVATAR && Probe.SHADERS) AvatarFrame.begin();
+		if (Probe.HANDOFF_AVATAR && Probe.SHADERS) {
+			if (!pack) throw new AssertionError("Shader handoff took the post-composite fallback");
+			AvatarFrame.begin();
+		}
 		query = glGenQueries();
 		glBeginQuery(GL_SAMPLES_PASSED, query);
 	}

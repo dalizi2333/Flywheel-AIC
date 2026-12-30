@@ -31,6 +31,7 @@ final class Probe {
 	static final boolean OPTICS = has("optics");
 	static final boolean MATERIAL = has("item-material");
 	static final boolean SHADERS = has("shaderpack");
+	static final boolean REQUIRE_PBR = has("require-pbr");
 	static final int MENUS = SHADERS ? 4 : 3;
 	static final boolean SHARED = has("shared-avatars");
 	static final boolean SPLIT = has("split-views");

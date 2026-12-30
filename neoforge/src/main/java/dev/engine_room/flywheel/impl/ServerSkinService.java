@@ -7,6 +7,7 @@ import com.mojang.logging.LogUtils;
 import org.jetbrains.annotations.Nullable;
 
 import dev.engine_room.flywheel.api.skin.AppearanceMenu;
+import dev.engine_room.flywheel.api.skin.EntitySkinHost;
 import dev.engine_room.flywheel.api.skin.ItemSkinInstance;
 import dev.engine_room.flywheel.api.skin.SkinAvatarUpdate;
 import dev.engine_room.flywheel.api.skin.SkinRegistry;
@@ -80,6 +81,7 @@ final class ServerSkinService {
 		if (System.getProperty("flywheel.skin.demo.port") != null && System.getenv("FW_PG_HOST") == null) return null;
 		var service = new ServerSkinService();
 		var bus = NeoForge.EVENT_BUS;
+		bus.addListener(SkinTargetCommands::register);
 		bus.addListener(ServerStartedEvent.class, event -> service.start(event.getServer()));
 		bus.addListener(OnDatapackSyncEvent.class, event -> {
 			if (event.getPlayer() == null && service.packs != null)
@@ -92,14 +94,21 @@ final class ServerSkinService {
 
 	private void start(MinecraftServer server) {
 		if (dispatch == null) {
-			if (defaults) {
-				// Host entry points are all installed by the first ServerStartedEvent. Add their
-				// observers only once, including when starting a second integrated world.
-				var all = new ArrayList<>(adapters);
-				for (var host : ItemSkinInstance.hosts())
+			// Resolve common registrations only once, after all mod constructors have run.
+			var all = new ArrayList<>(adapters);
+			for (var host : ItemSkinInstance.hosts()) {
+				if (ItemSkinInstance.displays(host)) all.removeIf(route -> route.handles(host));
+				if ((defaults || ItemSkinInstance.displays(host)) && all.stream().noneMatch(route -> route.handles(host)))
 					all.add(new ServerSkinBindings(host, null, true, flag("FW_ITEM_OBSERVERS", true)));
-				adapters = List.copyOf(all);
 			}
+			for (var host : EntitySkinHost.hosts().values()) {
+				if (ItemSkinInstance.hasHost(host.adapter()))
+					throw new IllegalStateException("Ambiguous skin host " + host.adapter());
+				// Even an explicit FW_TARGET must never bypass entity visibility.
+				all.removeIf(route -> route.handles(host.adapter()));
+				all.add(new ServerSkinBindings(host));
+			}
+			adapters = List.copyOf(all);
 			dispatch = new SkinDispatch<>(adapters);
 		}
 		var log = LogUtils.getLogger();

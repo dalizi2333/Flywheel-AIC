@@ -12,4 +12,6 @@ Java 25 管理工具 `Manage.java` 加 `--local 游戏目录` 时管理 [SQLite 
 
 省略 `-Choice` 查询直接绑定。套件内使用 `./operator/local.ps1`，可省略 `-Classpath`。脚本仅操作指定目录的 SQLite，外部数据库继续使用 [PostgreSQL 管理端 Java 命令](../../docs/flywheel-aic-postgres.md#管理工具)。
 
+管理端可用 [PackParts.java](PackParts.java) 把作者自己的分组 OBJ 和 PNG 打包成 FWS1 或 FWS2。用 [受保护生物与拔刀剑](../../docs/protected-actors.md)中的 `/aic_target` 查询实体或主手物品目标。管理员通过 `FW_ADAPTER` 和 `FW_TARGET` 指定要管理的单个目标，按观察者 UUID 操作授权。
+
 其他模组可以使用 [EntitySkins](../../docs/entity-skins.md) 按实体选择本地外观。此接口没有启动额外服务或要求访问数据库。

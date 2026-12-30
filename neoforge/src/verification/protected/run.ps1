@@ -221,6 +221,7 @@ if ($IrisFixture) {
     if ($packs.Count -ne 1 -or $packs[0].Name -cnotmatch '^[A-Za-z0-9._+-]+\.zip$') { throw 'Expected one named shader pack ZIP' }
     $pack = $packs[0].Name
     $pack | Set-Content -Encoding ascii "$base/shaderpack"
+    if ($RequirePbrSamplers) { $null = New-Item "$base/require-pbr" -ItemType File }
     $viewer = "$base/ViewerA"
     $null = New-Item -ItemType Directory "$viewer/mods" -Force
     foreach ($prefix in 'iris','sodium-neoforge') {
@@ -397,6 +398,10 @@ function Wait-ProbeFiles([string[]] $Names, [string] $Restart) {
     $until = (Get-Date).AddMinutes(3)
     while ($true) {
         if ((Get-ChildItem "$base/FAIL-*") -or (Get-Date) -gt $until) { throw "Probe failure waiting for $Names" }
+        # A broken client can leave background worker threads alive after the crash report.
+        foreach ($role in 'ViewerA','ViewerB','ViewerC','Server','Second') {
+            if (Test-Path "$base/$role/crash-reports/crash-*.txt") { throw "See $base/$role/crash-reports" }
+        }
         if (!($Names | Where-Object { !(Test-Path -LiteralPath "$base/$_") })) { return }
         if (($server.HasExited -and !(Test-Path "$base/server.pass")) -or
             ($second -and $second.HasExited -and !(Test-Path "$base/second.pass")) -or

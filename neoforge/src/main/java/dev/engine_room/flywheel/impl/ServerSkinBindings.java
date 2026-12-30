@@ -10,6 +10,8 @@ import java.util.concurrent.TimeUnit;
 import com.mojang.logging.LogUtils;
 import org.jetbrains.annotations.Nullable;
 
+import dev.engine_room.flywheel.api.skin.EntitySkinHost;
+import dev.engine_room.flywheel.api.skin.ItemSkinInstance;
 import dev.engine_room.flywheel.api.skin.SkinChoices.Option;
 import dev.engine_room.flywheel.api.skin.SkinAvatarEffectsReady;
 import dev.engine_room.flywheel.api.skin.SkinItemMaterialReady;
@@ -41,6 +43,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 	private final @Nullable Identifier content;
 	private final ItemSkinViews instances;
 	private final AvatarSkinViews avatars;
+	private final EntitySkinViews entities;
 	// A dropped item can return to the same connection after its session entry was discarded.
 	private long wireRevision = 1;
 	private SkinRegistry registry;
@@ -91,10 +94,24 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 	}
 
 	ServerSkinBindings(Identifier adapter, @Nullable Identifier content, boolean items, boolean observers) {
+		this(adapter, content, items, observers, null);
+	}
+
+	ServerSkinBindings(EntitySkinHost host) {
+		this(host.adapter(), null, false, true, host);
+	}
+
+	private ServerSkinBindings(Identifier adapter, @Nullable Identifier content, boolean items, boolean observers,
+			@Nullable EntitySkinHost host) {
 		this.adapter = adapter;
+		entities = host == null ? null : new EntitySkinViews(host, this::untrack);
 		this.content = content;
 		avatars = SkinAvatarUpdate.ADAPTER.equals(adapter) ? new AvatarSkinViews(observers) : null;
 		instances = items ? new ItemSkinViews(adapter, content, observers) : null;
+	}
+
+	boolean handles(Identifier id) {
+		return adapter.equals(id);
 	}
 
 	boolean offers(Identifier requested, Identifier item, boolean self) {
@@ -120,6 +137,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 	}
 
 	void start(SkinRegistry registry) {
+		if (instances != null) instances.start();
 		this.registry = registry;
 	}
 
@@ -127,8 +145,8 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 		if (avatars != null) avatars.ready(player, remote);
 	}
 
-	void untrack(ServerPlayer viewer, ServerPlayer subject) {
-		var target = SkinRemoteAvatarUpdate.target(subject.getUUID());
+	void untrack(ServerPlayer viewer, Entity subject) {
+		var target = entities != null ? EntitySkinHost.key(subject.getUUID()) : SkinRemoteAvatarUpdate.target(subject.getUUID());
 		var id = new Target(viewer.getUUID(), target.toString());
 		var state = sessions.get(id);
 		if (state == null || state.connection != viewer.connection || state.source != subject) return;
@@ -152,19 +170,23 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 
 	void scan(MinecraftServer server) {
 		var online = new HashSet<Target>();
-		var views = avatars != null ? avatars.scan(server) : instances == null ? null : instances.scan(server);
+		var views = entities != null ? entities.scan(server) : avatars != null ? avatars.scan(server)
+				: instances == null ? null : instances.scan(server);
 		boolean refill = pending.isEmpty() && !resolving && deliveries.isEmpty();
 		for (var player : server.getPlayerList().getPlayers()) {
 			// Both install and clear must be supported before issuing any lookup.
 			if (avatars == null && (!NetworkRegistry.hasChannel(player.connection, SkinModelUpdate.TYPE.id())
 					|| !NetworkRegistry.hasChannel(player.connection, SkinUpdate.TYPE.id()))) continue;
+			// Display hosts were introduced with the per-adapter handshake. Older clients may
+			// support FWS1 elsewhere without having a renderer for this weapon.
+			if (instances != null && ItemSkinInstance.displays(adapter) && !SkinItemMaterialReady.receivedFrom(player, adapter)) continue;
 			Map<Identifier, Entity> visible = views == null ? Map.of(content, player) : views.getOrDefault(player, Map.of());
 			for (var entry : visible.entrySet()) {
 				var target = entry.getKey();
 				var id = new Target(player.getUUID(), target.toString());
 				online.add(id);
 				var state = sessions.get(id);
-				if (state == null || !state.current(player) || (avatars != null && state.source != entry.getValue())) {
+				if (state == null || !state.current(player) || ((avatars != null || entities != null) && state.source != entry.getValue())) {
 					if (state != null) clear(player, state);
 					state = new Session(player, target);
 					sessions.put(id, state);
@@ -262,6 +284,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 		}
 		if (row.asset() == null || row.asset().isAvatar() != (avatars != null) || System.nanoTime() - state.renewed > LEASE ||
 				(avatars != null && !avatars.visible(player, state.source, state.target)) ||
+				(entities != null && !entities.visible(player, state.source, state.target)) ||
 				(instances != null && !instances.visible(player, state.source, state.target))) {
 			clear(player, state);
 			return;
@@ -303,6 +326,7 @@ final class ServerSkinBindings implements SkinDispatch.Adapter<MinecraftServer> 
 		registry = null;
 		resolving = offline = false;
 		if (instances != null) instances.reset();
+		if (entities != null) entities.reset();
 		sessions.clear();
 		if (avatars != null) avatars.reset();
 		references.clear();

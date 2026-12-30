@@ -12,7 +12,7 @@
   "client": [
     "SubmissionMixin", "SubmissionCountsMixin", "SubmissionHostMixin", "SubmissionGroupMixin",
     "ActionArmMixin", "ActionBodyMixin",
-    "WorldInstanceMixin", "WorldSamplesMixin", "InboxMixin", "AvatarSamplesMixin", "AvatarVanillaMixin", "AvatarCloseMixin",
+    "WorldInstanceMixin", "WorldSamplesMixin", "InboxMixin", "AvatarSamplesMixin", "AvatarPackMixin", "AvatarVanillaMixin", "AvatarCloseMixin",
     "BakeGateMixin", "BakeDiscardMixin", "BakeTakeMixin",
     "SelectorCardMixin", "SelectorMaterialMixin",
     "WorkbenchPipMixin", "WorkbenchSubmitMixin", "WorkbenchClockMixin", "OpticCompositeMixin", "GuiItemAtlasMixin"

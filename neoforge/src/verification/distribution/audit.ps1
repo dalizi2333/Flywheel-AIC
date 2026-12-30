@@ -60,7 +60,7 @@ foreach ($file in @($Backend) + $Downstream) {
         }
         if ($isBackend) {
             if (($ids -join ',') -ne 'flywheel,flywheel_aic' -or
-                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.4"' -or
+                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.5"' -or
                     !$zip.GetEntry('dev/engine_room/flywheel/backend/actor/ActorRenderer.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/api/skin/AppearanceMenu.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/impl/SkinTransport.class')) {
@@ -83,8 +83,8 @@ foreach ($file in @($Backend) + $Downstream) {
             $side = if ($ids -contains 'vanillin') { 'CLIENT' } else { 'BOTH' }
             $range = if ($ids -contains 'vanillin') { '[1.0.7,1.1)' }
                 elseif ($ids -contains 'tacz_aic') { '[1.0.7.4,1.1)' }
-                elseif ($ids -contains 'slashblade_aic' -or $ids -contains 'touhou_little_maid_aic') { '[1.0.7.3,1.1)' }
-                elseif ($ids -contains 'dokimobs_aic') { '[1.0.7.2,1.1)' }
+                elseif ($ids -contains 'slashblade_aic' -or $ids -contains 'touhou_little_maid_aic' -or
+                        $ids -contains 'dokimobs_aic' -or $ids -contains 'ysm_aic') { '[1.0.7.5,1.1)' }
                 else { '[1.0.7.1,1.1)' }
             $required = @($toml -split '(?m)^\s*\[\[' | Where-Object {
                 $_ -match '^dependencies\."?([^"\]]+)"?\]\]' -and $Matches[1] -in $ids -and

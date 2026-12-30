@@ -110,10 +110,11 @@ overrideHeight:480
 "@|Set-Content -Encoding ascii "$dir/options.txt"
 }
 
-function Start-ViewerProbeProcess([string] $role, [string] $logName = $role, [hashtable] $Variables = @{}, [switch] $Isolate) {
+function Start-ViewerProbeProcess([string] $role, [string] $logName = $role, [hashtable] $Variables = @{}, [switch] $Isolate,
+                                  [ValidateRange(512,16384)][int] $HeapMiB = 1450) {
     $dir = Join-Path $base $role
     $conf = Get-Content "$dir/launch.json" -Raw | ConvertFrom-Json
-    $argsList = @('-Xmx1450m','-XX:ActiveProcessorCount=3') + @($conf.args | ForEach-Object { '"' + $_ + '"' })
+    $argsList = @("-Xmx${HeapMiB}m",'-XX:ActiveProcessorCount=3') + @($conf.args | ForEach-Object { '"' + $_ + '"' })
     $logs = $base
     $overrides = @{}
     if ($Isolate) {
