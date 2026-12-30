@@ -29,7 +29,7 @@ public final class LoadCheck {
                     count++;
                 }
             }
-            for (var id : new String[]{"ysm", "yes_steve_model", "iris", "colorwheel"})
+            for (var id : new String[]{"ysm", "yes_steve_model", "slashblade", "touhou_little_maid", "iris", "colorwheel"})
                 if (mods.isLoaded(id)) throw new AssertionError("Unexpected dependency " + id);
             System.out.println("AIC_LOADER_PASS containers=" + count + " files=" + files.size());
         });

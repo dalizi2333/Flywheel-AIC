@@ -21,6 +21,11 @@ public final class ActorPose {
 	private float red, green, blue, alpha;
 	private int light, overlay;
 
+	/** Number of transforms in a single draw, independent of the total mesh size. */
+	public static int pageCapacity() {
+		return PAGE;
+	}
+
 	public void reset(int parts, float red, float green, float blue, float alpha, int light, int overlay) {
 		if (parts <= 0) throw new IllegalArgumentException("Empty pose");
 		if (status.length < parts) {
@@ -47,6 +52,9 @@ public final class ActorPose {
 		data[at + 16] = normal.m00();
 		data[at + 17] = normal.m01();
 		data[at + 18] = normal.m02();
+		// Unused fourth lanes of the std140 normal columns carry an optional light override.
+		data[at + 19] = -1f;
+		data[at + 23] = 0;
 		data[at + 20] = normal.m10();
 		data[at + 21] = normal.m11();
 		data[at + 22] = normal.m12();
@@ -57,6 +65,14 @@ public final class ActorPose {
 	}
 
 	/** Hidden by default. A visibility bit without a matrix must not resurrect an old pose. */
+	/** Keep luminous parts in their authored order without splitting the mesh or growing the palette. */
+	public void set(int slot, Matrix4fc position, Matrix3fc normal, int packedLight) {
+		set(slot, position, normal);
+		int at = slot * STRIDE;
+		data[at + 19] = packedLight & 65535;
+		data[at + 23] = packedLight >>> 16;
+	}
+
 	public void show(int slot) {
 		check(slot);
 		status[slot] |= 2;

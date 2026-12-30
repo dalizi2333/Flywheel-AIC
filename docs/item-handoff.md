@@ -135,7 +135,7 @@ $gun = @{
 
 ```powershell
 $body = @{
-    YsmJar = '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar'
+    YsmJar = '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.1-gpu-dev+mc26.1.2.jar'
     AvatarAsset = './build/fixture/advanced.fwavatar'
 }
 & $test @gun @body -Handoff -Realms -Tls

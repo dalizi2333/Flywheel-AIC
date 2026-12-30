@@ -149,7 +149,7 @@ java -cp $admin tools/asset-service/Manage.java unbind $a 1
 ./neoforge/src/verification/protected/avatar.ps1 `
     -Asset build/fixture/mare-io.fwavatar `
     -TaCZJar '../TaCZ_Renovated/build/libs/tacz-1.1.8+neoforge.26.1.2.R3-hotfix4.jar' `
-    -YsmJar '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar' `
+    -YsmJar '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.1-gpu-dev+mc26.1.2.jar' `
     -PgBin 'C:/Program Files/PostgreSQL/17/bin'
 ```
 
@@ -175,7 +175,7 @@ java -cp $admin tools/asset-service/Manage.java unbind $a 1
 ```powershell
 $mods = @{
     TaCZJar = '../TaCZ_Renovated/build/libs/tacz-1.1.8+neoforge.26.1.2.R3-hotfix4.jar'
-    YsmJar = '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar'
+    YsmJar = '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.1-gpu-dev+mc26.1.2.jar'
     PgBin = 'C:/Program Files/PostgreSQL/17/bin'
 }
 $body = 'build/fixture/advanced.fwavatar'
@@ -284,7 +284,7 @@ A 有 9 帧在交接时两个位置都提交了枪身。拾取粒子等待进组
     -AvatarAsset build/fixture/mare-io.fwavatar `
     -HostPack build/fixture/tacz/fwprobe `
     -TaCZJar '../TaCZ_Renovated/build/libs/tacz-1.1.8+neoforge.26.1.2.R3-hotfix4.jar' `
-    -YsmJar '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar' `
+    -YsmJar '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.1-gpu-dev+mc26.1.2.jar' `
     -PgBin 'C:/Program Files/PostgreSQL/17/bin'
 ```
 
@@ -362,7 +362,7 @@ java -cp "build/robot-classes;$cp" RobotFixture build/fixture/robot.fwavatar
     -Asset build/fixture/mare-io.fwavatar `
     -AvatarAsset build/fixture/robot.fwavatar `
     -TaCZJar '../TaCZ_Renovated/build/libs/tacz-1.1.8+neoforge.26.1.2.R3-hotfix4.jar' `
-    -YsmJar '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.0-gpu-dev+mc26.1.2.jar' `
+    -YsmJar '../YesSteveModel/neoforge/build/libs/ysm-neoforge-3.0.1-gpu-dev+mc26.1.2.jar' `
     -PgBin 'C:/Program Files/PostgreSQL/17/bin'
 ```
 

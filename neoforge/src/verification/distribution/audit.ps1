@@ -60,29 +60,45 @@ foreach ($file in @($Backend) + $Downstream) {
         }
         if ($isBackend) {
             if (($ids -join ',') -ne 'flywheel,flywheel_aic' -or
-                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.3"' -or
+                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.4"' -or
                     !$zip.GetEntry('dev/engine_room/flywheel/backend/actor/ActorRenderer.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/api/skin/AppearanceMenu.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/impl/SkinTransport.class')) {
                 throw 'Expected one complete Flywheel-AIC mod'
             }
         } else {
-            if (($ids -contains 'dokimobs' -and $ids -notcontains 'dokimobs_aic') -or
-                    ($ids -contains 'tacz' -and $ids -notcontains 'tacz_aic') -or
-                    ($ids -contains 'vanillin' -and $ids -notcontains 'vanillin_aic') -or
-                    ($ids -contains 'ysm') -or ($ids -contains 'yes_steve_model') -or
+            foreach ($primary in 'dokimobs','tacz','vanillin') {
+                $extension = $primary + '_aic'
+                if (($primary -in $ids -or $extension -in $ids) -and
+                        ($ids.Count -ne 2 -or $primary -notin $ids -or $extension -notin $ids)) {
+                    throw "Expected $primary and $extension in a single file $file"
+                }
+            }
+            if (($ids -contains 'ysm') -or ($ids -contains 'yes_steve_model') -or
+                    ($ids -contains 'touhou_little_maid') -or
+                    ($ids -contains 'touhou_little_maid_aic' -and $ids.Count -ne 1) -or
                     ($ids -contains 'slashblade') -or
                     ($ids -contains 'slashblade_aic' -and $ids.Count -ne 1) -or
                     ($ids -contains 'ysm_aic' -and $ids.Count -ne 1)) { throw "Incorrect host IDs in $file" }
             $side = if ($ids -contains 'vanillin') { 'CLIENT' } else { 'BOTH' }
-            $range = if ($ids -contains 'vanillin') { '[1.0.7,1.1)' } elseif ($ids -contains 'slashblade_aic') { '[1.0.7.3,1.1)' } elseif ($ids -contains 'dokimobs_aic') { '[1.0.7.2,1.1)' } else { '[1.0.7.1,1.1)' }
+            $range = if ($ids -contains 'vanillin') { '[1.0.7,1.1)' }
+                elseif ($ids -contains 'tacz_aic') { '[1.0.7.4,1.1)' }
+                elseif ($ids -contains 'slashblade_aic' -or $ids -contains 'touhou_little_maid_aic') { '[1.0.7.3,1.1)' }
+                elseif ($ids -contains 'dokimobs_aic') { '[1.0.7.2,1.1)' }
+                else { '[1.0.7.1,1.1)' }
             $required = @($toml -split '(?m)^\s*\[\[' | Where-Object {
                 $_ -match '^dependencies\."?([^"\]]+)"?\]\]' -and $Matches[1] -in $ids -and
                 $_ -match '(?m)^\s*modId\s*=\s*"flywheel_aic"' -and $_ -match '(?m)^\s*type\s*=\s*"required"' -and
                 $_ -match ('(?m)^\s*versionRange\s*=\s*"' + [regex]::Escape($range) + '"') -and
                 $_ -match ('(?m)^\s*side\s*=\s*"' + $side + '"')
             })
-            if (!$required) { throw "Expected a required flywheel_aic range on $side for $file" }
+            $owners = @($required | ForEach-Object {
+                if ($_ -match '^dependencies\."?([^"\]]+)"?\]\]') { $Matches[1] }
+            })
+            $expected = if ('tacz' -in $ids) { @('tacz','tacz_aic') } else { $ids[0] }
+            foreach ($owner in $expected) {
+                if ($owner -notin $owners) { throw "$owner requires flywheel_aic $range on $side in $file" }
+            }
         }
         Test-Entries $zip $file 0 $isBackend
         if ($PassThru) { [pscustomobject]@{ Jar = $file; Group = $ids -join ',' } }

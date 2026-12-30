@@ -5,9 +5,10 @@ param(
     [Parameter(Mandatory)][string] $UpstreamJar,
     [Parameter(Mandatory)][string] $YsmJar,
     [Parameter(Mandatory)][string] $TaCZJar,
+    [string] $PreviousBackendJar,
     [string[]] $AdditionalHosts = @(), [string[]] $Libraries = @(),
     [string] $Gradle, [string[]] $GradleArgs = @(),
-    [ValidateSet('full','missing','official','old_extension','ysm','yes_steve_model')][string[]] $Cases = @('full','missing','official','old_extension','ysm','yes_steve_model'),
+    [ValidateSet('full','missing','official','old_extension','previous_aic','ysm','yes_steve_model','slashblade','touhou_little_maid')][string[]] $Cases = @('full','missing','official','old_extension','ysm','yes_steve_model'),
     [ValidateSet('Server','ViewerA')][string[]] $Roles = @('Server','ViewerA')
 )
 $ErrorActionPreference = 'Stop'
@@ -15,6 +16,12 @@ if (Get-ChildItem Env: | Where-Object Name -match '^FW_(PG_|REALM$|ADAPTER$|TARG
     throw 'Use a clean environment to avoid contacting a configured database'
 }
 $UpstreamJar, $YsmJar, $TaCZJar = @($UpstreamJar,$YsmJar,$TaCZJar | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
+if ($PreviousBackendJar) {
+    $PreviousBackendJar = (Resolve-Path -LiteralPath $PreviousBackendJar).Path
+    if (!$PSBoundParameters.ContainsKey('Cases')) { $Cases += 'previous_aic' }
+} elseif ('previous_aic' -in $Cases) {
+    throw 'The previous_aic case requires a 1.0.7.3 backend via -PreviousBackendJar'
+}
 $GradleArgs += ':flywheel-neoforge:jar'
 . "$PSScriptRoot/../s2c/prepare.ps1"
 $backendJar = (Resolve-Path "$root/neoforge/build/libs/flywheel-neoforge-1.0.7-mc26.1.jar").Path
@@ -26,6 +33,14 @@ $groupList = $groups.Group -join ';'
 $requiredIds = @($groups.Group | Select-Object -Skip 1 | ForEach-Object { ($_ -split ',')[0] })
 $numContainers = ($groupList -split '[,;]').Count
 $numFiles = $groups.Count
+$conflicts = [ordered]@{ ysm = 'ysm_aic'; yes_steve_model = 'ysm_aic'; slashblade = 'slashblade_aic'; touhou_little_maid = 'touhou_little_maid_aic' }
+foreach ($legacy in $conflicts.Keys) {
+    if ($conflicts[$legacy] -notin $requiredIds) {
+        if ($legacy -in $Cases) { throw "Cannot test $legacy without $($conflicts[$legacy])" }
+    } elseif (!$PSBoundParameters.ContainsKey('Cases') -and $legacy -notin $Cases) {
+        $Cases += $legacy
+    }
+}
 
 function New-LoadFixture([string]$Id, [string]$Source, [string]$Classpath, [string]$Version = '1.0.0') {
     $classes = "$base/$Id-classes"
@@ -54,6 +69,7 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
     }
     $required = @($TaCZJar,$YsmJar,"$base/aic_load_check.jar") + $AdditionalHosts + $Libraries
     if ($Case -in 'official','old_extension') { $required += $UpstreamJar }
+    elseif ($Case -eq 'previous_aic') { $required += $PreviousBackendJar }
     elseif ($Case -ne 'missing') { $required += $backendJar }
     if ($Case -eq 'old_extension') {
         if (!(Test-Path -LiteralPath "$base/flywheel_aic.jar")) {
@@ -63,7 +79,7 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
         }
         $required += "$base/flywheel_aic.jar"
     }
-    if ($Case -in @('ysm','yes_steve_model')) {
+    if ($conflicts.Contains($Case)) {
         if (!(Test-Path -LiteralPath "$base/$Case.jar")) {
             "package fixture.$Case; @net.neoforged.fml.common.Mod(`"$Case`") public class Legacy {}" |
                 Set-Content -Encoding ascii "$base/Legacy.java"
@@ -115,11 +131,15 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
                 }
             } else {
                 if ($accepted) { throw "Incorrectly loaded $Role-$Case" }
-                $failed = if ($Case -in 'missing','official','old_extension') {
+                $failed = if ($Case -eq 'previous_aic') {
+                    $body -match 'flywheel_aic' -and $body -match '\btacz\b' -and $body -match '\btacz_aic\b' -and
+                        $body -match '1\.0\.7\.3' -and $body -match '1\.0\.7\.4' -and
+                        $body -match '(?i)missing or unsupported|requires .+flywheel_aic'
+                } elseif ($Case -in 'missing','official','old_extension') {
                     $body -match 'flywheel_aic' -and !($requiredIds | Where-Object { $body -notmatch ("\b" + [regex]::Escape($_) + "\b") }) -and
                         $body -match '(?i)missing or unsupported|requires .+flywheel_aic'
                 } else {
-                    $body -match "\b$Case\b" -and $body -match 'ysm_aic' -and $body -match '(?i)incompatible|conflict'
+                    $body -match "\b$Case\b" -and $body -match ("\b" + $conflicts[$Case] + "\b") -and $body -match '(?i)incompatible|conflict'
                 }
                 if ($failed) {
                     Write-Host "AIC_REJECT_PASS $Role $Case"

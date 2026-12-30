@@ -11,9 +11,18 @@
 | YSM-AIC | `ysm_aic` | 使用模型时两端安装，与 `ysm`、`yes_steve_model` 互斥 |
 | DokiMobs AIC | `dokimobs`、`dokimobs_aic` | 两端，另装上游 Eyelib |
 | SlashBlade Resharped AIC | `slashblade_aic` | 两端，与 `slashblade` 互斥。官方 PAL 仅客户端可选 |
+| Touhou Little Maid AIC | `touhou_little_maid_aic` | 两端，与 `touhou_little_maid` 互斥。可选 YSM-AIC 3.0.1 |
 | Vanillin AIC | `vanillin`、`vanillin_aic` | 仅客户端可选 |
 
-上游兼容 ID `flywheel` 仍为 `1.0.7`。扩展 ID `flywheel_aic` 为 `1.0.7.3`，最后一位记录 AIC 接口修订。[角色和逐枪衣橱](appearance-selection.md)需要 `1.0.7.1` 以上，[生物网格绘制](actor-rendering.md)需要 `1.0.7.2` 以上，动画 UV 需要 `1.0.7.3` 以上。Vanillin 最低版本保持原值。
+上游兼容 ID `flywheel` 仍为 `1.0.7`。扩展 ID `flywheel_aic` 为 `1.0.7.4`，最后一位记录 AIC 接口修订。安装多个下游时取其中最高的最低版本，各版本范围的上界均为 `1.1`（不含）。文件名只带上游版本，请核对模组列表里的扩展 ID。
+
+| 下游 | 最低扩展版本 | 使用的接口 |
+| --- | --- | --- |
+| Vanillin | 1.0.7 | 客户端实例化 |
+| YSM-AIC | 1.0.7.1 | [角色库与外观](appearance-selection.md) |
+| DokiMobs AIC | 1.0.7.2 | [生物网格与姿态](actor-rendering.md) |
+| SlashBlade 和 Touhou Little Maid | 1.0.7.3 | 角色绘制和动画 UV |
+| TaCZ-AIC | 1.0.7.4 | [方块枪身逐部件光照和分页](minecraft-submission.md)，两个 ID 均要求此版本 |
 
 [玩家动作联动](player-animation.md)可在客户端安装官方 Player Animation Library。使用 Better Combat 时，请同时满足其双端依赖。Flywheel-AIC 不内置这些模组。
 
@@ -27,7 +36,7 @@
 [[dependencies.my_mod]]
 modId = "flywheel_aic"
 type = "required"
-versionRange = "[1.0.7.2,1.1)"
+versionRange = "[1.0.7.4,1.1)"
 ordering = "AFTER"
 side = "BOTH"
 ```
@@ -36,16 +45,16 @@ side = "BOTH"
 
 ### 验证
 
-在仓库根目录使用 PowerShell 7.4 及 Java 25。以下变量均为各自构建的绝对路径。`$official` 是没有 AIC 改动的同版本官方 Flywheel。测试目录位于被忽略的开发运行目录。
+在仓库根目录使用 PowerShell 7.4 及 Java 25。以下变量均为各自构建的绝对路径。`$previous` 是仍只提供 `flywheel_aic 1.0.7.3` 的上一版后端，没有此文件时省略 `-PreviousBackendJar`。`$official` 是没有 AIC 改动的同版本官方 Flywheel。测试目录位于被忽略的开发运行目录。
 
 ```powershell
 $checks = "./neoforge/src/verification/distribution"
-& "$checks/audit.ps1" -Backend $fw -Downstream $tacz,$ysm,$vanillin
+& "$checks/audit.ps1" -Backend $fw -Downstream $tacz,$ysm,$vanillin,$doki,$blade,$maid
 & "$checks/load.ps1" -UpstreamJar $official -YsmJar $ysm -TaCZJar $tacz
-& "$checks/load.ps1" -UpstreamJar $official -YsmJar $ysm -TaCZJar $tacz -AdditionalHosts $doki,$blade -Libraries $eyelib
+& "$checks/load.ps1" -UpstreamJar $official -YsmJar $ysm -TaCZJar $tacz -AdditionalHosts $doki,$blade,$maid -Libraries $eyelib -PreviousBackendJar $previous
 java "$checks/HostAbi.java" $cleanDoki $doki
 java "$checks/HostAbi.java" $cleanTaCZ $tacz com/tacz/guns/api/
 java "$checks/HostAbi.java" $cleanTaCZ $tacz
 ```
 
-`audit.ps1` 检查依赖、ID、嵌套归档和常见的复制类路径。它不能证明任意重命名的字节码来源。`load.ps1` 从实际 mods 文件加载后端和所选下游，并用一个单独的测试模组检查同文件容器、启动次数、客户端标题页和专服就绪。每端各测五种拒绝情形，包括缺后端、只有官方 Flywheel、只有旧版扩展 ID，以及两个旧 YSM 标识各自存在。旧扩展用官方包配合只声明 `flywheel_aic` 1.0.7 的空模组模拟。后两项用临时空模组声明冲突 ID。接口检查只对比同版可见类和成员签名，游戏行为还需要[会话与绘制验收](session-skins.md)。
+`audit.ps1` 检查依赖、ID、嵌套归档和常见的复制类路径。它不能证明任意重命名的字节码来源。`load.ps1` 从实际 mods 文件加载后端和所选下游，并用一个单独的测试模组检查同文件容器、启动次数、客户端标题页和专服就绪。每端各测五种拒绝情形，包括缺后端、只有官方 Flywheel、只有旧版扩展 ID，以及两个旧 YSM 标识各自存在。旧扩展用官方包配合只声明 `flywheel_aic` 1.0.7 的空模组模拟。旧模型模组标识用临时空模组声明。加入拔刀剑和女仆后，每端另测与旧 ID 互斥。指定上一版后端时还会核实两个 TaCZ 标识均因最低版本要求拒绝启动。接口检查只对比同版可见类和成员签名，游戏行为还需要[会话与绘制验收](session-skins.md)。

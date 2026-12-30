@@ -9,7 +9,7 @@
 // The mesh never changes when an actor changes clothes, color, damage or light.
 struct FlwJoint {
     mat4 pose;
-    mat3 normal;
+    mat3x4 normal; // xyz = normal column; first two w lanes = optional block/sky light
 };
 layout(std140) uniform FlwActor {
     vec4 tint;
@@ -58,7 +58,7 @@ void main() {
 
     vec4 surface = tint * Color;
 #ifdef PER_FACE_LIGHTING
-    vec3 direction = palette[slot].normal * Normal;
+    vec3 direction = mat3(palette[slot].normal) * Normal;
     direction *= inversesqrt(max(1e-20, dot(direction, direction)));
     vec2 incident = minecraft_compute_light(Light0_Direction, Light1_Direction, direction);
     vertexPerFaceColorFront = minecraft_mix_light_separate(incident, surface);
@@ -66,7 +66,7 @@ void main() {
 #elif defined(NO_CARDINAL_LIGHTING)
     vertexColor = surface;
 #else
-    vec3 direction = palette[slot].normal * Normal;
+    vec3 direction = mat3(palette[slot].normal) * Normal;
     direction *= inversesqrt(max(1e-20, dot(direction, direction)));
     vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, direction, surface);
 #endif
@@ -74,6 +74,7 @@ void main() {
     overlayColor = texelFetch(Sampler1, packedCoords.xy, 0);
 #endif
 #ifndef EMISSIVE
-    lightMapColor = sample_lightmap(Sampler2, packedCoords.zw);
+    vec2 partLight = vec2(palette[slot].normal[0].w, palette[slot].normal[1].w);
+    lightMapColor = sample_lightmap(Sampler2, partLight.x < 0.0 ? packedCoords.zw : ivec2(partLight));
 #endif
 }

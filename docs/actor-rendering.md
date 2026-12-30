@@ -32,7 +32,7 @@ DokiMobs 负责概率、数据附件、交互和是否替换。Eyelib 负责模�
 
 独立的 `slashblade_aic` 需要两端安装 `flywheel_aic [1.0.7.3,1.1)`。保留 `slashblade:` 的注册、配方和资产命名空间。入口和提交 API 已变，不能和 `slashblade` 同装。参见[开发分支](https://github.com/dalizi2333/SlashBlade_Resharped/tree/codex/26.1.2-flywheel)。
 
-下游用 PMD/VMD 在 CPU 求出 `hardpointA` 和 `hardpointB`，在客户端按 OBJ 分组上传常驻网格。Flywheel-AIC 负责顶点变换、光照、发光和绘制。附魔闪光仍走宿主的 glint 通道。启用着色包时保留宿主提交，本轮未验收拔刀剑的光影画面。旧版的减色混合与只写颜色的特效目前使用标准透明或发光管线近似。这个路径没有把动作求解或跨实体合批计作 GPU 成果。
+下游用 PMD/VMD 在 CPU 求出 `hardpointA` 和 `hardpointB`，在客户端按 OBJ 分组上传常驻网格。Flywheel-AIC 负责顶点变换、光照、发光和绘制。附魔闪光仍走宿主的 glint 通道。启用着色包时保留宿主提交，见下方光影对照。旧版的减色混合与只写颜色的特效目前使用标准透明或发光管线近似。这个路径没有把动作求解或跨实体合批计作 GPU 成果。
 
 ### 26.1.2 本机对照
 
@@ -46,6 +46,59 @@ DokiMobs 负责概率、数据附件、交互和是否替换。Eyelib 负责模�
 ### 纹理变换与多页读回
 
 `1.0.7.3` 增加带 `Matrix4fc uvTransform` 的 `ActorRenderer.draw` 重载，原调用默认使用单位矩阵。在同一块 257 部件网格上换用全透明区和白色区各占一半的二像素测试纹理。三页全部采样透明区时 RGB 为 `0/0/0`，采样白色区时为 `5402/5476/5402`，接着调用旧重载得到 `2664/2738/2738`。隐藏部件的洋红测试色在六次读回中始终为零。
+
+## 方块枪身与逐部件光照
+
+`1.0.7.4` 新增 `ActorPose.pageCapacity()`，宿主可据此评估是否合并静态子部件。调用 `ActorPose.set(slot, position, normal, packedLight)` 可以在同一页里覆盖任一部件的方块光和天空光。非发光部件仍可使用三参数重载继承页内光照。两个光照值存入法线矩阵原有的对齐空间，每页容量和大小均不变。普通重载会清除上一次的覆盖值。
+
+257 部件的实际读回中，126 和 127 共用第一页，256 在第三页，跳过第二页。按亮、暗、暗分配时三个通道的峰值分别为 189、18、18，交换后为 18、189、189，恢复继承光照后均为 189。复用了可变姿态和同一份网格。
+
+[TaCZ 方块枪身](minecraft-submission.md)在高细节地面和第三人称中按适用条件使用该接口。首个布局超过单页时由 TaCZ 正常绘制一帧，再把静态匿名叶节点的变换烘入父部件。低模与开启光影包时保留宿主提交。持枪、射击和附件仍由 TaCZ 管理。
+
+## Touhou Little Maid AIC
+
+[26.1.2 分支](https://github.com/dalizi2333/TouhouLittleMaid/tree/codex/26.1.2-flywheel)从上游 `1.21` 的 `ad41f45` 迁移。保留 `touhou_little_maid` 命名空间，模组 ID 为 `touhou_little_maid_aic`，与旧 ID 互斥。注册表、AI 和交互保留在宿主。原有直接绘制接口与附属没有整体兼容承诺。
+
+- 女仆和座椅都从当前动画采集局部姿态，每个实体拥有自己的时钟、变量和弹簧状态。连续画两个同款角色前后均复位可变模型状态。固体世界路径使用 `ActorMesh`、`ActorPose` 和 `ActorRenderer`。网格按骨架模板复用，动作更新不重传顶点。GUI、轮廓、光影包与不能转换的材质保留宿主提交。
+- 下游直接读包内的基岩几何、标注为 `is_gecko` 的动画和所需表达式。未修改 Eyelib 或 GeckoLib。原来的内置 GeckoLib 目录排除在编译之外。场景核对资源可读、矩阵、可见部件、动作变化、提交和释放。未宣称原引擎的表达式、特效、音效和外部模型包全部等效。
+- 安装 YSM-AIC 3.0.1 后，女仆可使用独立的本地角色选择器。服主保存模型目录名和纹理序号，并向跟踪者发送这两个标识。客户端只按本机目录解析。其他玩家不具有同名内容时显示普通女仆，绝不从玩家会话池复制模型。YSM 接受身体时，宿主保留装备、特效和标签。刚性握点读取宿主局部姿态，物理父链退回宿主挂点。没有同步 GPU 读回。这里没有增加女仆的受保护网络资产权限或分发通道。
+
+### 26.1.2 本机验收
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 三角色对照 | 不装 YSM 的宿主组检查 161 帧，852 次宿主提交，0 次 GPU 提交。YSM 组检查 167 帧，同模型两人和不同模型一人，头部与基岩动画均有 61 个姿态样本，身体重复提交为 0。选择器实际点击、坐姿与站姿共用模型、还原、重载、移除均通过。普通身体与装备在这轮有 914 次 GPU 提交、1,580 次绘制、3 次 GUI 宿主提交，4 次上传全部回收。 |
+| 完整目录 | 106 组，每组至多 3 个实体。253 个女仆外观均有可见部件与姿态变化，含 27 个 Gecko 模型及其变体共 41 个外观。另有 63 件家具，其中 60 件保持静态。5,717 次 GPU 提交、10,845 次绘制、318 次上传和回收，宿主回退与重复提交均为 0。该项不代表 316 人同时在场。 |
+| 任务和存档 | 43 个祭坛配方，含生成、重生与闪电。切换攻击任务后记忆剩余 43 tick，工作日程和坐姿保留。72 槽自动化接口验证回滚，提交 7 件物品后保存与读取数量相同。专服取拴绳位置正常。 |
+| 双客户端换装 | 仅 A 预装本地明文模型。A 的选择写入存档并通过读回，B 同步收到目录名和纹理序号。连续 41 帧 A 显示 YSM 身体、普通身体提交为 0，B 显示原女仆 41 次。B 在交互距离内发送改选请求，服务端仍保留 A 的选择。A 恢复默认后，两端各检查 25 帧，移除实体后各释放一份普通网格。该场景不含网络模型下发。 |
+| 装备与战斗 | 一名女仆近战命中，另一名佩刀，第三名持 Glock 17 取得目标并命中，弹药从 10 降至 9。切换到 YSM 后有 23 帧刚性握点。3 份刀剑网格全部释放，747 次绘制包含 249 次发光。原枪方块与地面同款枪各提交 249 次，共用一份 182,736 字节网格，销毁后驻留为 0。独立多边形网格计数为 0。 |
+| 带附件步枪 | 默认配置。带 TA31 瞄具、RK-0 握把和枪口附件的 M4A1 命中目标，弹药 10 → 9。一次宿主提交后持枪和地面分别有 251 和 252 次 GPU 提交，复用一份 418,032 字节的枪身网格。移除后驻留归零。关闭方块路径的对照有 470 次宿主提交、零次 GPU 枪身提交。 |
+
+上述数据取自不同的本地隔离场景。普通女仆另做下方光影对照。没有启用外部聊天、配音服务或测试下载站。兼容范围和测试代码见[下游说明](https://github.com/dalizi2333/TouhouLittleMaid/blob/codex/26.1.2-flywheel/README.md)。
+
+## 光影下的分工
+
+在同一台 RTX 3060 Laptop 上，测试用 [Iris、Sodium 和官方 Colorwheel 构建](minecraft-submission.md) 加载 Complementary Unbound r5.8.1。每一轮都从干净的独立服和客户端启动。只有客户端装光影相关模组。没有加任何强制宿主开关。每个可采样世界帧均确认光影开启且实际后端为 `colorwheel:indirect`。
+
+| 场景 | 后端检查帧 | 同一遍内重复事件 | 观察 |
+| --- | ---: | ---: | --- |
+| DokiMobs | 573 | 0 | 567 个场景帧，4 个实体切换变体、变色、重载与还原。Eyelib 提交，ActorMesh 上传和绘制均为 0。另计 2,818 个阴影事件。 |
+| SlashBlade | 459 | 0 | 第一和第三人称、切刀、32 个相对姿态、刀架、掉落和物品栏。3,859 次宿主回退，426 次闪光计数，另计 1,234 个阴影部件事件。单持刀阶段每遍各一把刀和一把鞘。 |
+| 普通女仆 | 164 | 0 | 161 个场景帧，头部 61 和 Gecko 62 个样本，重载和移除通过。1,717 次宿主提交，另计 857 个阴影事件。 |
+
+测量按主画面和 Iris 阴影阶段分别记录。把两遍混在一起会把正常投影误判为重复提交。检查实体、刀与刀鞘的事件和宿主计数，查看关键帧截图。没有逐像素验证每种光影、每件装备或全部角色。Colorwheel 在这些场景中负责常规 Flywheel 世界实例。上述三类模型的着色包路径沿用各自宿主提交。
+
+### 五个下游同装
+
+双端放入 Flywheel-AIC、TaCZ-AIC、YSM-AIC、DokiMobs AIC、SlashBlade AIC、Touhou Little Maid AIC 和未修改的 Eyelib。客户端另装 PAL 1.3.1。服务端确认三附件 M4A1 取得目标、射击命中、弹药 10 → 9。三名女仆包括近战、携带刀鞘和持枪。打开背包给其中一名选 YSM，均有 23 帧有效握点。DokiMobs 在此场景同时加载，变体由单独的生物场景验证。
+
+| 路径 | 普通女仆 | 刀身与刀鞘 | M4A1 方块枪身 |
+| --- | --- | --- | --- |
+| 无光影 | 1,069 次 GPU 提交，1,615 次绘制 | 819 次绘制，含 273 次发光 | 第三人称 271 次、掉落 272 次，首次宿主提交 1 次，共用 1 份网格 |
+| Complementary | 2,037 次宿主提交 | 1,512 次宿主提交 | 1,009 次宿主提交 |
+| Photon 1.4 | 1,865 次宿主提交 | 1,386 次宿主提交 | 921 次宿主提交 |
+
+三轮的帧数和渲染遍数不同。上表只用于核对绘制权。Complementary 的 201 帧和 Photon 的 180 帧均检测到 `colorwheel:indirect`，YSM 仍使用 compute 和 SSBO，按[角色光影边界](minecraft-submission.md)合成。
 
 ## 本机复现
 
@@ -64,6 +117,31 @@ $sword = '../SlashBlade_Resharped/verification/actors'
 & $run -Mode flywheel -Sources $sword -Mods $blade,$fw
 & $run -Mode flywheel -Sources $sword,"$sword/pal" -Mods $blade,$fw -ClientMods $pal
 & $run -Mode host -Sources $sword,"$sword/pal" -Mods $blade,$fw -ClientMods $pal -HostProperty slashblade.aic.host
+
+$maids = '../TouhouLittleMaid/verification'
+& $run -Mode host -Sources "$maids/actors" -Mods $maid,$fw -HostProperty touhou_little_maid.aic.host
+& $run -Sources "$maids/actors" -Mods $maid,$fw,$ysm
+& $run -Sources "$maids/catalog" -Mods $maid,$fw
+# $isolatedConfig 指向独立的 yes_steve_model 目录。仅放测试模型 custom/actor-local/ysm.json 和它引用的文件。
+& $run -Sources "$maids/ownership" -Mods $maid,$fw,$ysm -SecondViewer -ViewerAConfig $isolatedConfig
+& $run -Sources "$maids/equipment" -Mods $maid,$fw,$ysm,$blade,$tacz -Language zh_cn -Width 1280 -Height 720
+
+# 只给客户端装光影。host 表示要求观测到宿主提交，这里不设置 HostProperty。
+$shader = @{ Mode='host'; ClientMods=@($iris,$sodium,$colorwheel); ShaderPack=$pack }
+& $run @shader -Sources $sources -Mods $eyelib,$doki,$fw
+& $run @shader -Sources $sword -Mods $blade,$fw
+& $run @shader -Sources "$maids/actors" -Mods $maid,$fw -Language zh_cn -Width 1280 -Height 720
+
+$all = @($fw,$tacz,$ysm,$doki,$blade,$maid,$eyelib)
+$old = $env:JDK_JAVA_OPTIONS
+try {
+    $env:JDK_JAVA_OPTIONS = "$old -Dtouhou_little_maid.offline=true -Dmaid.rifle=true"
+    & $run -Sources "$maids/equipment" -Mods $all -ClientMods $pal
+    $shader.ClientMods += $pal
+    & $run @shader -Sources "$maids/equipment" -Mods $all
+} finally {
+    $env:JDK_JAVA_OPTIONS = $old
+}
 ```
 
 每轮输出目录中的 `ViewerA` 即对应的截图目录。其他装包与依赖检查见[安装说明](aic-install.md)。

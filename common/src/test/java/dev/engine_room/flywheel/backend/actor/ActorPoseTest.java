@@ -44,6 +44,29 @@ class ActorPoseTest {
 	}
 
 	@Test
+	void partLightUsesPaddingAndDoesNotLeakAcrossFrames() {
+		pose.reset(129, 1, 1, 1, 1, 0x00800040, 0);
+		pose.set(128, new Matrix4f(), new Matrix3f(), 0xFEDCFFFF);
+		pose.show(128);
+		assertTrue(pose.preparePage(128));
+		pose.write(data, 128);
+		assertEquals(0x40, data.getInt(24));
+		assertEquals(0x80, data.getInt(28));
+		assertEquals(65535f, data.getFloat(32 + 76));
+		assertEquals((float) 0xFEDC, data.getFloat(32 + 92));
+		assertEquals(1f, data.getFloat(32 + 104));
+		assertEquals(32 + 128 * SLOT_BYTES, data.capacity());
+
+		pose.reset(129, 1, 1, 1, 1, 0x00700060, 0);
+		pose.set(128, new Matrix4f(), new Matrix3f());
+		pose.show(128);
+		assertTrue(pose.preparePage(128));
+		pose.write(data.clear(), 128);
+		assertEquals(-1f, data.getFloat(32 + 76));
+		assertEquals(0f, data.getFloat(32 + 92));
+	}
+
+	@Test
 	void visibilityAndMatricesDoNotLeakBetweenActorsOrPages() {
 		pose.reset(129, 1, 1, 1, 1, 0, 0);
 		pose.set(128, new Matrix4f().translation(3, 4, 5), new Matrix3f());

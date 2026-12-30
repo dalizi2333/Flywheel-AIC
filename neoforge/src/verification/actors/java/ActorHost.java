@@ -17,7 +17,7 @@ public final class ActorHost {
 			if (finished) return;
 			var server = event.getServer();
 			try {
-				if (has("scene.complete")) {
+				if (PAIRED ? has("scene.complete.ViewerA") && has("scene.complete.ViewerB") : has("scene.complete")) {
 					scene.verify();
 					finished = true;
 					LOG.info("ACTOR_SERVER_PASS mode={}", MODE);
@@ -25,7 +25,14 @@ public final class ActorHost {
 					return;
 				}
 				var players = server.getPlayerList().getPlayers();
-				if (players.size() == 1) scene.tick(players.getFirst());
+				if (PAIRED) {
+					if (players.size() == 2) {
+						var owner = server.getPlayerList().getPlayerByName("ViewerA");
+						check(owner != null && server.getPlayerList().getPlayerByName("ViewerB") != null,
+								"Expected both test viewers");
+						scene.tick(owner);
+					}
+				} else if (players.size() == 1) scene.tick(players.getFirst());
 			} catch (Throwable error) {
 				finished = true;
 				LOG.error("ACTOR_FAIL server", error);
