@@ -7,7 +7,9 @@ if (!ownBuild) {
     web.resources.srcDir(new File(ui, 'src/web/resources'))
 }
 
+web.resources.srcDir(new File(ui, 'layout/runtime'))
 dependencies {
+    add(web.runtimeOnlyConfigurationName, 'org.graalvm.polyglot:wasm-community:25.3.4.1')
     add(web.implementationConfigurationName, 'org.graalvm.polyglot:polyglot:25.3.4.1')
     add(web.runtimeOnlyConfigurationName, 'org.graalvm.polyglot:js-community:25.3.4.1')
 }

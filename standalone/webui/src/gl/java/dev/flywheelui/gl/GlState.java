@@ -1,5 +1,7 @@
 package dev.flywheelui.gl;
 
+import static org.lwjgl.opengl.ARBDrawBuffersBlend.glBlendEquationSeparateiARB;
+import static org.lwjgl.opengl.ARBDrawBuffersBlend.glBlendFuncSeparateiARB;
 import static org.lwjgl.opengl.GL43C.GL_ARRAY_BUFFER;
 import static org.lwjgl.opengl.GL43C.GL_ARRAY_BUFFER_BINDING;
 import static org.lwjgl.opengl.GL43C.GL_BLEND;
@@ -34,10 +36,10 @@ import static org.lwjgl.opengl.GL43C.GL_STENCIL_TEST;
 import static org.lwjgl.opengl.GL43C.GL_VERTEX_ARRAY_BINDING;
 import static org.lwjgl.opengl.GL43C.glBindBuffer;
 import static org.lwjgl.opengl.GL43C.glBindVertexArray;
+import static org.lwjgl.opengl.GL43C.glBlendEquationSeparate;
 import static org.lwjgl.opengl.GL43C.glBlendEquationSeparatei;
-import static org.lwjgl.opengl.GL43C.glBlendEquationi;
+import static org.lwjgl.opengl.GL43C.glBlendFuncSeparate;
 import static org.lwjgl.opengl.GL43C.glBlendFuncSeparatei;
-import static org.lwjgl.opengl.GL43C.glBlendFunci;
 import static org.lwjgl.opengl.GL43C.glColorMaski;
 import static org.lwjgl.opengl.GL43C.glDisable;
 import static org.lwjgl.opengl.GL43C.glDisablei;
@@ -45,13 +47,14 @@ import static org.lwjgl.opengl.GL43C.glEnable;
 import static org.lwjgl.opengl.GL43C.glEnablei;
 import static org.lwjgl.opengl.GL43C.glGetBooleani_v;
 import static org.lwjgl.opengl.GL43C.glGetInteger;
-import static org.lwjgl.opengl.GL43C.glGetIntegeri;
 import static org.lwjgl.opengl.GL43C.glGetIntegerv;
 import static org.lwjgl.opengl.GL43C.glIsEnabled;
 import static org.lwjgl.opengl.GL43C.glIsEnabledi;
 import static org.lwjgl.opengl.GL43C.glPolygonMode;
 import static org.lwjgl.opengl.GL43C.glUseProgram;
 
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.system.MemoryStack;
 
 /**
@@ -65,6 +68,8 @@ final class GlState implements AutoCloseable {
 			GL_SAMPLE_ALPHA_TO_ONE, GL_SAMPLE_COVERAGE, GL_SAMPLE_MASK
 	};
 
+	private final GLCapabilities caps = GL.getCapabilities();
+	private final boolean indexedScissor = caps.OpenGL41 || caps.GL_ARB_viewport_array;
 	private final int program = glGetInteger(GL_CURRENT_PROGRAM);
 	private final int vao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
 	private final int array = glGetInteger(GL_ARRAY_BUFFER_BINDING);
@@ -83,13 +88,14 @@ final class GlState implements AutoCloseable {
 
 	void prepare() {
 		blend = glIsEnabledi(GL_BLEND, 0);
-		scissor = glIsEnabledi(GL_SCISSOR_TEST, 0);
-		equationRgb = glGetIntegeri(GL_BLEND_EQUATION_RGB, 0);
-		equationAlpha = glGetIntegeri(GL_BLEND_EQUATION_ALPHA, 0);
-		srcRgb = glGetIntegeri(GL_BLEND_SRC_RGB, 0);
-		srcAlpha = glGetIntegeri(GL_BLEND_SRC_ALPHA, 0);
-		dstRgb = glGetIntegeri(GL_BLEND_DST_RGB, 0);
-		dstAlpha = glGetIntegeri(GL_BLEND_DST_ALPHA, 0);
+		scissor = indexedScissor ? glIsEnabledi(GL_SCISSOR_TEST, 0) : glIsEnabled(GL_SCISSOR_TEST);
+		// Scalar queries read draw buffer zero on drivers with per-buffer blending.
+		equationRgb = glGetInteger(GL_BLEND_EQUATION_RGB);
+		equationAlpha = glGetInteger(GL_BLEND_EQUATION_ALPHA);
+		srcRgb = glGetInteger(GL_BLEND_SRC_RGB);
+		srcAlpha = glGetInteger(GL_BLEND_SRC_ALPHA);
+		dstRgb = glGetInteger(GL_BLEND_DST_RGB);
+		dstAlpha = glGetInteger(GL_BLEND_DST_ALPHA);
 		try (var stack = MemoryStack.stackPush()) {
 			var channels = stack.malloc(4);
 			glGetBooleani_v(GL_COLOR_WRITEMASK, 0, channels);
@@ -119,12 +125,28 @@ final class GlState implements AutoCloseable {
 				glDisable(GL_CLIP_DISTANCE0 + i);
 			}
 		}
-		if (scissor) glDisablei(GL_SCISSOR_TEST, 0);
+		if (scissor) {
+			if (indexedScissor) glDisablei(GL_SCISSOR_TEST, 0);
+			else glDisable(GL_SCISSOR_TEST);
+		}
 		if (!blend) glEnablei(GL_BLEND, 0);
 		if (polygonMode != GL_FILL) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 		if (!allChannels()) glColorMaski(0, true, true, true, true);
-		glBlendEquationi(0, GL_FUNC_ADD);
-		glBlendFunci(0, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		setBlend(GL_FUNC_ADD, GL_FUNC_ADD, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	}
+
+	private void setBlend(int rgb, int alpha, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
+		if (caps.OpenGL40) {
+			glBlendEquationSeparatei(0, rgb, alpha);
+			glBlendFuncSeparatei(0, srcRgb, dstRgb, srcAlpha, dstAlpha);
+		} else if (caps.GL_ARB_draw_buffers_blend) {
+			glBlendEquationSeparateiARB(0, rgb, alpha);
+			glBlendFuncSeparateiARB(0, srcRgb, dstRgb, srcAlpha, dstAlpha);
+		} else {
+			// Plain GL 3.3 shares equations and factors across all outputs.
+			glBlendEquationSeparate(rgb, alpha);
+			glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);
+		}
 	}
 
 	private boolean allChannels() {
@@ -138,12 +160,14 @@ final class GlState implements AutoCloseable {
 		glBindBuffer(GL_ARRAY_BUFFER, array);
 		if (!prepared) return;
 
-		glBlendFuncSeparatei(0, srcRgb, dstRgb, srcAlpha, dstAlpha);
-		glBlendEquationSeparatei(0, equationRgb, equationAlpha);
+		setBlend(equationRgb, equationAlpha, srcRgb, dstRgb, srcAlpha, dstAlpha);
 		if (!allChannels()) glColorMaski(0, red, green, blue, alpha);
 		if (polygonMode != GL_FILL) glPolygonMode(GL_FRONT_AND_BACK, polygonMode);
 		if (!blend) glDisablei(GL_BLEND, 0);
-		if (scissor) glEnablei(GL_SCISSOR_TEST, 0);
+		if (scissor) {
+			if (indexedScissor) glEnablei(GL_SCISSOR_TEST, 0);
+			else glEnable(GL_SCISSOR_TEST);
+		}
 		for (int i = 0; i < clipCount; i++) glEnable(clipPlanes[i]);
 		for (int i = 0; i < DISABLE.length; i++) {
 			if ((disabled & 1 << i) != 0) glEnable(DISABLE[i]);

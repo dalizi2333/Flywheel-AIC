@@ -3,13 +3,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.lwjgl.opengl.ARBDrawBuffersBlend;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL43C;
 import org.lwjgl.system.MemoryStack;
 
 import dev.flywheelui.api.UiFrame;
 import dev.flywheelui.gl.GlUiRenderer;
 
-/** Run last in the probe's disposable 4.3 core context. */
+/** Run last in the probe's disposable core context. */
 final class HostStateProbe {
 	private static final int[] CAPS = {
 			GL43C.GL_DEPTH_TEST, GL43C.GL_STENCIL_TEST, GL43C.GL_CULL_FACE, GL43C.GL_RASTERIZER_DISCARD,
@@ -18,18 +20,25 @@ final class HostStateProbe {
 	};
 
 	static void run() {
+		run(true);
+	}
+
+	static void run33() {
+		run(false);
+	}
+
+	private static void run(boolean indexedViewport) {
 		int framebuffer = GL43C.glGenFramebuffers();
 		int color = GL43C.glGenRenderbuffers();
 		int depth = GL43C.glGenRenderbuffers();
 		int vao = GL43C.glGenVertexArrays();
 		int vbo = GL43C.glGenBuffers();
 		int ebo = GL43C.glGenBuffers();
-		int program = GL43C.glCreateShaderProgramv(GL43C.GL_FRAGMENT_SHADER, """
-				#version 430 core
-				layout(location = 0) out vec4 color;
-				void main() { color = vec4(0); }
-				""");
+		int program = GL43C.glCreateProgram();
 		try {
+			attachShader(program, GL43C.GL_VERTEX_SHADER, "void main() { gl_Position = vec4(0, 0, 0, 1); }");
+			attachShader(program, GL43C.GL_FRAGMENT_SHADER, "out vec4 color; void main() { color = vec4(0); }");
+			GL43C.glLinkProgram(program);
 			if (GL43C.glGetProgrami(program, GL43C.GL_LINK_STATUS) == 0)
 				throw new AssertionError(GL43C.glGetProgramInfoLog(program));
 
@@ -40,9 +49,9 @@ final class HostStateProbe {
 			attach(depth, GL43C.GL_DEPTH_STENCIL_ATTACHMENT, GL43C.GL_DEPTH24_STENCIL8);
 			if (GL43C.glCheckFramebufferStatus(GL43C.GL_DRAW_FRAMEBUFFER) != GL43C.GL_FRAMEBUFFER_COMPLETE)
 				throw new AssertionError("Incomplete host FBO");
-			GL43C.glViewportIndexedf(0, 5, 7, 24, 16);
-			GL43C.glViewportIndexedf(1, 1, 2, 8, 6);
-			GL43C.glDisablei(GL43C.GL_SCISSOR_TEST, 0);
+			GL43C.glViewport(5, 7, 24, 16);
+			if (indexedViewport) GL43C.glViewportIndexedf(1, 1, 2, 8, 6);
+			GL43C.glDisable(GL43C.GL_SCISSOR_TEST);
 			GL43C.glColorMaski(0, true, true, true, true);
 			GL43C.glDepthMask(true);
 			GL43C.glStencilMask(0xff);
@@ -60,17 +69,22 @@ final class HostStateProbe {
 			GL43C.glCullFace(GL43C.GL_FRONT_AND_BACK);
 			GL43C.glPolygonMode(GL43C.GL_FRONT_AND_BACK, GL43C.GL_LINE);
 			GL43C.glLogicOp(GL43C.GL_CLEAR);
-			GL43C.glScissorIndexed(0, 1, 1, 1, 1);
-			GL43C.glEnablei(GL43C.GL_SCISSOR_TEST, 0);
-			GL43C.glDisablei(GL43C.GL_SCISSOR_TEST, 1);
+			GL43C.glScissor(1, 1, 1, 1);
+			GL43C.glEnable(GL43C.GL_SCISSOR_TEST);
+			if (indexedViewport) GL43C.glDisablei(GL43C.GL_SCISSOR_TEST, 1);
 			GL43C.glDisablei(GL43C.GL_BLEND, 0);
 			GL43C.glEnablei(GL43C.GL_BLEND, 1);
 			GL43C.glColorMaski(0, false, true, false, false);
 			GL43C.glColorMaski(1, true, false, true, false);
-			GL43C.glBlendEquationSeparatei(0, GL43C.GL_FUNC_SUBTRACT, GL43C.GL_FUNC_REVERSE_SUBTRACT);
-			GL43C.glBlendEquationSeparatei(1, GL43C.GL_MAX, GL43C.GL_MIN);
-			GL43C.glBlendFuncSeparatei(0, GL43C.GL_SRC_ALPHA, GL43C.GL_DST_COLOR, GL43C.GL_DST_ALPHA, GL43C.GL_ONE);
-			GL43C.glBlendFuncSeparatei(1, GL43C.GL_ONE, GL43C.GL_ZERO, GL43C.GL_ZERO, GL43C.GL_ONE);
+			GL43C.glBlendEquationSeparate(GL43C.GL_FUNC_SUBTRACT, GL43C.GL_FUNC_REVERSE_SUBTRACT);
+			GL43C.glBlendFuncSeparate(GL43C.GL_SRC_ALPHA, GL43C.GL_DST_COLOR, GL43C.GL_DST_ALPHA, GL43C.GL_ONE);
+			if (GL.getCapabilities().OpenGL40) {
+				GL43C.glBlendEquationSeparatei(1, GL43C.GL_MAX, GL43C.GL_MIN);
+				GL43C.glBlendFuncSeparatei(1, GL43C.GL_ONE, GL43C.GL_ZERO, GL43C.GL_ZERO, GL43C.GL_ONE);
+			} else if (GL.getCapabilities().GL_ARB_draw_buffers_blend) {
+				ARBDrawBuffersBlend.glBlendEquationSeparateiARB(1, GL43C.GL_MAX, GL43C.GL_MIN);
+				ARBDrawBuffersBlend.glBlendFuncSeparateiARB(1, GL43C.GL_ONE, GL43C.GL_ZERO, GL43C.GL_ZERO, GL43C.GL_ONE);
+			}
 			var expected = snapshot();
 			checkError("setup");
 			try (var renderer = new GlUiRenderer()) {
@@ -93,7 +107,7 @@ final class HostStateProbe {
 			checkError("readback");
 		} finally {
 			for (int cap : CAPS) GL43C.glDisable(cap);
-			GL43C.glDisablei(GL43C.GL_SCISSOR_TEST, 0);
+			GL43C.glDisable(GL43C.GL_SCISSOR_TEST);
 			GL43C.glDisablei(GL43C.GL_BLEND, 1);
 			GL43C.glColorMask(true, true, true, true);
 			GL43C.glBlendFunc(GL43C.GL_ONE, GL43C.GL_ZERO);
@@ -116,6 +130,19 @@ final class HostStateProbe {
 		}
 		checkError("cleanup");
 		System.out.println("PASS host GL state, indexed outputs, split FBOs, offset viewport and depth/stencil");
+	}
+
+	private static void attachShader(int program, int type, String body) {
+		int shader = GL43C.glCreateShader(type);
+		try {
+			GL43C.glShaderSource(shader, "#version 330 core\n" + body);
+			GL43C.glCompileShader(shader);
+			if (GL43C.glGetShaderi(shader, GL43C.GL_COMPILE_STATUS) == 0)
+				throw new AssertionError(GL43C.glGetShaderInfoLog(shader));
+			GL43C.glAttachShader(program, shader);
+		} finally {
+			GL43C.glDeleteShader(shader);
+		}
 	}
 
 	private static void attach(int buffer, int attachment, int format) {
@@ -150,18 +177,29 @@ final class HostStateProbe {
 		int[] mode = new int[2];
 		GL43C.glGetIntegerv(GL43C.GL_POLYGON_MODE, mode);
 		state.put("polygon mode", Arrays.toString(mode));
-		for (int i = 0; i < 2; i++) {
+		var caps = GL.getCapabilities();
+		boolean indexedBlend = caps.OpenGL40 || caps.GL_ARB_draw_buffers_blend;
+		for (int i = 0; i < (caps.OpenGL41 ? 2 : 1); i++) {
 			float[] viewport = new float[4];
-			GL43C.glGetFloati_v(GL43C.GL_VIEWPORT, i, viewport);
-			state.put("viewport " + i, Arrays.toString(viewport));
 			int[] scissor = new int[4];
-			GL43C.glGetIntegeri_v(GL43C.GL_SCISSOR_BOX, i, scissor);
+			if (caps.OpenGL41) {
+				GL43C.glGetFloati_v(GL43C.GL_VIEWPORT, i, viewport);
+				GL43C.glGetIntegeri_v(GL43C.GL_SCISSOR_BOX, i, scissor);
+				state.put("scissor test " + i, GL43C.glIsEnabledi(GL43C.GL_SCISSOR_TEST, i));
+			} else {
+				GL43C.glGetFloatv(GL43C.GL_VIEWPORT, viewport);
+				GL43C.glGetIntegerv(GL43C.GL_SCISSOR_BOX, scissor);
+				state.put("scissor test", GL43C.glIsEnabled(GL43C.GL_SCISSOR_TEST));
+			}
+			state.put("viewport " + i, Arrays.toString(viewport));
 			state.put("scissor " + i, Arrays.toString(scissor));
-			state.put("scissor test " + i, GL43C.glIsEnabledi(GL43C.GL_SCISSOR_TEST, i));
+		}
+		for (int i = 0; i < 2; i++) {
 			state.put("blend " + i, GL43C.glIsEnabledi(GL43C.GL_BLEND, i));
 			for (int key : new int[] {GL43C.GL_BLEND_EQUATION_RGB, GL43C.GL_BLEND_EQUATION_ALPHA,
 					GL43C.GL_BLEND_SRC_RGB, GL43C.GL_BLEND_DST_RGB, GL43C.GL_BLEND_SRC_ALPHA, GL43C.GL_BLEND_DST_ALPHA})
-				state.put("blend 0x" + Integer.toHexString(key) + " at " + i, GL43C.glGetIntegeri(key, i));
+				state.put("blend 0x" + Integer.toHexString(key) + " at " + i,
+						indexedBlend ? GL43C.glGetIntegeri(key, i) : GL43C.glGetInteger(key));
 			try (var stack = MemoryStack.stackPush()) {
 				var mask = stack.malloc(4);
 				GL43C.glGetBooleani_v(GL43C.GL_COLOR_WRITEMASK, i, mask);

@@ -22,10 +22,17 @@ import static org.lwjgl.opengl.GL43C.glShaderSource;
 final class BoxProgram {
 	private static final String VERTEX = """
 			#version 430 core
-			layout(location = 0) uniform vec3 target; // physical extent, scale
+			uniform vec3 target; // physical extent, scale
 			layout(location = 0) in vec4 box;
 			layout(location = 1) in vec2 corner;
 			layout(location = 2) in uint argb;
+			#ifdef PAGE
+			layout(location = 3) in vec4 clip;
+			layout(location = 4) in ivec2 mask;
+			noperspective out vec2 positionPx;
+			flat out vec4 clipPx;
+			flat out ivec2 maskOrigin;
+			#endif
 
 			noperspective out vec2 local;
 			flat out vec2 halfSize;
@@ -39,12 +46,21 @@ final class BoxProgram {
 				halfSize = box.zw * target.z * 0.5;
 				local = (unit * 2.0 - 1.0) * (halfSize + 0.5);
 				vec2 pixel = box.xy * target.z + halfSize + local;
+				#ifdef PAGE
+				positionPx = pixel;
+				clipPx = clip * target.z;
+				maskOrigin = mask;
+				#endif
 				vec2 ndc = pixel * 2.0 / target.xy - 1.0;
 				gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
 
 				radius = corner.x * target.z;
 				exponent = corner.y;
+				#if __VERSION__ >= 420
 				vec4 straight = unpackUnorm4x8(argb).bgra;
+				#else
+				vec4 straight = vec4((argb >> 16u) & 255u, (argb >> 8u) & 255u, argb & 255u, argb >> 24u) / 255.0;
+				#endif
 				color = vec4(straight.rgb * straight.a, straight.a);
 			}
 			""";
@@ -57,6 +73,12 @@ final class BoxProgram {
 			flat in float exponent;
 			flat in vec4 color;
 			layout(location = 0) out vec4 result;
+			#ifdef PAGE
+			uniform sampler2D atlas; // sampler uniforms default to texture unit zero
+			noperspective in vec2 positionPx;
+			flat in vec4 clipPx;
+			flat in ivec2 maskOrigin;
+			#endif
 
 			float cornerNorm(vec2 d) {
 				// Normalize before exponentiation so large CSS exponents cannot overflow.
@@ -81,6 +103,14 @@ final class BoxProgram {
 						coverage = min(coverage, clamp(0.5 - field / aa, 0.0, 1.0));
 					}
 				}
+				#ifdef PAGE
+				if (any(lessThan(positionPx, clipPx.xy)) || any(greaterThanEqual(positionPx, clipPx.zw))) discard;
+				if (maskOrigin.x >= 0) {
+					vec2 p = local + halfSize;
+					if (any(lessThan(p, vec2(0))) || any(greaterThanEqual(p, 2.0 * halfSize))) discard;
+					coverage *= texelFetch(atlas, maskOrigin + ivec2(p), 0).r;
+				}
+				#endif
 				result = color * coverage;
 			}
 			""";
@@ -88,12 +118,14 @@ final class BoxProgram {
 	private BoxProgram() {
 	}
 
-	static int create() {
-		int vertex = compile(GL_VERTEX_SHADER, VERTEX);
+	static int create(boolean page, boolean modern) {
+		String header = "#version 430 core";
+		String variant = (modern ? header : "#version 330 core") + (page ? "\n#define PAGE" : "");
+		int vertex = compile(GL_VERTEX_SHADER, VERTEX.replace(header, variant));
 		int fragment = 0;
 		int program = 0;
 		try {
-			fragment = compile(GL_FRAGMENT_SHADER, FRAGMENT);
+			fragment = compile(GL_FRAGMENT_SHADER, FRAGMENT.replace(header, variant));
 			program = glCreateProgram();
 			if (program == 0) {
 				throw new IllegalStateException("Could not create UI box program");

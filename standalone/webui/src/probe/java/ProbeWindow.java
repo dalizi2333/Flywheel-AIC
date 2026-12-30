@@ -18,18 +18,19 @@ import org.lwjgl.glfw.Callbacks;
 import org.lwjgl.opengl.GL;
 
 final class ProbeWindow implements AutoCloseable {
+	static final boolean GL33 = Boolean.getBoolean("flywheelui.gl33");
 	final long handle;
 
 	ProbeWindow(boolean visible) {
 		if (!glfwInit()) throw new IllegalStateException("GLFW unavailable");
-		glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+		glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, GL33 ? 3 : 4);
 		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 		glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 		if (!visible) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 		handle = glfwCreateWindow(960, 540, "Flywheel UI   /   Shape Studio", 0, 0);
 		if (handle == 0) {
 			glfwTerminate();
-			throw new IllegalStateException("OpenGL 4.3 core unavailable");
+			throw new IllegalStateException("OpenGL " + (GL33 ? "3.3" : "4.3") + " core unavailable");
 		}
 		try {
 			glfwMakeContextCurrent(handle);

@@ -6,7 +6,8 @@ public final class RenderProbe {
 			try (var renderer = new GlUiRenderer()) {
 				PixelProbe.run(renderer);
 			}
-			HostStateProbe.run();
+			if (ProbeWindow.GL33) HostStateProbe.run33();
+			else HostStateProbe.run();
 		}
 	}
 }

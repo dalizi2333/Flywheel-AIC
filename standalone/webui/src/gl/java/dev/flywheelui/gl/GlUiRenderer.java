@@ -15,6 +15,7 @@ import static org.lwjgl.opengl.GL43C.glDrawArraysInstanced;
 import static org.lwjgl.opengl.GL43C.glEnableVertexAttribArray;
 import static org.lwjgl.opengl.GL43C.glGenBuffers;
 import static org.lwjgl.opengl.GL43C.glGenVertexArrays;
+import static org.lwjgl.opengl.GL43C.glGetUniformLocation;
 import static org.lwjgl.opengl.GL43C.glUniform3f;
 import static org.lwjgl.opengl.GL43C.glUseProgram;
 import static org.lwjgl.opengl.GL43C.glVertexAttribDivisor;
@@ -34,7 +35,7 @@ import dev.flywheelui.api.UiRenderer;
 /**
  * Draws into the host's current draw framebuffer at viewport index zero. The host sets
  * the viewport origin and the extent rounded from the frame's logical size times scale.
- * Construct, draw and close with the same OpenGL 4.3 context and LWJGL capabilities current.
+ * Construct, draw and close with the same OpenGL 3.3+ context and LWJGL capabilities current.
  */
 public final class GlUiRenderer implements UiRenderer {
 	private static final int STRIDE = 6 * Float.BYTES + Integer.BYTES;
@@ -42,7 +43,16 @@ public final class GlUiRenderer implements UiRenderer {
 
 	private final GLCapabilities capabilities = GL.getCapabilities();
 	private final ByteBuffer staging;
+	private final int stride;
+
+	/** Optional top-left clip and mask origin in physical atlas pixels. A negative u selects a solid box. */
+	record Detail(float left, float top, float right, float bottom, int u, int v) {
+		void put(ByteBuffer out) {
+			out.putFloat(left).putFloat(top).putFloat(right).putFloat(bottom).putInt(u).putInt(v);
+		}
+	}
 	private int program;
+	private int target;
 	private int vao;
 	private int instances;
 	private boolean closed;
@@ -50,12 +60,18 @@ public final class GlUiRenderer implements UiRenderer {
 	private long lastUploadBytes;
 
 	public GlUiRenderer() {
-		if (!capabilities.OpenGL43) {
-			throw new IllegalStateException("OpenGL 4.3 is required");
+		this(false);
+	}
+
+	GlUiRenderer(boolean page) {
+		stride = page ? STRIDE + 24 : STRIDE;
+		if (!capabilities.OpenGL33) {
+			throw new IllegalStateException("OpenGL 3.3 is required");
 		}
-		staging = memAlloc(BATCH_SIZE * STRIDE);
+		staging = memAlloc(BATCH_SIZE * stride);
 		try (var bindings = GlState.capture()) {
-			program = BoxProgram.create();
+			program = BoxProgram.create(page, capabilities.OpenGL43);
+			target = glGetUniformLocation(program, "target");
 			vao = glGenVertexArrays();
 			instances = glGenBuffers();
 			if (vao == 0 || instances == 0) {
@@ -63,10 +79,14 @@ public final class GlUiRenderer implements UiRenderer {
 			}
 			glBindVertexArray(vao);
 			glBindBuffer(GL_ARRAY_BUFFER, instances);
-			glVertexAttribPointer(0, 4, GL_FLOAT, false, STRIDE, 0L);
-			glVertexAttribPointer(1, 2, GL_FLOAT, false, STRIDE, 4L * Float.BYTES);
-			glVertexAttribIPointer(2, 1, GL_UNSIGNED_INT, STRIDE, 6L * Float.BYTES);
-			for (int attribute = 0; attribute < 3; attribute++) {
+			glVertexAttribPointer(0, 4, GL_FLOAT, false, stride, 0L);
+			glVertexAttribPointer(1, 2, GL_FLOAT, false, stride, 4L * Float.BYTES);
+			glVertexAttribIPointer(2, 1, GL_UNSIGNED_INT, stride, 6L * Float.BYTES);
+			if (page) {
+				glVertexAttribPointer(3, 4, GL_FLOAT, false, stride, STRIDE);
+				glVertexAttribIPointer(4, 2, org.lwjgl.opengl.GL43C.GL_INT, stride, STRIDE + 16);
+			}
+			for (int attribute = 0; attribute < (page ? 5 : 3); attribute++) {
 				glEnableVertexAttribArray(attribute);
 				glVertexAttribDivisor(attribute, 1);
 			}
@@ -78,6 +98,12 @@ public final class GlUiRenderer implements UiRenderer {
 
 	@Override
 	public void draw(UiFrame frame) {
+		draw(frame, null);
+	}
+
+	void draw(UiFrame frame, java.util.List<Detail> details) {
+		if ((details == null) != (stride == STRIDE) || details != null && details.size() != frame.boxes().size())
+			throw new IllegalArgumentException("Mismatched page attributes");
 		if (closed) {
 			throw new IllegalStateException("UI renderer is closed");
 		}
@@ -93,16 +119,18 @@ public final class GlUiRenderer implements UiRenderer {
 		try (var state = GlState.capture()) {
 			state.prepare();
 			glUseProgram(program);
-			glUniform3f(0, width, height, frame.scale());
+			glUniform3f(target, width, height, frame.scale());
 			glBindVertexArray(vao);
 			glBindBuffer(GL_ARRAY_BUFFER, instances);
 			staging.clear();
-			for (var box : frame.boxes()) {
+			for (int i = 0; i < frame.boxes().size(); i++) {
+				var box = frame.boxes().get(i);
 				if (box.width() == 0 || box.height() == 0 || (box.argb() >>> 24) == 0) {
 					continue;
 				}
 				staging.putFloat(box.x()).putFloat(box.y()).putFloat(box.width()).putFloat(box.height());
 				staging.putFloat(box.radius()).putFloat(box.exponent()).putInt(box.argb());
+				if (details != null) details.get(i).put(staging);
 				if (!staging.hasRemaining()) {
 					flush();
 				}
@@ -118,7 +146,7 @@ public final class GlUiRenderer implements UiRenderer {
 		int bytes = staging.remaining();
 		glBufferData(GL_ARRAY_BUFFER, staging, GL_STREAM_DRAW);
 		lastUploadBytes += bytes;
-		glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, bytes / STRIDE);
+		glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, bytes / stride);
 		lastDrawCalls++;
 		staging.clear();
 	}

@@ -35,7 +35,6 @@ dependencies {
         probeImplementation "org.lwjgl:$module:3.3.6"
         probeRuntimeOnly "org.lwjgl:$module:3.3.6:natives-windows"
     }
-    probeRuntimeOnly 'org.graalvm.polyglot:wasm-community:25.3.4.1'
     layoutProbeImplementation 'org.graalvm.polyglot:polyglot:25.3.4.1'
     layoutProbeRuntimeOnly 'org.graalvm.polyglot:js-community:25.3.4.1'
     layoutProbeRuntimeOnly 'org.graalvm.polyglot:wasm-community:25.3.4.1'
@@ -48,15 +47,20 @@ def runtimeJar = tasks.register('runtimeJar', Jar) {
 assemble.dependsOn runtimeJar
 tasks.register('runtimeBundle', Sync) {
     from runtimeJar, configurations.webRuntimeClasspath
+    include '*.jar'
     into layout.buildDirectory.dir('runtime')
 }
 
 [polyglotProbe:'PolyglotProbe', glProbe:'GlProbe', renderProbe:'RenderProbe', vueProbe:'Probe',
- pageProbe:'PageProbe', desktopDemo:'DesktopDemo', layoutProbe:'dev.flywheelui.layout.LayoutProbe'].each { taskName, entry ->
+ pageProbe:'PageProbe', pageProbe33:'PageProbe', renderProbe33:'RenderProbe', baseRenderProbe33:'RenderProbe', desktopDemo:'DesktopDemo', layoutProbe:'dev.flywheelui.layout.LayoutProbe'].each { taskName, entry ->
     tasks.register(taskName, JavaExec) {
         classpath = taskName == 'layoutProbe' ? sourceSets.layoutProbe.runtimeClasspath : sourceSets.probe.runtimeClasspath
         mainClass = entry
         jvmArgs '--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8'
+        if (taskName.endsWith('33')) systemProperty 'flywheelui.gl33', true
+        if (taskName == 'baseRenderProbe33') {
+            systemProperty 'org.lwjgl.opengl.extensionFilter', 'GL_ARB_draw_buffers_blend,GL_ARB_viewport_array,GL_ARB_texture_storage'
+        }
         if (taskName == 'layoutProbe') workingDir file('layout')
         if (taskName != 'desktopDemo') timeout = Duration.ofSeconds(120)
     }
