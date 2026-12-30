@@ -68,6 +68,7 @@
         return true;
     }
     function layout(width, height, scale) {
+        if (__profile) __profile(0);
         if (width !== innerWidth || height !== innerHeight || scale !== devicePixelRatio) {
             globalThis.innerWidth = width;
             globalThis.innerHeight = height;
@@ -103,7 +104,9 @@
         hitList.length = 0;
         visit(document.body, -1, css.style(document.documentElement, null, sheets));
         if (!rows.length) return;
-        const boxes = sameGeometry(rows, nodes, width, height) ? previous.boxes :
+        const same = sameGeometry(rows, nodes, width, height);
+        if (__profile) __profile(1, nodes.length);
+        const boxes = same ? previous.boxes :
             layoutTree(rows, width, height, (index, knownW, knownH, availableW) => {
                 const max = Number.isFinite(knownW) ? knownW : availableW;
                 const args = textStyle(nodes[index], max);
@@ -116,6 +119,7 @@
                 return measurements.get(key);
             });
 
+        if (__profile) __profile(2, same ? 0 : 1);
         previous = {rows, nodes, boxes, width, height};
         const viewport = [0, 0, width, height];
         for (let i = 0; i < nodes.length; i++) {
@@ -141,6 +145,7 @@
             }
             if (s['pointer-events'] !== 'none') hitList.push({node,x,y,w,h,clip,r,n});
         }
+        if (__profile) __profile(3, nodes.length);
     }
     function hit(px, py) {
         for (let i = hitList.length - 1; i >= 0; i--) {
@@ -216,8 +221,16 @@
             if (focus?.tagName === 'BUTTON' && !focus.disabled) focus.click();
         }
     }
+    function traced(fn) {
+        if (!__profile) return fn;
+        return (...args) => {
+            const result = fn(...args);
+            __profile(4);
+            return result;
+        };
+    }
     return {
-        scripts, layout, move, mouse, key, input,
+        scripts, layout, move:traced(move), mouse:traced(mouse), key:traced(key), input:traced(input),
         present(json) { window.aicRender(JSON.parse(json)); __invalidate(); },
         lighting(json) { window.aicLight?.(JSON.parse(json)); }
     };

@@ -35,6 +35,7 @@ public final class WebPage implements AutoCloseable {
 	private final List<Command> displayList = new ArrayList<>();
 	private final TextRuns text = new TextRuns();
 	private final Context context;
+	private final PageTrace trace = Boolean.getBoolean("flywheelui.profile") ? new PageTrace() : null;
 	private final Value bridge;
 	private PageCanvas canvas;
 	private PreparedFrame prepared;
@@ -56,6 +57,10 @@ public final class WebPage implements AutoCloseable {
 			js.putMember("atob", (ProxyExecutable) a -> new String(Base64.getDecoder().decode(a[0].asString()),
 					StandardCharsets.ISO_8859_1));
 			js.putMember("__html", html);
+			js.putMember("__profile", trace == null ? null : (ProxyExecutable) a -> {
+				trace.step(a[0].asInt(), a.length > 1 ? a[1].asInt() : 0);
+				return null;
+			});
 			js.putMember("__invalidate", (ProxyExecutable) a -> { dirty = true; return null; });
 			js.putMember("__send", (ProxyExecutable) a -> {
 				if (a.length == 1 && a[0].isString() && actions.size() < 32) {
@@ -65,7 +70,9 @@ public final class WebPage implements AutoCloseable {
 				return null;
 			});
 			js.putMember("__measure", (ProxyExecutable) a -> {
+				long started = trace == null ? 0 : System.nanoTime();
 				var paragraph = text.measure(style(a, 0));
+				if (trace != null) trace.measurement(started);
 				return ProxyArray.fromArray(paragraph.width(), paragraph.height());
 			});
 			js.putMember("__paint", (ProxyExecutable) this::paint);
@@ -76,10 +83,11 @@ public final class WebPage implements AutoCloseable {
 					globalThis.__styleElement = () => parser.createElement('style');
 					// Pinned worker.js embeds css-select. Compile once without caching ancestor
 					// results, which would become stale across Vue class or topology changes.
+					globalThis.__selectorTokens = parse$3;
 					globalThis.__selector = selector => compile(selector, {adapter, xmlMode:false, cacheResults:false});
 					Object.assign(globalThis, {window: env.window, document: env.document, Node,
 						Element, SVGElement, HTMLElement, Event: env.window.Event,
-						MutationObserver: env.window.MutationObserver});
+						EventTarget: env.window.EventTarget, MutationObserver: env.window.MutationObserver});
 					""", "dom.mjs").mimeType("application/javascript+module").buildLiteral());
 			eval("/dev/flywheelui/layout/bridge.js").executeVoid(
 					Base64.getEncoder().encodeToString(bytes("/dev/flywheelui/layout/taffy.wasm")));
@@ -121,6 +129,7 @@ public final class WebPage implements AutoCloseable {
 	}
 
 	private Object paint(Value[] a) {
+		long started = trace == null ? 0 : System.nanoTime();
 		float x = number(a[0]), y = number(a[1]), w = number(a[2]), h = number(a[3]);
 		var clip = new PageCanvas.Clip(number(a[4]), number(a[5]), number(a[6]), number(a[7]));
 		int color = a[8].asInt();
@@ -135,17 +144,32 @@ public final class WebPage implements AutoCloseable {
 			var align = a[15].asString();
 			displayList.add((target, fonts, deviceScale) -> fonts.paint(target, style, deviceScale, x, y, w, align, color, clip));
 		}
+		if (trace != null) trace.command(started);
 		return null;
+	}
+
+	/** Evaluate trusted page code without exposing guest handles to the host. */
+	public String evaluate(String expression) {
+		return context.eval("js", "String((" + expression + "\n))").asString();
+	}
+
+	/** Null unless the page was created with -Dflywheelui.profile=true. */
+	public PageTrace trace() { return trace; }
+
+	private void event(String name, Object... args) {
+		if (trace != null) trace.startEvent();
+		bridge.invokeMember(name, args);
+		if (trace != null) trace.endEvent();
 	}
 
 	public void present(String json) { bridge.invokeMember("present", json); }
 	public void lighting(String json) { bridge.invokeMember("lighting", json); }
 	public String pollAction() { return actions.pollFirst(); }
-	public void move(float x, float y) { bridge.invokeMember("move", x, y); }
-	public void mouse(float x, float y, boolean down) { bridge.invokeMember("mouse", x, y, down); }
+	public void move(float x, float y) { event("move", x, y); }
+	public void mouse(float x, float y, boolean down) { event("mouse", x, y, down); }
 	public boolean dirty() { return dirty || pendingPaint; }
-	public void key(String key) { bridge.invokeMember("key", key); }
-	public void input(String text) { bridge.invokeMember("input", text); }
+	public void key(String key) { event("key", key); }
+	public void input(String text) { event("input", text); }
 
 	/**
 	 * Compute the display list and rasterize visible tiles without touching GL. Before first draw, a background
@@ -155,7 +179,9 @@ public final class WebPage implements AutoCloseable {
 		if (layout(width, height, scale) || prepared == null) {
 			var previous = prepared;
 			prepared = null;
+			long started = trace == null ? 0 : System.nanoTime();
 			prepared = new PreparedFrame(displayList, text, scale, previous);
+			if (trace != null) trace.prepared(started);
 		}
 	}
 
@@ -184,11 +210,13 @@ public final class WebPage implements AutoCloseable {
 	/** Paint into the bound draw framebuffer. The host sets the viewport and clears when needed. */
 	public void draw(int width, int height, float scale) {
 		if (layout(width, height, scale)) prepared = null;
+		long started = trace == null ? 0 : System.nanoTime();
 		if (canvas == null) canvas = new PageCanvas();
 		canvas.draw(width, height, scale, () -> {
 			if (prepared != null) prepared.paint(canvas, text, scale);
 			else for (var command : displayList) command.paint(canvas, text, scale);
 		});
+		if (trace != null) trace.submitted(started);
 		pendingPaint = false;
 	}
 
