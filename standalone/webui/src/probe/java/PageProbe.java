@@ -1,0 +1,154 @@
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import javax.imageio.ImageIO;
+
+import org.lwjgl.opengl.GL43C;
+import org.lwjgl.system.MemoryUtil;
+
+import dev.flywheelui.web.WebPage;
+
+public final class PageProbe {
+	private static final Path REPORT = Path.of("build/reports/pages");
+
+	public static void main(String[] args) throws Exception {
+		Files.createDirectories(REPORT);
+		try (var window = new ProbeWindow(false)) {
+			try (var page = WebPage.demo()) {
+				int before = draw(page, "desktop", 1);
+				check(!page.dirty(), "idle repaint");
+				long cold = page.lastUploadBytes();
+				draw(page, "warm", 1);
+				check(page.lastUploadBytes() < cold, "atlas reuse");
+				check(page.lastDrawCalls() == 1, "page batching");
+				DesktopDemo.smoke(window.handle, page);
+				check(before != draw(page, "desktop-click", 1), "button pixels unchanged");
+				page.key("Enter");
+				check("count:2".equals(page.pollAction()), "keyboard activation");
+				check(page.dirty(), "missing Vue invalidation");
+				check(before == draw(page, "keyboard", 1), "keyboard style did not reset");
+				external(page);
+			}
+			try (var page = new WebPage(DOCUMENT)) {
+				draw(page, "events", 1);
+				click(page, 114, 112, "squircle");
+				page.mouse(100, 100, true);
+				page.mouse(100, 100, false);
+				check(page.pollAction() == null, "hit outside squircle");
+				page.mouse(125, 125, true);
+				page.mouse(-1, -1, false);
+				check(page.pollAction() == null, "cancelled press");
+				page.mouse(60, 220, true);
+				page.mouse(60, 220, false);
+				page.input("拼音");
+				check("拼音".equals(page.pollAction()), "committed input");
+				page.input("😀");
+				check("拼音😀".equals(page.pollAction()), "supplementary character");
+				page.key("Backspace");
+				check("拼音".equals(page.pollAction()), "code point deletion");
+				draw(page, "events-typed", 1);
+			}
+			try (var page = WebPage.stage()) {
+				page.present("""
+						{"title":"日落前的彩排","speaker":"训练员","text":"离日落还有十分钟。先排哪一段？",
+						 "choices":["试试发令动作","让她们一起跑第一棒"],"step":3,"ended":false}
+						""");
+				draw(page, "stage", 1);
+				click(page, 650, 332, "choice:1");
+			}
+		}
+		System.out.println("PASS Vue + DOM + Taffy + OpenGL");
+	}
+
+	private static final String DOCUMENT = """
+			<html><head><style>
+			button { position:absolute; top:100px; left:100px; width:100px; height:100px; background:blue;
+			    border-radius:50%; corner-shape:superellipse(2) }
+			input { position:absolute; top:210px; left:10px; width:200px; height:40px; background:white }
+			</style></head><body>
+			<button>Test</button><input>
+			<script>
+			document.querySelector("button").onclick = () => window.aicSend("squircle");
+			const edit = document.querySelector("input");
+			edit.addEventListener("input", () => window.aicSend(edit.value));
+			</script></body></html>
+			""";
+
+	private static void external(WebPage page) throws Exception {
+		int fbo = GL43C.glGenFramebuffers();
+		int color = GL43C.glGenRenderbuffers();
+		int texture = GL43C.glGenTextures();
+		int sampler = GL43C.glGenSamplers();
+		int pbo = GL43C.glGenBuffers();
+		try {
+			GL43C.glBindFramebuffer(GL43C.GL_FRAMEBUFFER, fbo);
+			GL43C.glBindRenderbuffer(GL43C.GL_RENDERBUFFER, color);
+			GL43C.glRenderbufferStorage(GL43C.GL_RENDERBUFFER, GL43C.GL_RGBA8, 1920, 1080);
+			GL43C.glFramebufferRenderbuffer(GL43C.GL_FRAMEBUFFER, GL43C.GL_COLOR_ATTACHMENT0, GL43C.GL_RENDERBUFFER, color);
+			check(GL43C.glCheckFramebufferStatus(GL43C.GL_FRAMEBUFFER) == GL43C.GL_FRAMEBUFFER_COMPLETE, "FBO");
+			GL43C.glBindTexture(GL43C.GL_TEXTURE_2D, texture);
+			GL43C.glBindSampler(0, sampler);
+			GL43C.glActiveTexture(GL43C.GL_TEXTURE2);
+			GL43C.glBindBuffer(GL43C.GL_PIXEL_UNPACK_BUFFER, pbo);
+			GL43C.glPixelStorei(GL43C.GL_UNPACK_ROW_LENGTH, 17);
+			GL43C.glPixelStorei(GL43C.GL_UNPACK_ALIGNMENT, 8);
+			GL43C.glPixelStorei(GL43C.GL_UNPACK_SKIP_PIXELS, 9);
+			GL43C.glPixelStorei(GL43C.GL_UNPACK_SKIP_ROWS, 5);
+			int before = draw(page, "external-2x", 2);
+			click(page, 745, 410, "count:3");
+			check(before != draw(page, "external-click-2x", 2), "external Vue update");
+			check(GL43C.glGetInteger(GL43C.GL_ACTIVE_TEXTURE) == GL43C.GL_TEXTURE2, "active texture");
+			GL43C.glActiveTexture(GL43C.GL_TEXTURE0);
+			check(GL43C.glGetInteger(GL43C.GL_TEXTURE_BINDING_2D) == texture, "texture");
+			check(GL43C.glGetInteger(GL43C.GL_SAMPLER_BINDING) == sampler, "sampler");
+			check(GL43C.glGetInteger(GL43C.GL_PIXEL_UNPACK_BUFFER_BINDING) == pbo, "unpack buffer");
+			check(GL43C.glGetInteger(GL43C.GL_UNPACK_ROW_LENGTH) == 17, "unpack width");
+			check(GL43C.glGetInteger(GL43C.GL_UNPACK_ALIGNMENT) == 8, "unpack alignment");
+			check(GL43C.glGetInteger(GL43C.GL_UNPACK_SKIP_PIXELS) == 9, "unpack pixels");
+			check(GL43C.glGetInteger(GL43C.GL_UNPACK_SKIP_ROWS) == 5, "unpack rows");
+		} finally {
+			GL43C.glPixelStorei(GL43C.GL_UNPACK_ROW_LENGTH, 0);
+			GL43C.glPixelStorei(GL43C.GL_UNPACK_ALIGNMENT, 4);
+			GL43C.glPixelStorei(GL43C.GL_UNPACK_SKIP_PIXELS, 0);
+			GL43C.glPixelStorei(GL43C.GL_UNPACK_SKIP_ROWS, 0);
+			GL43C.glDeleteBuffers(pbo);
+			GL43C.glDeleteSamplers(sampler);
+			GL43C.glDeleteTextures(texture);
+			GL43C.glDeleteFramebuffers(fbo);
+			GL43C.glDeleteRenderbuffers(color);
+		}
+	}
+
+	private static void click(WebPage page, int x, int y, String action) {
+		page.mouse(x, y, true);
+		page.mouse(x, y, false);
+		String actual = page.pollAction();
+		check(action.equals(actual) && page.pollAction() == null, "Expected " + action + " got " + actual);
+	}
+
+	private static int draw(WebPage page, String name, int scale) throws Exception {
+		int width = 960 * scale, height = 540 * scale;
+		GL43C.glViewport(0, 0, width, height);
+		GL43C.glClearColor(.83f, .87f, .87f, 1);
+		GL43C.glClear(GL43C.GL_COLOR_BUFFER_BIT);
+		page.draw(960, 540, scale);
+		System.out.printf("%s draws=%d bytes=%d dirty=%b%n", name, page.lastDrawCalls(), page.lastUploadBytes(), page.dirty());
+		var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+		var buffer = MemoryUtil.memAllocInt(width * height);
+		try {
+			GL43C.glReadPixels(0, 0, width, height, GL43C.GL_BGRA, GL43C.GL_UNSIGNED_BYTE, buffer);
+			check(GL43C.glGetError() == GL43C.GL_NO_ERROR, name + " GL error");
+			for (int y = 0; y < height; y++)
+				for (int x = 0; x < width; x++) image.setRGB(x, height - 1 - y, buffer.get(y * width + x));
+			ImageIO.write(image, "png", REPORT.resolve(name + ".png").toFile());
+			return image.getRGB(650 * scale, 410 * scale);
+		} finally {
+			MemoryUtil.memFree(buffer);
+		}
+	}
+
+	private static void check(boolean ok, String message) {
+		if (!ok) throw new AssertionError(message);
+	}
+}
