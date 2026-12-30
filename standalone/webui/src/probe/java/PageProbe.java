@@ -32,6 +32,12 @@ public final class PageProbe {
 			}
 			try (var page = new WebPage(DOCUMENT)) {
 				draw(page, "events", 1);
+				check(ImageIO.read(REPORT.resolve("events.png").toFile()).getRGB(270, 30) == 0xfffc005e, "SVG color");
+				page.lighting("{\"color\":\"#22aa99\"}");
+				check(page.dirty(), "in-place CSS declaration did not invalidate");
+				draw(page, "events-light", 1);
+				check(ImageIO.read(REPORT.resolve("events-light.png").toFile()).getRGB(140, 160) == 0xff22aa99, "CSS mutation");
+				check(!page.dirty(), "unexpected style invalidation");
 				click(page, 114, 112, "squircle");
 				page.mouse(100, 100, true);
 				page.mouse(100, 100, false);
@@ -52,6 +58,7 @@ public final class PageProbe {
 			try (var page = WebPage.stage()) {
 				page.present("""
 						{"title":"日落前的彩排","speaker":"训练员","text":"离日落还有十分钟。先排哪一段？",
+						 "lighting":{"pbr":true},"actions":[{"name":"save_menu","label":"保存进度"}],
 						 "choices":["试试发令动作","让她们一起跑第一棒"],"step":3,"ended":false}
 						""");
 				draw(page, "stage", 1);
@@ -67,8 +74,12 @@ public final class PageProbe {
 			    border-radius:50%; corner-shape:superellipse(2) }
 			input { position:absolute; top:210px; left:10px; width:200px; height:40px; background:white }
 			</style></head><body>
-			<button>Test</button><input>
+			<button style="color:white">Test</button><input>
+			<svg width="40" height="40" viewBox="0 0 40 40" style="position:absolute;left:250px;top:10px">
+			    <circle cx="20" cy="20" r="18" fill="#fc005e"/>
+			</svg>
 			<script>
+			window.aicLight = light => document.querySelector("button").style.backgroundColor = light.color;
 			document.querySelector("button").onclick = () => window.aicSend("squircle");
 			const edit = document.querySelector("input");
 			edit.addEventListener("input", () => window.aicSend(edit.value));

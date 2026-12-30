@@ -45,7 +45,7 @@ public final class GlUiRenderer implements UiRenderer {
 	private final ByteBuffer staging;
 	private final int stride;
 
-	/** Optional top-left clip and mask origin in physical atlas pixels. A negative u selects a solid box. */
+	/** Optional top-left clip and mask origin in physical atlas pixels. u=-1 selects a box, u>=0 a mask, u <= -2 an image. */
 	record Detail(float left, float top, float right, float bottom, int u, int v) {
 		void put(ByteBuffer out) {
 			out.putFloat(left).putFloat(top).putFloat(right).putFloat(bottom).putInt(u).putInt(v);

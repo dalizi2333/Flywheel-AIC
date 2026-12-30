@@ -105,9 +105,14 @@ final class BoxProgram {
 				}
 				#ifdef PAGE
 				if (any(lessThan(positionPx, clipPx.xy)) || any(greaterThanEqual(positionPx, clipPx.zw))) discard;
-				if (maskOrigin.x >= 0) {
+				if (maskOrigin.x != -1) {
 					vec2 p = local + halfSize;
 					if (any(lessThan(p, vec2(0))) || any(greaterThanEqual(p, 2.0 * halfSize))) discard;
+					if (maskOrigin.x < -1) {
+						ivec2 origin = ivec2(-2 - maskOrigin.x, maskOrigin.y);
+						result = texelFetch(atlas, origin + ivec2(p), 0) * color * coverage;
+						return;
+					}
 					coverage *= texelFetch(atlas, maskOrigin + ivec2(p), 0).r;
 				}
 				#endif

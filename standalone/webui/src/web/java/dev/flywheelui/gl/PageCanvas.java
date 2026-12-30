@@ -12,9 +12,9 @@ import org.lwjgl.system.MemoryUtil;
 
 import dev.flywheelui.api.UiFrame;
 
-/** Single-channel cache of shaped text runs. All UI layers retain their DOM paint order. */
+/** Atlas of shaped text masks and premultiplied inline vector images. All UI layers retain their DOM paint order. */
 public final class PageCanvas implements AutoCloseable {
-	private static final int SIZE = 4096;
+	public static final int SIZE = 2048;
 	private final GlUiRenderer renderer = new GlUiRenderer(true);
 	private final ArrayList<UiFrame.Box> boxes = new ArrayList<>();
 	private final ArrayList<GlUiRenderer.Detail> details = new ArrayList<>();
@@ -41,9 +41,9 @@ public final class PageCanvas implements AutoCloseable {
 			GL43C.glBindTexture(GL43C.GL_TEXTURE_2D, texture);
 			if (!allocated) {
 				if (GL.getCapabilities().OpenGL42) {
-					GL43C.glTexStorage2D(GL43C.GL_TEXTURE_2D, 1, GL43C.GL_R8, SIZE, SIZE);
+					GL43C.glTexStorage2D(GL43C.GL_TEXTURE_2D, 1, GL43C.GL_RGBA8, SIZE, SIZE);
 				} else {
-					GL43C.glTexImage2D(GL43C.GL_TEXTURE_2D, 0, GL43C.GL_R8, SIZE, SIZE, 0,
+					GL43C.glTexImage2D(GL43C.GL_TEXTURE_2D, 0, GL43C.GL_RGBA8, SIZE, SIZE, 0,
 							GL43C.GL_RED, GL43C.GL_UNSIGNED_BYTE, 0L);
 				}
 				GL43C.glTexParameteri(GL43C.GL_TEXTURE_2D, GL43C.GL_TEXTURE_MIN_FILTER, GL43C.GL_NEAREST);
@@ -69,7 +69,15 @@ public final class PageCanvas implements AutoCloseable {
 
 	/** The cache key includes raster scale and all properties affecting mask geometry, excluding tint. */
 	public void mask(Object key, int x, int y, int w, int h, int argb, Clip clip, Supplier<byte[]> raster) {
-		if (w < 1 || h < 1 || w > SIZE || h > SIZE) throw new IllegalArgumentException("Oversized mask");
+		tile(key, x, y, w, h, argb, clip, raster, false);
+	}
+
+	public void image(Object key, int x, int y, int w, int h, int tint, Clip clip, Supplier<byte[]> raster) {
+		tile(key, x, y, w, h, tint, clip, raster, true);
+	}
+
+	private void tile(Object key, int x, int y, int w, int h, int argb, Clip clip, Supplier<byte[]> raster, boolean rgba) {
+		if (w < 1 || h < 1 || w > SIZE || h > SIZE) throw new IllegalArgumentException("Oversized atlas tile");
 		Slot slot = cache.get(key);
 		if (slot == null) {
 			if (column + w > SIZE) {
@@ -84,12 +92,12 @@ public final class PageCanvas implements AutoCloseable {
 				row = column = rowHeight = 0;
 			}
 			byte[] pixels = raster.get();
-			if (pixels.length != w * h) throw new IllegalArgumentException("Mask byte count");
+			if (pixels.length != w * h * (rgba ? 4 : 1)) throw new IllegalArgumentException("Mask byte count");
 			ByteBuffer buffer = MemoryUtil.memAlloc(pixels.length);
 			try {
 				buffer.put(pixels).flip();
 				GL43C.glTexSubImage2D(GL43C.GL_TEXTURE_2D, 0, column, row, w, h,
-						GL43C.GL_RED, GL43C.GL_UNSIGNED_BYTE, buffer);
+						rgba ? GL43C.GL_RGBA : GL43C.GL_RED, GL43C.GL_UNSIGNED_BYTE, buffer);
 			} finally {
 				MemoryUtil.memFree(buffer);
 			}
@@ -99,7 +107,7 @@ public final class PageCanvas implements AutoCloseable {
 			column += w;
 			rowHeight = Math.max(rowHeight, h);
 		}
-		append(new UiFrame.Box(x / scale, y / scale, w / scale, h / scale, 0, 2, argb), clip, slot.x, slot.y);
+		append(new UiFrame.Box(x / scale, y / scale, w / scale, h / scale, 0, 2, argb), clip, rgba ? -2 - slot.x : slot.x, slot.y);
 	}
 
 	private void flush() {

@@ -114,7 +114,10 @@ public final class WebPage implements AutoCloseable {
 		float x = number(a[0]), y = number(a[1]), w = number(a[2]), h = number(a[3]);
 		var clip = new PageCanvas.Clip(number(a[4]), number(a[5]), number(a[6]), number(a[7]));
 		int color = a[8].asInt();
-		if (a.length == 11) {
+		if (a.length == 10) {
+			String svg = a[9].asString();
+			displayList.add(() -> SvgTile.paint(canvas, svg, scale, x, y, w, h, color, clip));
+		} else if (a.length == 11) {
 			var box = new UiFrame.Box(x, y, w, h, number(a[9]), number(a[10]), color);
 			displayList.add(() -> canvas.box(box, clip));
 		} else {

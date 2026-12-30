@@ -6,6 +6,34 @@
     globalThis.innerWidth = 960;
     globalThis.innerHeight = 540;
     globalThis.devicePixelRatio = 1;
+    // LinkeDOM rewrites an existing style attribute in place. Those writes do not
+    // reach MutationObserver. Track the public CSS declaration API as well.
+    const styles = new WeakMap();
+    let owner = HTMLElement.prototype;
+    while (owner && !Object.hasOwn(owner, 'style')) owner = Object.getPrototypeOf(owner);
+    const descriptor = Object.getOwnPropertyDescriptor(owner, 'style');
+    Object.defineProperty(owner, 'style', {...descriptor, get() {
+        if (styles.has(this)) return styles.get(this);
+        const el = this;
+        function update(write) {
+            const before = el.getAttribute('style');
+            const result = write();
+            if (el.isConnected && before !== el.getAttribute('style')) __invalidate();
+            return result;
+        }
+        const style = new Proxy(descriptor.get.call(el), {
+            get(target, key) {
+                if (key === 'setProperty' || key === 'removeProperty')
+                    return (...args) => update(() => target[key](...args));
+                return target[key];
+            },
+            set(target, key, value) {
+                return update(() => Reflect.set(target, key, value));
+            }
+        });
+        styles.set(el, style);
+        return style;
+    }});
     const observer = new MutationObserver(__invalidate);
     observer.observe(document, {childList:true, subtree:true, attributes:true, characterData:true});
 
@@ -47,7 +75,11 @@
             const i = nodes.length;
             nodes.push({parent, node, s});
             rows.push(css.row(parent, s, false));
-            if (node.tagName === 'INPUT') {
+            if (node.localName === 'svg') {
+                if (!s.width) s.width = node.getAttribute('width') || '300px';
+                if (!s.height) s.height = node.getAttribute('height') || '150px';
+                rows[i] = css.row(parent, s, false);
+            } else if (node.tagName === 'INPUT') {
                 const value = node.value || node.placeholder;
                 if (value) visit(document.createTextNode(value), i, s);
             } else {
@@ -81,6 +113,10 @@
             const [r, n] = css.corner(s, w, h);
             const bg = css.color(s['background-color'], s.alpha);
             if (bg >>> 24) __paint(x,y,w,h,...clip,bg,r,n);
+            if (node.localName === 'svg') {
+                const markup = node.outerHTML.replace(/currentColor/gi, s.color || '#000');
+                __paint(x,y,w,h,...clip,css.color('white', s.alpha),markup);
+            }
             if (s['pointer-events'] !== 'none') hitList.push({node,x,y,w,h,clip,r,n});
         }
     }

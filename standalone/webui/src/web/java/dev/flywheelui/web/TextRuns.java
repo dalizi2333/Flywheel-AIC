@@ -78,9 +78,9 @@ final class TextRuns {
 			int bottom = (int) Math.ceil(bounds.getMaxY() * scale) + 1;
 			if (originY + bottom <= clip.top() * scale || originY + top >= clip.bottom() * scale) continue;
 			// Tile long, unwrapped lines without splitting a shaped cluster.
-			for (int start = left; start < right; start += 4096) {
+			for (int start = left; start < right; start += PageCanvas.SIZE) {
 				if (originX + start >= clip.right() * scale) break;
-				int w = Math.min(4096, right - start);
+				int w = Math.min(PageCanvas.SIZE, right - start);
 				if (originX + start + w <= clip.left() * scale) continue;
 				var mask = new Mask(style, i, scale, start, top, w, bottom - top);
 				canvas.mask(mask, originX + start, originY + top, w, mask.height, color, clip,
