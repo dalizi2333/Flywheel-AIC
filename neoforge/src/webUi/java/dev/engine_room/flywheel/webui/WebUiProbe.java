@@ -34,6 +34,7 @@ final class WebUiProbe {
 	private static final int COLOR_X = 670;
 	private static final int CLICK_X = 745;
 	private static final int BUTTON_Y = 410;
+	private static final List<String> EXPECTED = List.of("count:1", "count:2", "count:3", "count:1");
 	private final Path report;
 	private final Runnable reopen;
 	private final boolean compat;
@@ -41,9 +42,13 @@ final class WebUiProbe {
 	private final List<Integer> colors = new ArrayList<>();
 	private final List<Integer> drawCalls = new ArrayList<>();
 	private final List<Long> uploadBytes = new ArrayList<>();
+	private final List<Long> drawMicros = new ArrayList<>();
+	private final List<Long> closeMicros = new ArrayList<>();
+	private final List<Long> inputMillis = new ArrayList<>();
 	private final List<String> sizes = new ArrayList<>();
 	private List<Integer> state;
-	private int priorPaints, released, originalWidth, resizeTicks;
+	private long drawStart, inputStart;
+	private int priorPaints, released, originalWidth, resizeTicks, loadingFrames, pendingTicks, pendingFrames;
 	private Step step = Step.INITIAL;
 
 	private enum Step {
@@ -67,9 +72,21 @@ final class WebUiProbe {
 	void beforeDraw() {
 		checkError("before Web UI");
 		state = snapshot();
+		drawStart = System.nanoTime();
+	}
+
+	void afterLoadingFrame(WebUiScreen screen) {
+		if (++loadingFrames != 1) return;
+		Minecraft client = Minecraft.getInstance();
+		closeScreen(client, screen);
+		check(released == 0, "A loading screen should not allocate a page texture");
+		reopen.run();
+		check(client.screen instanceof WebUiScreen && client.screen != screen, "Could not reopen after cancellation");
+		LOG.info("Cancelled the first page during asynchronous loading and reopened");
 	}
 
 	void tick() {
+		check(++pendingTicks < 1200, "No progress for 1200 client ticks at " + step);
 		// Minecraft clears Window.isResized before polling events each frame. Issue the
 		// resize during a tick so synchronous GLFW callbacks reach the next extraction.
 		if (step == Step.REQUEST_RESIZE) {
@@ -81,8 +98,8 @@ final class WebUiProbe {
 	}
 
 	void afterDraw(BundledPage page, int width, int height, float scale) {
+		drawMicros.add((System.nanoTime() - drawStart) / 1000L);
 		check(state.equals(snapshot()), "Web UI changed Minecraft render pass bindings or raster state");
-		check(!page.dirty(), "Static page did not settle");
 		check(page.drawCalls() > 0 && page.uploadBytes() > 0, "No page geometry submitted");
 		String size = width + "x" + height;
 		if (sizes.isEmpty() || !sizes.getLast().equals(size)) sizes.add(size);
@@ -93,12 +110,16 @@ final class WebUiProbe {
 		drawCalls.add(page.drawCalls());
 		uploadBytes.add(page.uploadBytes());
 		checkError("after Web UI");
-		LOG.info("Web UI {} drew {} at scale {} with {} calls and {} uploaded bytes",
+		LOG.info("Web UI {} drew {} at scale {}, draw calls={}, uploaded bytes={}",
 				step, size, scale, page.drawCalls(), page.uploadBytes());
 	}
 
 	void action(String action) {
 		actions.add(action);
+	}
+
+	void waitingForUpdate() {
+		pendingFrames++;
 	}
 
 	void released(GlTexture texture) {
@@ -110,6 +131,19 @@ final class WebUiProbe {
 		Minecraft client = Minecraft.getInstance();
 		var target = client.getMainRenderTarget();
 		if (step == Step.REQUEST_RESIZE || (step == Step.RESIZE && target.width == originalWidth)) return;
+		pendingTicks = 0;
+		int count = switch (step) {
+			case INITIAL, IDLE -> 0;
+			case FIRST_CLICK -> 1;
+			case SECOND_CLICK -> 2;
+			case ENTER, REOPEN, REQUEST_RESIZE, RESIZE -> 3;
+			case FINAL_CLICK -> 4;
+		};
+		check(actions.equals(EXPECTED.subList(0, count)), "Unexpected actions at " + step + " " + actions);
+		if (inputStart != 0) {
+			inputMillis.add((System.nanoTime() - inputStart) / 1_000_000L);
+			inputStart = 0;
+		}
 		int x = left + (int) (COLOR_X * scale);
 		int y = top + (int) (BUTTON_Y * scale);
 		var encoder = RenderSystem.getDevice().createCommandEncoder();
@@ -126,14 +160,16 @@ final class WebUiProbe {
 					"Wrong composite color, expected %08x but got %08x".formatted(expected, actual));
 		}
 
-		check(colors.size() - priorPaints == (step == Step.IDLE ? 0 : 1), "Unexpected paint count at " + step);
-		priorPaints = colors.size();
+		// Input and resize can publish intermediate frames. Compare the final one with
+		// the last settled frame, allowing no additional draws during the idle test.
+		check(step == Step.IDLE ? colors.size() == priorPaints : colors.size() > priorPaints, "Unexpected paint count at " + step);
 		switch (step) {
 			case FIRST_CLICK, SECOND_CLICK, ENTER, FINAL_CLICK ->
-					check(!colors.getLast().equals(colors.get(priorPaints - 2)), "No pixel change at " + step);
+					check(!colors.getLast().equals(colors.get(priorPaints - 1)), "No pixel change at " + step);
 			case REOPEN, RESIZE -> check(colors.getLast().equals(colors.getFirst()), "Wrong initial color at " + step);
 			default -> { }
 		}
+		priorPaints = colors.size();
 
 		switch (step) {
 			case INITIAL -> step = Step.IDLE;
@@ -142,15 +178,15 @@ final class WebUiProbe {
 				double clickX = (left + (double) CLICK_X * scale) * screen.width / target.width;
 				double clickY = (top + (double) BUTTON_Y * scale) * screen.height / target.height;
 				var click = new MouseButtonEvent(clickX, clickY, new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0));
+				inputStart = System.nanoTime();
 				check(screen.mouseClicked(click, false) && screen.mouseReleased(click), "Screen rejected mouse input");
-				check(actions.getLast().equals(step == Step.FIRST_CLICK ? "count:2" : "count:1"), "Wrong click " + actions);
 				if (step == Step.IDLE) step = Step.FIRST_CLICK;
 				else if (step == Step.FIRST_CLICK) step = Step.SECOND_CLICK;
 				else step = Step.FINAL_CLICK;
 			}
 			case SECOND_CLICK -> {
+				inputStart = System.nanoTime();
 				check(screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0)), "Screen rejected Enter");
-				check(actions.getLast().equals("count:3"), "Wrong keyboard action " + actions);
 				step = Step.ENTER;
 			}
 			case ENTER -> {
@@ -165,8 +201,8 @@ final class WebUiProbe {
 			}
 			case FINAL_CLICK -> {
 				closeScreen(client, screen);
+				check(loadingFrames > 0, "No loading frame reached the screen");
 				check(released == 2, "Both page textures must be released");
-				check(actions.equals(List.of("count:1", "count:2", "count:3", "count:1")), "Unexpected actions " + actions);
 				writeReport();
 				client.stop();
 			}
@@ -174,7 +210,9 @@ final class WebUiProbe {
 	}
 
 	private void closeScreen(Minecraft client, WebUiScreen screen) {
+		long start = System.nanoTime();
 		check(screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_ESCAPE, 0, 0)) && client.screen != screen, "Esc did not exit");
+		closeMicros.add((System.nanoTime() - start) / 1000L);
 		checkError("screen close");
 	}
 
@@ -182,7 +220,9 @@ final class WebUiProbe {
 		String result = "PASS Web UI, Sodium+Iris=" + compat + ", GPU=" + GL43C.glGetString(GL43C.GL_RENDERER)
 				+ ", GL=" + GL43C.glGetString(GL43C.GL_VERSION) + ", actions=" + actions
 				+ ", colors=" + colors.stream().map(c -> "%08x".formatted(c)).toList()
-				+ ", targets=" + sizes + ", closed=" + released + ", draws=" + drawCalls + ", uploaded bytes=" + uploadBytes;
+				+ ", targets=" + sizes + ", loading frames=" + loadingFrames + ", cancelled=1, released=" + released
+				+ ", pending frames=" + pendingFrames + ", draws=" + drawCalls + ", uploaded bytes=" + uploadBytes
+				+ ", CPU draw us=" + drawMicros + ", Esc us=" + closeMicros + ", input to settled frame ms=" + inputMillis;
 		try {
 			Files.createDirectories(report.getParent());
 			Files.writeString(report, result + "\n");

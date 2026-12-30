@@ -17,7 +17,11 @@ $page = (Resolve-Path -LiteralPath '.\standalone\webui\src\web\resources\dev\fly
 .\gradlew.bat -PflywheelWebUi "-PflywheelWebUiPage=$page" :neoforge:runWebUi
 ```
 
-仅打开自己信任的自包含页面。脚本在游戏进程的渲染线程执行，耗时脚本会阻塞客户端。请把 CSS 和脚本直接写入 HTML，Vue 由运行时提供。页面可以通过 `window.aicSend("action")` 向交互客户端发送日志动作。自动验收始终使用内置示例，忽略此路径参数。
+仅打开自己信任的自包含页面。请把 CSS 和脚本直接写入 HTML，Vue 由运行时提供。页面可以通过 `window.aicSend("action")` 向交互客户端发送日志动作。自动验收始终使用内置示例，忽略此路径参数。
+
+加载文件、创建页面、执行脚本和布局由同一个后台线程串行完成。加载中按 Esc 可立即返回，仍在执行的初始化代码会在完成后释放页面，后续打开的页面排队等待。自定义页面出错时会显示原因，修正文件后按 Enter 可重试，Esc 可退出。
+
+首次布局完成后，渲染线程才创建页面纹理。鼠标和键盘事件分批发往后台。渲染线程逐帧检查是否有可用的绘制指令，等待期间继续显示上一帧。调整窗口大小时，先用现有指令适配新的像素密度，再接收后台更新的布局。耗时脚本仍会推迟页面响应。
 
 ## 自动验收
 
@@ -26,7 +30,7 @@ $page = (Resolve-Path -LiteralPath '.\standalone\webui\src\web\resources\dev\fly
 .\gradlew.bat :neoforge:runTest :neoforge:runTestCompat
 ```
 
-第一条命令依次启动两个独立客户端，第二个加载 Sodium 与 Iris。每次都检查模组加载、渲染线程、宿主 GL 状态、透明页边、主画面合成和静止帧复用。测试给 `Screen` 发送两组鼠标按下与松开事件，再按一次 Enter，预期返回 `count:1`、`count:2`、`count:3`。随后按 Esc 关闭界面，沿 F8 使用的入口重新创建页面，把测试窗口改为奇数尺寸，检查新页面第一次点击的动作 `count:1` 和按钮像素，确认两次退出均释放纹理。第二条命令运行原有的两组 mixin 审计。
+第一条命令依次启动两个独立客户端，第二个加载 Sodium 与 Iris。每次都检查模组加载、渲染线程、宿主 GL 状态、透明页边、主画面合成和静止帧复用。首次加载时测试按 Esc 取消，检查该界面没有申请页面纹理，再重新打开。加载完成后，测试给 `Screen` 发送两组鼠标按下与松开事件，再按一次 Enter，预期返回 `count:1`、`count:2`、`count:3`。随后按 Esc 关闭界面，沿 F8 使用的入口重新创建页面，把测试窗口改为奇数尺寸，检查新页面第一次点击的动作 `count:1` 和按钮像素，确认两次绘制后的退出均释放纹理。第二条命令运行原有的两组 mixin 审计。
 
 | 运行任务 | 游戏目录 | 验证输出 |
 | --- | --- | --- |
@@ -34,11 +38,19 @@ $page = (Resolve-Path -LiteralPath '.\standalone\webui\src\web\resources\dev\fly
 | `runWebUiTest` | `neoforge/run/webUiTest` | `neoforge/build/reports/webui/webUiTest.txt` 和两张同名前缀的 PNG |
 | `runWebUiTestCompat` | `neoforge/run/webUiTestCompat` | `neoforge/build/reports/webui/webUiTestCompat.txt` 和两张同名前缀的 PNG |
 
-PNG 取自主画面合成后的颜色缓冲。`-resized.png` 对应重开并调整窗口大小后的画面。报告中的 draw 和上传字节数仅统计页面实际重绘时的实例及文本等资源，不含 Minecraft 自身的 GUI 合成。
+PNG 取自主画面合成后的颜色缓冲。`-resized.png` 对应重开并调整窗口大小后的画面。验收会等待输入处理和布局更新全部完成，再核对动作和合成像素。下列计时来自功能测试，包含驱动和宿主调度影响，不测 GPU 完成时间。
+
+| 报告字段 | 含义 |
+| --- | --- |
+| `loading frames`、`pending frames` | 游戏在页面加载、等待异步更新时分别呈现的帧数 |
+| `draws`、`uploaded bytes` | 每次页面重绘的 draw 调用次数，以及实例和文本等资源的上传字节数，不含 Minecraft 自身的 GUI 合成 |
+| `CPU draw us` | 渲染线程执行每次页面 draw 的微秒数，含 GL 提交，排除后台脚本、布局、验证读回和宿主合成 |
+| `Esc us` | 从发送 Esc 到返回上一界面的微秒数，依次对应首次取消、第一次退出、第二次退出 |
+| `input to settled frame ms` | 从模拟输入到稳定画面的毫秒数，含后台处理、帧调度和验证开销 |
 
 ## 接入边界
 
 - 只有传入 `-PflywheelWebUi` 才注册此测试源集和三个运行任务。Flywheel 正式包与原有运行配置均不加载此客户端。
 - 页面运行时与 GraalJS、GraalWasm 放在单独的类加载器中。每次打开界面都创建新页面，关闭界面时释放页面、纹理和渲染资源。类加载器保留到客户端停止，避免第二次打开时重复加载 Truffle 原生库。LWJGL 和 OpenGL 上下文由 Minecraft 提供。
 - `WebUiScreen` 在 `RenderFrameEvent.Pre` 中用 Minecraft 的颜色渲染通道更新透明 `TextureTarget`，再由原生 `GUI_TEXTURED_PREMULTIPLIED_ALPHA` 管线合成。交互运行不执行像素读回。
-- 本测试覆盖独立界面和鼠标输入。它不打开存档，不测试世界内 HUD、光影包、键盘输入法或其他图形后端。
+- 本测试覆盖独立界面、鼠标输入和 Enter 键。它不打开存档，不测试世界内 HUD、光影包、键盘输入法或其他图形后端。
