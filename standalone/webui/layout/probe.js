@@ -124,6 +124,8 @@
         rejects(() => layoutTree([row(-1, Infinity)], 10, 10), /Invalid/);
         rejects(() => layoutTree([[1]], 10, 10), /32 fields/);
         rejects(() => layoutTree({ length: 16385 }, 10, 10), /16384/);
+        const deep = Array.from({length: 49}, (_, i) => row(i - 1, 32, 8));
+        box(layoutTree(deep, 32, 8), 48, 0, 0, 32, 8);
         rejects(() => layoutTree(Array.from({length: 50}, (_, i) => row(i - 1)), 10, 10), /Invalid/);
         const leaf = row(0);
         leaf[1] = 4;
@@ -133,9 +135,9 @@
         box(layoutTree([root, leaf], 100, 100, () => [25, 8]), 1, 10, 46, 25, 8);
 
         const before = handle.memoryBytes();
-        const many = Array(2049).fill(row(0, 1, 1));
+        const many = Array(16384).fill(row(0, 1, 1));
         many[0] = row();
-        box(layoutTree(many, 2048, 1), 2048, 2047, 0, 1, 1);
+        box(layoutTree(many, 16383, 1), 16383, 16382, 0, 1, 1);
         const after = handle.memoryBytes();
         if (after <= before) throw new Error('Memory growth path was not exercised');
         handle.release();
@@ -165,6 +167,14 @@
     const copy = new Float32Array(dst.length);
     box(dst, count - 1, 254, 0, 2, 4);
 
+    function verify(sum, iterations) {
+        // Root width alternates 512/513. The last child starts at x=254.
+        if (sum !== (512 + 254) * iterations + Math.floor(iterations / 2)) {
+            throw new Error('Stale layout benchmark data');
+        }
+        return sum;
+    }
+
     return {
         abi: 'imports [' + imports + '], exports [' + exports + ']',
         check, font, count,
@@ -176,7 +186,7 @@
                 copy.set(dst);
                 sum += src[9] + copy[copy.length - 4];
             }
-            return sum;
+            return verify(sum, iterations);
         },
         frame(iterations) {
             let sum = 0;
@@ -184,7 +194,7 @@
                 const rects = layoutTree(rows, 512 + (i & 1), 16);
                 sum += rects[2] + rects[rects.length - 4];
             }
-            return sum;
+            return verify(sum, iterations);
         },
         close() {
             api.release();

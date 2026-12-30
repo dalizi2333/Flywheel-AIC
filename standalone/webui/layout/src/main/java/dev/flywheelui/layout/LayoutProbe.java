@@ -24,12 +24,17 @@ public final class LayoutProbe {
 	private static final FontRenderContext FONT_CONTEXT = new FontRenderContext(null, true, true);
 
 	public static void main(String[] args) throws Exception {
-		var bytes = Files.readAllBytes(MODULE.resolve("taffy.wasm"));
-		var base64 = Base64.getEncoder().encodeToString(bytes);
 		var access = PolyglotAccess.newBuilder().allowEval("js", "wasm")
 				.allowBindingsAccess("js").allowBindingsAccess("wasm").build();
 		try (var context = Context.newBuilder("js", "wasm").allowHostAccess(HostAccess.NONE)
 				.allowPolyglotAccess(access).option("js.webassembly", "true").build()) {
+			if (args.length == 2) {
+				blitz(context, Path.of(args[0]), Path.of(args[1]));
+				return;
+			}
+			if (args.length != 0) throw new IllegalArgumentException("Expected a Blitz module and a TTF path");
+			var bytes = Files.readAllBytes(MODULE.resolve("taffy.wasm"));
+			var base64 = Base64.getEncoder().encodeToString(bytes);
 			var install = context.eval("js", Files.readString(MODULE.resolve("bridge.js")));
 			var handle = install.execute(base64);
 			var calls = new AtomicInteger();
@@ -63,6 +68,65 @@ public final class LayoutProbe {
 			handle.invokeMember("release");
 			suite.invokeMember("close");
 		}
+	}
+
+	/** Optional comparison with a caller-supplied headless Blitz module and local TTF. */
+	private static void blitz(Context context, Path binary, Path font) throws Exception {
+		if (Files.size(font) > 16 * 1024 * 1024) throw new IllegalArgumentException("TTF exceeds 16 MiB");
+		var encoded = Base64.getEncoder().encodeToString(Files.readAllBytes(binary));
+		var ttf = Base64.getEncoder().encodeToString(Files.readAllBytes(font));
+		var init = context.eval("js", """
+				base64 => {
+				    const module = new WebAssembly.Module(Uint8Array.fromBase64(base64));
+				    const imports = WebAssembly.Module.imports(module);
+				    if (imports.length) throw new Error('Unexpected imports ' + JSON.stringify(imports));
+				    const api = new WebAssembly.Instance(module).exports;
+				    return data => {
+				        const font = Uint8Array.fromBase64(data);
+				        const ptr = api.font(font.length);
+				        if (!ptr) throw new Error('Invalid font length');
+				        new Uint8Array(api.memory.buffer, ptr, font.length).set(font);
+				        return {
+				            frame: (width, expanded) => api.probe(width, expanded),
+				            close: () => api.release()
+				        };
+				    };
+				}
+				""");
+		long start = System.nanoTime();
+		var loadFont = init.execute(encoded);
+		long ready = System.nanoTime();
+		var probe = loadFont.execute(ttf);
+		System.out.printf(Locale.ROOT, "Blitz %d B, imports [], decode + instantiate %.2f ms, font %d B%n",
+				Files.size(binary), (ready - start) / 1e6, Files.size(font));
+		// Report an early and a later window separately so JIT warmup remains visible.
+		long[] early = new long[7];
+		long[] later = new long[31];
+		for (int i = 0; i < 128 + later.length; i++) {
+			int width = (i & 1) == 0 ? 320 : 480;
+			start = System.nanoTime();
+			int result = probe.invokeMember("frame", width, i & 1).asInt();
+			long elapsed = System.nanoTime() - start;
+			int fills = (result >>> 8) & 255;
+			int glyphs = (result >>> 16) & 255;
+			int commands = result >>> 24;
+			if ((result & 255) != 15 || fills < 2 || glyphs != 3 || commands <= fills) {
+				throw new AssertionError("Blitz probe result 0x" + Integer.toHexString(result));
+			}
+			if (i < 3) {
+				System.out.printf(Locale.ROOT,
+						"PASS %d px, DOM + CSS + flex, %d commands, %d fills, %d nonzero glyphs, %.2f ms%n",
+						width, commands, fills, glyphs, elapsed / 1e6);
+			}
+			if (i >= 5 && i < 5 + early.length) early[i - 5] = elapsed;
+			if (i >= 128) later[i - 128] = elapsed;
+		}
+		probe.invokeMember("close");
+		Arrays.sort(early);
+		Arrays.sort(later);
+		System.out.printf(Locale.ROOT, "Retained DOM, resize + inline style change + paint, "
+						+ "frames 6–12 median %.2f ms, frames 129–159 median %.2f ms, p95 %.2f ms%n",
+				early[3] / 1e6, later[15] / 1e6, later[29] / 1e6);
 	}
 
 	private static float height(TextLayout line) {
