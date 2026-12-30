@@ -44,6 +44,10 @@ nav button:focus { background:#c2e2d7; }
 <script>
 const {createApp, ref} = Vue;
 createApp({
+    ...(typeof __profile === 'function' ? {
+        beforeUpdate() { __profile(5) },
+        updated() { __profile(6) }
+    } : {}),
     setup() {
         const palette = ['#76efbf','#ffc574','#ff8e94','#87bafe','#cba7ff'];
         const presets = ['Bevel','Round','Squircle'];

@@ -32,6 +32,7 @@ final class AsyncPageProbe {
 				int before = paint(page);
 				check(page.settled() && !page.dirty(), "unexpected idle submission");
 				for (int i = 0; i < 1000; i++) page.move(i, 410);
+				check(pending.size() == 1, "input must wake the worker before the next render tick");
 				page.mouse(745, 410, true);
 				page.mouse(745, 410, false);
 				check(!page.dirty() && !page.settled(), "worker must not block the render loop");

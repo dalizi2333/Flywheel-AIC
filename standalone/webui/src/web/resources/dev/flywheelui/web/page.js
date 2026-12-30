@@ -1,11 +1,23 @@
-(css => {
-    const hitList = [];
-    let hover = null, pressed = null, focus = null;
+((css, makeTimeline, makeApi, makeScene) => {
+    let lastX, lastY, pointerDown = false;
+    let hover = null, pressed = null, focus = null, api, scene;
     window.aicSend = __send;
     window.Vue = Vue;
     globalThis.innerWidth = 960;
     globalThis.innerHeight = 540;
     globalThis.devicePixelRatio = 1;
+    const timeline = makeTimeline({
+        css, flush:() => scene.flush(), invalidate:node => scene.invalidate(node)
+    });
+    scene = makeScene({css,timeline,getApi:() => api, refreshPseudos() {
+        path(hover,'hover',false);
+        path(pressed,'active',false);
+    }});
+    api = makeApi({
+        css, invalidate:() => scene.invalidate(), flush:scene.flush, hit:scene.hit, focus:() => focus,
+        setFocus, focusVisible:(el,on) => state(el,'focus-visible',on),
+        measure:__measure, computedTransform:timeline.computedTransform, enqueue:timeline.enqueue
+    });
     // LinkeDOM rewrites an existing style attribute in place. Those writes do not
     // reach MutationObserver. Track the public CSS declaration API as well.
     const styles = new WeakMap();
@@ -18,24 +30,29 @@
         function update(write) {
             const before = el.getAttribute('style');
             const result = write();
-            if (el.isConnected && before !== el.getAttribute('style')) __invalidate();
+            if (el.isConnected && before !== el.getAttribute('style')) scene.attribute(el, "style");
             return result;
         }
         const style = new Proxy(descriptor.get.call(el), {
             get(target, key) {
                 if (key === 'setProperty' || key === 'removeProperty')
-                    return (...args) => update(() => target[key](...args));
-                return target[key];
+                    return (...args) => update(() => css.property(el,key,args));
+                if (key === 'getPropertyValue' || key === 'getPropertyPriority')
+                    return (...args) => css.property(el,key,args);
+                return css.getInline(el,target,key);
             },
             set(target, key, value) {
-                return update(() => Reflect.set(target, key, value));
+                // Vue re-applies all fields of a bound style object. Identical declarations
+                // must not serialize the CSS text or invalidate the scene a second time.
+                if (typeof key === 'string' && key !== 'cssText' && !key.startsWith('--') &&
+                    value != null && value !== '' && target[key] === value) return true;
+                return update(() => css.setInline(el,target,key,value));
             }
         });
         styles.set(el, style);
         return style;
-    }});
-    const observer = new MutationObserver(__invalidate);
-    observer.observe(document, {childList:true, subtree:true, attributes:true, characterData:true});
+    }, set(value) { this.setAttribute('style',String(value ?? '')); }});
+
 
     function scripts() {
         const result = [];
@@ -45,181 +62,131 @@
         }
         return result;
     }
-    function textStyle(entry, width) {
-        const s = entry.s;
-        return [entry.text, s.family, s.size, s.weight, s.line,
-            ['nowrap','pre'].includes(s['white-space']) ? Infinity : Math.max(1, width)];
+    function ready() {
+        document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+        window.dispatchEvent(new Event('load'));
     }
-    // A tint or an interaction pseudo-class often changes only paint. Reuse layout
-    // only when every Taffy field and every text measurement input is identical.
-    const measurements = new Map();
-    let previous = null;
-    function sameGeometry(rows, nodes, width, height) {
-        if (!previous || width !== previous.width || height !== previous.height || rows.length !== previous.rows.length)
-            return false;
-        for (let i = 0; i < rows.length; i++) {
-            for (let k = 0; k < 32; k++) if (!Object.is(rows[i][k], previous.rows[i][k])) return false;
-            const entry = nodes[i], old = previous.nodes[i];
-            if (old.text !== entry.text) return false;
-            if (entry.text && (old.s.family !== entry.s.family || old.s.weight !== entry.s.weight ||
-                old.s.size !== entry.s.size || old.s.line !== entry.s.line ||
-                old.s['white-space'] !== entry.s['white-space'])) return false;
+    function path(node, pseudo, notify = true) {
+        const key = 'data-fw-' + pseudo;
+        const old = __pointerStates[key];
+        const next = __pointerStates[key] = new Set();
+        for (let el = node; el; el = el.parentElement) next.add(el);
+        if (!notify) return;
+        if (old) for (const el of old) {
+            if (!next.has(el) && scene.relevant(el,pseudo)) scene.attribute(el,key);
         }
-        return true;
-    }
-    function layout(width, height, scale) {
-        if (__profile) __profile(0);
-        if (width !== innerWidth || height !== innerHeight || scale !== devicePixelRatio) {
-            globalThis.innerWidth = width;
-            globalThis.innerHeight = height;
-            globalThis.devicePixelRatio = scale;
-            window.dispatchEvent(new Event('resize'));
+        for (const el of next) {
+            if (!old?.has(el) && scene.relevant(el,pseudo)) scene.attribute(el,key);
         }
-        const sheets = css.rules(), nodes = [], rows = [];
-        function visit(node, parent, inherited) {
-            if (nodes.length >= 16384) throw Error('Page exceeds 16384 layout nodes');
-            if (node.nodeType === Node.TEXT_NODE) {
-                let text = node.textContent;
-                if (!inherited['white-space']?.startsWith('pre')) text = text.replace(/\s+/g,' ').trim();
-                if (text) {
-                    nodes.push({parent, text, s:inherited});
-                    rows.push(css.row(parent, inherited, true));
-                }
-                return;
-            }
-            if (node.nodeType !== Node.ELEMENT_NODE) return;
-            const s = css.style(node, inherited, sheets);
-            if (s.display === 'none') return;
-            const i = nodes.length;
-            nodes.push({parent, node, s});
-            rows.push(css.row(parent, s, false));
-            if (node.localName === 'svg') return;
-            if (node.tagName === 'INPUT') {
-                const value = node.value || node.placeholder;
-                if (value) visit(document.createTextNode(value), i, s);
-            } else {
-                for (const child of node.childNodes) visit(child, i, s);
-            }
-        }
-        hitList.length = 0;
-        visit(document.body, -1, css.style(document.documentElement, null, sheets));
-        if (!rows.length) return;
-        const same = sameGeometry(rows, nodes, width, height);
-        if (__profile) __profile(1, nodes.length);
-        const boxes = same ? previous.boxes :
-            layoutTree(rows, width, height, (index, knownW, knownH, availableW) => {
-                const max = Number.isFinite(knownW) ? knownW : availableW;
-                const args = textStyle(nodes[index], max);
-                const key = JSON.stringify(args);
-                if (!measurements.has(key)) {
-                    if (measurements.size >= 512) measurements.clear();
-                    const size = __measure(...args);
-                    measurements.set(key, [size[0], size[1]]);
-                }
-                return measurements.get(key);
-            });
-
-        if (__profile) __profile(2, same ? 0 : 1);
-        previous = {rows, nodes, boxes, width, height};
-        const viewport = [0, 0, width, height];
-        for (let i = 0; i < nodes.length; i++) {
-            const entry = nodes[i], {parent, node, s} = entry;
-            const clip = parent < 0 ? viewport : nodes[parent].clip;
-            const [x, y, w, h] = boxes.subarray(i * 4, i * 4 + 4);
-            entry.clip = clip;
-            if (node && [s.overflow, s['overflow-x'], s['overflow-y']].some(v => ['hidden','clip'].includes(v)))
-                entry.clip = [Math.max(x,clip[0]), Math.max(y,clip[1]), Math.min(x+w,clip[2]), Math.min(y+h,clip[3])];
-            if (s.visibility === 'hidden' || w <= 0 || h <= 0 ||
-                x >= clip[2] || y >= clip[3] || x+w <= clip[0] || y+h <= clip[1]) continue;
-            if (entry.text) {
-                const color = css.color(s.color || '#000', s.alpha);
-                if (color >>> 24) __paint(x,y,w,h,...clip,color,...textStyle(entry,w),s['text-align'] || 'left');
-                continue;
-            }
-            const [r, n] = css.corner(s, w, h);
-            const bg = css.color(s['background-color'], s.alpha);
-            if (bg >>> 24) __paint(x,y,w,h,...clip,bg,r,n);
-            if (node.localName === 'svg') {
-                const markup = node.outerHTML.replace(/currentColor/gi, s.color || '#000');
-                __paint(x,y,w,h,...clip,css.color('white', s.alpha),markup);
-            }
-            if (s['pointer-events'] !== 'none') hitList.push({node,x,y,w,h,clip,r,n});
-        }
-        if (__profile) __profile(3, nodes.length);
     }
-    function hit(px, py) {
-        for (let i = hitList.length - 1; i >= 0; i--) {
-            const {node,x,y,w,h,clip,r,n} = hitList[i];
-            if (px < Math.max(x,clip[0]) || px >= Math.min(x+w,clip[2]) ||
-                py < Math.max(y,clip[1]) || py >= Math.min(y+h,clip[3])) continue;
-            if (r > 0) {
-                const dx = Math.max(0, r - Math.min(px-x, x+w-px));
-                const dy = Math.max(0, r - Math.min(py-y, y+h-py));
-                if ((dx/r)**n + (dy/r)**n > 1) continue;
-            }
-            if (node.isConnected) return node;
-        }
-        return null;
+    function fire(target, type, fields = {}) {
+        if (!target || !api.listens(type)) return true;
+        const options = {bubbles:!['focus','blur','mouseenter','mouseleave'].includes(type),
+            cancelable:!['focus','blur','focusin','focusout'].includes(type), ...fields};
+        const constructor = type.startsWith('mouse') || type === 'click' ? window.MouseEvent
+            : type.startsWith('key') ? window.KeyboardEvent : window.FocusEvent;
+        const event = typeof constructor === 'function' ? new constructor(type, options) :
+            Object.assign(new Event(type,options), fields);
+        return target.dispatchEvent(event);
     }
-    function path(node, pseudo, on) {
-        for (let el = node; el; el = el.parentElement) el.toggleAttribute('data-fw-' + pseudo, on);
-    }
-    function fire(target, type, fields) {
-        if (target) return target.dispatchEvent(Object.assign(new Event(type, {bubbles:true, cancelable:true}), fields));
-    }
-    function move(x, y) {
-        const target = hit(x, y);
+    function move(x,y, target = scene.hit(x,y)) {
+        lastX = x;
+        lastY = y;
+        const info = {clientX:x,clientY:y,buttons:pressed ? 1 : 0};
         if (target !== hover) {
-            path(hover, 'hover', false);
-            fire(hover, 'mouseout', {clientX:x, clientY:y});
+            const old = hover;
+            path(target, 'hover');
+            if (old) {
+                fire(old, 'mouseout', {...info,relatedTarget:target});
+                fire(old, 'mouseleave', {...info,relatedTarget:target});
+            }
             hover = target;
-            path(hover, 'hover', true);
-            fire(hover, 'mouseover', {clientX:x, clientY:y});
+            if (target) {
+                fire(target, 'mouseover', {...info,relatedTarget:old});
+                fire(target, 'mouseenter', {...info,relatedTarget:old});
+            }
         }
-        fire(target, 'mousemove', {clientX:x, clientY:y});
+        const effective = api.pointer('pointermove',target,info);
+        if (effective) fire(effective, 'mousemove', info);
         return target;
+    }
+    function state(el, pseudo, on) {
+        const key = 'data-fw-' + pseudo;
+        const set = __pointerStates[key] ??= new Set();
+        if (set.has(el) === !!on) return;
+        if (on) set.add(el);
+        else set.delete(el);
+        scene.attribute(el,key);
     }
     function setFocus(el) {
         if (focus === el) return;
-        focus?.removeAttribute('data-fw-focus');
-        fire(focus, 'blur');
+        const old = focus;
+        if (old) {
+            api.blur?.(old);
+            state(old,'focus',false);
+            state(old,'focus-visible',false);
+            focus = null;
+            fire(old,'blur',{relatedTarget:el});
+            fire(old,'focusout',{relatedTarget:el});
+        }
         focus = el;
-        focus?.setAttribute('data-fw-focus', '');
-        fire(focus, 'focus');
+        if (el) {
+            state(el,'focus',true);
+            fire(el,'focus',{relatedTarget:old});
+            fire(el,'focusin',{relatedTarget:old});
+        }
     }
-    function mouse(x, y, down) {
-        const el = move(x, y);
-        const info = {clientX:x, clientY:y, button:0};
+    function mouse(x,y,down) {
+        const physical = scene.hit(x,y);
+        if (x !== lastX || y !== lastY || physical !== hover) move(x,y,physical);
+        const info = {clientX:x,clientY:y,button:0,buttons:down ? 1 : 0};
+        pointerDown = down;
+        const el = api.pointer(down ? 'pointerdown' : 'pointerup',physical,info);
         if (down) {
-            path(pressed, 'active', false);
-            pressed = el;
-            path(pressed, 'active', true);
-            setFocus(el?.closest('input,button,[tabindex]') ?? null);
-            fire(el, 'mousedown', info);
+            pressed = el || null;
+            path(pressed,'active');
+            if (!el) return;
+            if (fire(el,'mousedown',info)) {
+                const control = el.closest('input,textarea,button,select,a[href],[tabindex],[contenteditable]:not([contenteditable=false])');
+                setFocus(control?.disabled ? null : control);
+                if (control && focus === control) api.startSelection(control,x,y);
+            }
         } else {
-            const previous = pressed;
-            path(pressed, 'active', false);
+            const before = pressed;
+            path(null,'active');
             pressed = null;
-            fire(el, 'mouseup', info);
-            if (previous && previous === el && el.isConnected && !el.closest('[disabled]')) fire(el, 'click', info);
+            if (!el) return;
+            fire(el,'mouseup',info);
+            if (before === el && el.isConnected && !el.closest('[disabled]')) fire(el,'click',info);
         }
     }
-    function input(value) {
-        if (focus?.tagName !== 'INPUT' || focus.disabled || focus.readOnly) return;
-        focus.value = value === '\b' ? [...focus.value].slice(0,-1).join('') : focus.value + value;
-        fire(focus, 'input', {data:value});
-        __invalidate();
+    function cancelPointer() {
+        if (pointerDown) {
+            pointerDown = false;
+            pressed = null;
+            path(null,'active');
+            api.pointer('pointercancel',hover,{buttons:0,clientX:lastX,clientY:lastY});
+        }
+        move(-1,-1);
     }
-    function key(key) {
+    function key(key,shiftKey=false,ctrlKey=false) {
         if (focus && !focus.isConnected) focus = null;
-        if (focus && !fire(focus,'keydown',{key})) return;
-        if (key === 'Tab') {
-            const controls = hitList.map(e => e.node).filter(n => n.matches('input,button,[tabindex]') && !n.disabled);
-            setFocus(controls[(controls.indexOf(focus) + 1) % controls.length] ?? null);
-        } else if (key === 'Backspace') input('\b');
-        else if (key === 'Enter' || key === ' ') {
-            if (focus?.tagName === 'BUTTON' && !focus.disabled) focus.click();
+        const info = {key,shiftKey,ctrlKey};
+        const el = focus || document.body;
+        let handled = !fire(el,'keydown',info);
+        if (!handled) {
+            if (key === 'Tab') {
+                api.tab(shiftKey);
+                handled = true;
+            } else if (api.edit(key,info) || api.editable(el)) {
+                handled = true;
+            } else if ((key === 'Enter' || key === ' ') && focus?.tagName === 'BUTTON' && !focus.disabled) {
+                focus.click();
+                handled = true;
+            }
         }
+        fire(focus || document.body,'keyup',info);
+        return handled;
     }
     function traced(fn) {
         if (!__profile) return fn;
@@ -230,8 +197,9 @@
         };
     }
     return {
-        scripts, layout, move:traced(move), mouse:traced(mouse), key:traced(key), input:traced(input),
-        present(json) { window.aicRender(JSON.parse(json)); __invalidate(); },
-        lighting(json) { window.aicLight?.(JSON.parse(json)); }
+        scripts, ready, timeline, layout:scene.layout, move:traced(move), mouse:traced(mouse),
+        cancelPointer:traced(cancelPointer), key:traced(key), input:traced(api.input), composition:traced(api.composition), wheel:traced(api.wheel),
+        present:traced(json => window.aicRender(JSON.parse(json))),
+        lighting:traced(json => window.aicLight?.(JSON.parse(json)))
     };
 })

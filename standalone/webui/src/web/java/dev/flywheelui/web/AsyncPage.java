@@ -22,17 +22,49 @@ public final class AsyncPage implements AutoCloseable {
 	private final WebPage page;
 	private final Executor worker;
 	private final TextRuns fonts = new TextRuns();
-	private final ArrayDeque<Event> events = new ArrayDeque<>();
+	private Batch events = new Batch();
+	private Batch collecting;
 	private final ArrayDeque<String> actions = new ArrayDeque<>();
 	private CompletableFuture<Update> running;
 	private PreparedFrame frame;
 	private PageCanvas canvas;
 	private Viewport requested;
 	private boolean repaint, reflow, closed;
+	private long wakeup = Long.MAX_VALUE;
+	private Timing timing;
+
+	/** Wall timestamps are on the System.nanoTime timebase. Present only with profiling enabled. */
+	public record Timing(long input, long start, long ready, long received, PageTrace.Sample sample) {}
+
+	public Timing timing() { return timing; }
 
 	private record Viewport(int width, int height, float scale) {}
 	private record Event(boolean motion, Consumer<WebPage> dispatch) {}
-	private record Update(PreparedFrame commands, List<String> actions, boolean reflow) {}
+	private record Update(PreparedFrame commands, List<String> actions, boolean reflow, long wakeup, Timing timing) {}
+
+	/** Only the not-yet-consumed tail can be coalesced. Never execute page code under this lock. */
+	private static final class Batch {
+		private final ArrayDeque<Event> items = new ArrayDeque<>();
+		private boolean taken;
+		private long first;
+
+		synchronized boolean append(Event event) {
+			if (taken) return false;
+			if (items.isEmpty()) first = System.nanoTime();
+			if (event.motion && !items.isEmpty() && items.getLast().motion) items.removeLast();
+			if (items.size() == EVENT_LIMIT) {
+				if (event.motion) return true;
+				throw new IllegalStateException("Web UI input queue is full");
+			}
+			items.addLast(event);
+			return true;
+		}
+
+		synchronized List<Event> take() {
+			taken = true;
+			return List.copyOf(items);
+		}
+	}
 
 	public static AsyncPage demo(Executor worker) {
 		return new AsyncPage(worker, WebPage::demo);
@@ -51,20 +83,34 @@ public final class AsyncPage implements AutoCloseable {
 	public void prepare(int width, int height, float scale) {
 		if (closed || canvas != null || running != null) throw new IllegalStateException("Not loading");
 		requested = new Viewport(width, height, scale);
-		accept(update(page, requested, List.of()));
+		accept(update(page, requested, new Batch(), true));
 	}
 
-	private static Update update(WebPage page, Viewport view, List<Event> batch) {
-		for (Event event : batch) event.dispatch.accept(page);
+	private static Update update(WebPage page, Viewport view, Batch batch, boolean loading) {
+		var trace = page.trace();
+		long start = trace == null ? 0 : System.nanoTime();
+		if (trace != null) trace.reset();
+		var inputs = batch.take();
+		if (!loading) page.tick();
+		for (Event event : inputs) event.dispatch.accept(page);
 		page.prepare(view.width, view.height, view.scale);
 		var commands = page.dirty() ? page.snapshot() : null;
 		List<String> actions = new ArrayList<>();
 		String action;
 		while ((action = page.pollAction()) != null) actions.add(action);
-		return new Update(commands, actions, page.dirty());
+		if (loading) page.tick();
+		long deadline = page.deadline();
+		Timing timing = trace == null ? null :
+				new Timing(batch.first, start, System.nanoTime(), 0, trace.sample());
+		return new Update(commands, actions, page.dirty(), deadline, timing);
 	}
 
 	private void accept(Update update) {
+		wakeup = update.wakeup;
+		if (update.timing != null) {
+			Timing t = update.timing;
+			timing = new Timing(t.input, t.start, t.ready, System.nanoTime(), t.sample);
+		}
 		if (update.commands != null) {
 			frame = update.commands;
 			repaint = true;
@@ -78,18 +124,31 @@ public final class AsyncPage implements AutoCloseable {
 
 	private void enqueue(boolean motion, Consumer<WebPage> dispatch) {
 		if (closed) throw new IllegalStateException("Page is closed");
-		if (motion && !events.isEmpty() && events.getLast().motion) events.removeLast();
-		if (events.size() == EVENT_LIMIT) {
-			if (motion) return;
-			throw new IllegalStateException("Web UI input queue is full");
-		}
-		events.addLast(new Event(motion, dispatch));
+		var event = new Event(motion, dispatch);
+		if (collecting != null && collecting.append(event)) return;
+		events.append(event);
+		if (canvas != null && running == null && !repaint) submit();
+	}
+
+	private void submit() {
+		Batch batch = events;
+		events = new Batch();
+		collecting = batch;
+		reflow = false;
+		var view = requested;
+		running = CompletableFuture.supplyAsync(() -> update(page, view, batch, false), worker);
 	}
 
 	public void mouse(float x, float y, boolean down) { enqueue(false, p -> p.mouse(x, y, down)); }
 	public void move(float x, float y) { enqueue(true, p -> p.move(x, y)); }
+	public void cancelPointer() { enqueue(false, WebPage::cancelPointer); }
 	public void key(String key) { enqueue(false, p -> p.key(key)); }
 	public void input(String text) { enqueue(false, p -> p.input(text)); }
+	public void key(String key, boolean shift, boolean ctrl) { enqueue(false, p -> p.key(key, shift, ctrl)); }
+	public void composition(String type, String data) { enqueue(false, p -> p.composition(type, data)); }
+	public void wheel(float x, float y, float dx, float dy, int mode) { enqueue(false, p -> p.wheel(x,y,dx,dy,mode)); }
+	public void pause() { enqueue(false, WebPage::pause); }
+	public void resume() { enqueue(false, WebPage::resume); }
 	public void present(String json) { enqueue(false, p -> p.present(json)); }
 	public void lighting(String json) { enqueue(false, p -> p.lighting(json)); }
 	public String pollAction() { return actions.pollFirst(); }
@@ -97,24 +156,20 @@ public final class AsyncPage implements AutoCloseable {
 	/** Poll once per frame, even while idle. A queued event alone never clears the host texture. */
 	public boolean dirty() {
 		if (closed || requested == null) throw new IllegalStateException("Page is not prepared");
+		collecting = null;
 		if (running != null && running.isDone()) {
 			var finished = running;
 			running = null;
 			accept(finished.join());
 		}
-		if (running == null && !repaint && (reflow || !events.isEmpty())) {
-			var batch = List.copyOf(events);
-			events.clear();
-			reflow = false;
-			var view = requested;
-			running = CompletableFuture.supplyAsync(() -> update(page, view, batch), worker);
-		}
+		if (running == null && !repaint && (reflow || !events.items.isEmpty() || System.nanoTime() >= wakeup))
+			submit();
 		return repaint;
 	}
 
 	/** A test barrier. The render loop should use dirty() to collect completed work. */
 	public boolean settled() {
-		return running == null && events.isEmpty() && !reflow && !repaint;
+		return running == null && events.items.isEmpty() && !reflow && !repaint && System.nanoTime() < wakeup;
 	}
 
 	public void draw(int width, int height, float scale) {
@@ -131,6 +186,7 @@ public final class AsyncPage implements AutoCloseable {
 		if (canvas == null) canvas = new PageCanvas();
 		canvas.draw(width, height, scale, () -> frame.paint(canvas, fonts, scale));
 		repaint = false;
+		if (running == null && (!events.items.isEmpty() || reflow)) submit();
 	}
 
 	public int lastDrawCalls() { return canvas == null ? 0 : canvas.lastDrawCalls(); }
@@ -143,7 +199,8 @@ public final class AsyncPage implements AutoCloseable {
 		try {
 			if (canvas != null) canvas.close();
 		} finally {
-			events.clear();
+			collecting = null;
+			events.items.clear();
 			actions.clear();
 			frame = null;
 			if (running != null && !running.isDone()) {

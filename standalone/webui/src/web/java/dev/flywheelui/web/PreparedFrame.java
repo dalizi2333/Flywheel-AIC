@@ -19,8 +19,10 @@ final class PreparedFrame implements PageTarget {
 	private final List<WebPage.Command> ready = new ArrayList<>();
 	private Map<Object, byte[]> previous;
 	private int bytes;
+	private PageTrace trace;
 
-	PreparedFrame(List<WebPage.Command> source, TextRuns fonts, float scale, PreparedFrame last) {
+	PreparedFrame(List<WebPage.Command> source, TextRuns fonts, float scale, PreparedFrame last, PageTrace trace) {
+		this.trace = trace;
 		this.logical = List.copyOf(source);
 		this.scale = scale;
 		previous = last == null ? Map.of() : last.pixels;
@@ -34,6 +36,7 @@ final class PreparedFrame implements PageTarget {
 			}
 		}
 		previous = null;
+		this.trace = null;
 	}
 
 	@Override
@@ -51,7 +54,12 @@ final class PreparedFrame implements PageTarget {
 			bytes += w * h * (rgba ? 4 : 1);
 			if (bytes > MAX_BYTES) return;
 			var prior = previous.get(key);
-			pixels.put(key, prior == null ? raster.get() : prior);
+			if (prior == null) {
+				long start = trace == null ? 0 : System.nanoTime();
+				prior = raster.get();
+				if (trace != null) trace.rasterized(start, rgba);
+			}
+			pixels.put(key, prior);
 		}
 		byte[] data = pixels.get(key);
 		ready.add((target, fonts, density) -> target.tile(key, x, y, w, h, argb, clip, () -> data, rgba));
