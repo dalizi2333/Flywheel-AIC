@@ -7,25 +7,26 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import dev.engine_room.flywheel.cef.CefRuntime;
-import dev.engine_room.flywheel.cef.WebLayer;
+import org.lwjgl.opengl.GL;
 
-/** Route window coordinates through the exact Stage pointer path and the actual CEF page. */
+import dev.engine_room.flywheel.cef.CefRuntime;
+
+/** Route window coordinates through the exact Stage pointer path and the selected page. */
 public final class WindowCheck {
 	private final long handle;
 	private final StageWindow window;
 	private final StageProject project;
-	private final WebLayer web;
-	private final UiFrames frames;
+	private final StageUi web;
+	private final Screen screen;
 	private final Stage.Controls controls;
 	private int revision = -1;
 	private int surfaceW, surfaceH;
 
-	WindowCheck(long handle, StageProject project, WebLayer web, UiFrames frames) {
+	WindowCheck(long handle, StageProject project, StageUi web, Screen screen) {
 		this.handle = handle;
 		this.project = project;
 		this.web = web;
-		this.frames = frames;
+		this.screen = screen;
 		window = new StageWindow(handle);
 		controls = new Stage.Controls(project,web,window);
 	}
@@ -35,26 +36,34 @@ public final class WindowCheck {
 		long timeout = end + TimeUnit.SECONDS.toNanos(30);
 		do {
 			glfwPollEvents();
-			if (window.update(project.windowSettings(),project.page(),web,frames) || revision != project.revision()) {
+			if (window.update(project.windowSettings(),project.page(),web) || revision != project.revision()) {
 				revision = project.revision();
 				project.windowStatus = window.status();
 				web.present(StageProject.JSON.toJson(project.presentation()));
 			}
+			long started = System.nanoTime();
 			web.tick();
-			if (web.state() == WebLayer.State.FALLBACK || System.nanoTime() > timeout)
+			if (web.fallback() || System.nanoTime() > timeout)
 				throw new AssertionError("Page unavailable: " + web.diagnostic() + " " + window.status());
-			if (web.interactive()) {
-				var paint = frames.poll();
+			if (web instanceof StageUi.Cef cef) {
+				var paint = cef.poll();
 				if (paint != null) {
 					surfaceW = paint.canvasWidth(); surfaceH = paint.canvasHeight();
 					controls.html = true;
 					project.view = "cef";
 				}
+			} else if (web.paint(screen) != null) {
+				if (!controls.html)
+					System.out.println("WINDOW_FIRST_PAINT_MS " + (System.nanoTime() - started) / 1e6);
+				surfaceW = window.status().get("uiWidth").getAsInt();
+				surfaceH = window.status().get("uiHeight").getAsInt();
+				controls.html = true;
+				project.view = "flywheel";
 			}
 			Thread.sleep(5);
-		} while (System.nanoTime() < end || !web.interactive() || !controls.html
-				|| surfaceW != window.status().get("cefWidth").getAsInt()
-				|| surfaceH != window.status().get("cefHeight").getAsInt());
+		} while (System.nanoTime() < end || (web instanceof StageUi.Cef cef && !cef.interactive()) || !controls.html
+				|| surfaceW != window.status().get("uiWidth").getAsInt()
+				|| surfaceH != window.status().get("uiHeight").getAsInt());
 	}
 
 	private void click(double x, double y, String expected) throws Exception {
@@ -126,24 +135,40 @@ public final class WindowCheck {
 		var p = window.viewport();
 		click(p.windowWidth()*.5,p.windowHeight()*.825,"next");
 		if (project.dialogue().step()!=2) throw new AssertionError("Missed dialogue");
+		click(p.windowWidth()*.5,p.windowHeight()*.825,"next");
+		if (project.dialogue().choices().size()!=2) throw new AssertionError("Missing choices");
+		click(p.windowWidth()*650.0/960, p.windowHeight()*332.0/540, "choice:1");
+		if (project.dialogue().step()!=4) throw new AssertionError("Missed branch");
 		System.out.println("WINDOW_POINTER_PASS");
 	}
 
 	public static void main(String[] args) throws Exception {
 		Path root = Path.of(args[0]).toRealPath();
-		Path cache = root.resolve("runtime-cache");
-		System.setProperty("aic.saves",Files.createTempDirectory("stage-display-").toString());
+		Path cache = Path.of(System.getProperty("aic.cache", root.resolve("runtime-cache").toString()));
+		if (System.getProperty("aic.saves") == null)
+			System.setProperty("aic.saves",Files.createTempDirectory("stage-display-").toString());
+		var backend = StageUi.Backend.selected();
+		boolean gpu = backend == StageUi.Backend.FLYWHEEL;
 		if (!glfwInit()) throw new AssertionError("GLFW");
 		try {
 			glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-			glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+			if (gpu) {
+				glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+				glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+				glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+			} else glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 			long handle = glfwCreateWindow(960,540,"Stage pointer check",0,0);
 			if (handle==0) throw new AssertionError("GLFW window");
-			var runtime = new CefRuntime(cache,root.resolve("windows_amd64.tar.gz"),true,List.of());
-			var frames = new UiFrames();
-			try (var project = new StageProject(root.resolve("game.json"), data -> new Stage.VirtualModel());
-				 var web = new WebLayer(runtime, cache.resolve("window-test"),project.page(),960,540,frames::offer)) {
-				new WindowCheck(handle,project,web,frames).exercise();
+			if (gpu) {
+				glfwMakeContextCurrent(handle);
+				GL.createCapabilities();
+			}
+			try (var project = new StageProject(root.resolve("game.json"), data -> new Stage.VirtualModel(), backend);
+				 var screen = gpu ? new Screen() : null;
+				 StageUi web = gpu ? backend.open(project.page()) :
+						 new StageUi.Cef(new CefRuntime(cache, root.resolve("windows_amd64.tar.gz"), true, List.of()),
+								 cache.resolve("window-test"), project.page())) {
+				new WindowCheck(handle,project,web,screen).exercise();
 			} finally { org.lwjgl.glfw.Callbacks.glfwFreeCallbacks(handle); }
 		} finally { glfwTerminate(); }
 	}

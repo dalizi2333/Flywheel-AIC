@@ -23,6 +23,7 @@ final class StageProject implements AutoCloseable {
 	private final List<Integer> answers = new ArrayList<>();
 	private final Path cast;
 	private final Path ui;
+	private final StageUi.Backend backend;
 	private StoryScript script;
 	private StoryScript.Turn turn;
 	private Scene scene;
@@ -178,11 +179,16 @@ final class StageProject implements AutoCloseable {
 	static boolean isGame(Path path) { return path.getFileName().toString().equals("game.json"); }
 
 	StageProject(Path file, Renderer renderer) throws IOException {
+		this(file, renderer, StageUi.Backend.CEF);
+	}
+
+	StageProject(Path file, Renderer renderer, StageUi.Backend backend) throws IOException {
 		input = file.toRealPath();
 		this.renderer = renderer;
+		this.backend = backend;
 		boolean scripted = input.getFileName().toString().endsWith(".js") || isGame(input);
 		cast = scripted ? input.resolveSibling("cast.json") : input;
-		ui = scripted ? input.resolveSibling("ui.html") : null;
+		ui = scripted ? input.resolveSibling(backend.filename) : null;
 		reload();
 	}
 
@@ -268,7 +274,7 @@ final class StageProject implements AutoCloseable {
 	void back() throws IOException { refresh(null, answers.subList(0, Math.max(0, answers.size() - 1))); }
 
 	private void refresh(StageStorage.Settings settings, List<Integer> history) throws IOException {
-		String html = html(input);
+		String html = backend.document(input);
 		var replacement = isGame(input) ? new StageGame(input, settings) : null;
 		StageGame.Page layout;
 		try {

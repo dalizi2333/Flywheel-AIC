@@ -4,11 +4,19 @@ import static org.lwjgl.opengl.GL43C.*;
 
 import java.nio.ByteBuffer;
 
-/** One background pass and a premultiplied BGRA overlay. The browser never calls GL. */
+import org.lwjgl.system.MemoryStack;
+
+import dev.flywheelui.web.WebPage;
+
+/** One background pass and a premultiplied overlay. Only the Stage thread touches GL. */
 final class Screen implements AutoCloseable {
+	private static final float[] TRANSPARENT = new float[4];
 	private final int vao = glGenVertexArrays();
 	private final int program;
 	private final int texture = glGenTextures();
+	private final float[] viewport = new float[4];
+	private int target;
+	private boolean bottomUp;
 	private int width = Stage.W, height = Stage.H;
 
 	static final String VERTEX = """
@@ -28,9 +36,10 @@ final class Screen implements AutoCloseable {
 				layout(binding=0) uniform sampler2D web;
 				layout(location=0) uniform int overlay;
 				layout(location=1) uniform float clockSeconds;
+				layout(location=2) uniform bool bottomUp;
 				out vec4 color;
 				void main(){
-				    if(overlay==1){color=texture(web,uv);return;}
+				    if(overlay==1){color=texture(web,bottomUp ? vec2(uv.x,1.-uv.y) : uv);return;}
 				    vec2 p=vec2(uv.x*1.778,1.-uv.y);
 				    vec3 sky=mix(vec3(1,.97,.80),vec3(1,.76,.49),smoothstep(.3,1.,p.y));
 				    float sun=length(p-vec2(1.34,.67));
@@ -86,6 +95,65 @@ final class Screen implements AutoCloseable {
 		} else {
 			glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
 		}
+		bottomUp = false;
+	}
+
+	/** Render directly into the texture used by the final pass. No CPU copy or vertical blit. */
+	void paint(WebPage page, int w, int h) {
+		if (w <= 0 || h <= 0 || Math.round(Stage.H * (w / (float) Stage.W)) != h)
+			throw new IllegalArgumentException("Expected a scaled 16:9 UI surface");
+		int destination = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+		glGetFloati_v(GL_VIEWPORT, 0, viewport);
+		try {
+			if (w != width || h != height) resize(w, h);
+			if (target == 0) {
+				target = glGenFramebuffers();
+				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+				glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+			} else {
+				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+			}
+			if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+				throw new IllegalStateException("Incomplete Stage UI framebuffer");
+			glViewportIndexedf(0, 0, 0, width, height);
+			clearOverlay();
+			page.draw(Stage.W, Stage.H, width / (float) Stage.W);
+			bottomUp = true;
+		} finally {
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destination);
+			glViewportIndexedf(0, viewport[0], viewport[1], viewport[2], viewport[3]);
+		}
+	}
+
+	private void resize(int w, int h) {
+		int previous = glGetInteger(GL_TEXTURE_BINDING_2D);
+		int unpack = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
+		try {
+			glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+			glBindTexture(GL_TEXTURE_2D, texture);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
+			width = w;
+			height = h;
+		} finally {
+			glBindTexture(GL_TEXTURE_2D, previous);
+			glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
+		}
+	}
+
+	private static void clearOverlay() {
+		boolean scissor = glIsEnabledi(GL_SCISSOR_TEST, 0);
+		boolean discard = glIsEnabled(GL_RASTERIZER_DISCARD);
+		try (var stack = MemoryStack.stackPush()) {
+			var mask = stack.malloc(4);
+			glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
+			if (scissor) glDisablei(GL_SCISSOR_TEST, 0);
+			if (discard) glDisable(GL_RASTERIZER_DISCARD);
+			glColorMaski(0, true, true, true, true);
+			glClearBufferfv(GL_COLOR, 0, TRANSPARENT);
+			glColorMaski(0, mask.get(0) != 0, mask.get(1) != 0, mask.get(2) != 0, mask.get(3) != 0);
+			if (discard) glEnable(GL_RASTERIZER_DISCARD);
+			if (scissor) glEnablei(GL_SCISSOR_TEST, 0);
+		}
 	}
 
 	void loading(float time) {
@@ -101,13 +169,14 @@ final class Screen implements AutoCloseable {
 			draw(true);
 			return;
 		}
-		shader.bind(mode, strength, seconds, width, height);
+		shader.bind(mode, strength, seconds, width, height, bottomUp);
 		submit(true);
 	}
 
 	private void draw(int pass) {
 		glUseProgram(program);
 		glUniform1i(0, pass);
+		if (pass == 1) glUniform1i(2, bottomUp ? 1 : 0);
 		submit(pass == 1);
 	}
 
@@ -126,6 +195,7 @@ final class Screen implements AutoCloseable {
 
 	@Override
 	public void close() {
+		if (target != 0) glDeleteFramebuffers(target);
 		glDeleteTextures(texture);
 		glDeleteVertexArrays(vao);
 		glDeleteProgram(program);

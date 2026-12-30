@@ -114,6 +114,29 @@ final class StageProjectTest {
 				""");
 	}
 
+	@Test void flywheelReloadKeepsTheStoryAndUsesOnlyItsOwnPage() throws Exception {
+		create("yield say('A','line 1'); yield say('B','line 2');");
+		var input = game("button('begin_story','Start',{start:'one'}); return {title:'Demo'};");
+		Files.delete(root.resolve("ui.html"));
+		try (var project = new StageProject(input, data -> new Stage.VirtualModel(), StageUi.Backend.FLYWHEEL)) {
+			assertEquals("", project.page());
+			project.button("begin_story");
+			project.advance(-1);
+			var expected = project.dialogue();
+			Files.writeString(root.resolve("flywheel.html"), "<body>custom</body>");
+			Files.writeString(root.resolve("ui.html"), "<body>browser</body>");
+			project.reload();
+			assertEquals("<body>custom</body>", project.page());
+			assertEquals(expected, project.dialogue());
+			assertTrue(project.state().get("ui").getAsString().endsWith("flywheel.html"));
+			assertEquals("", StageUi.Backend.FLYWHEEL.document(root.resolve("cast.json")));
+			Files.delete(root.resolve("flywheel.html"));
+			project.reload();
+			assertEquals("", project.page());
+			assertEquals(expected, project.dialogue());
+		}
+	}
+
 	@Test void videoPageAndFullscreenShortcutPreserveTheCurrentStoryAndResolution() throws Exception {
 		create("yield say('A','line 1'); yield say('B','line 2');");
 		var path = game("""

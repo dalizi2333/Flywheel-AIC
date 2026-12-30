@@ -6,9 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
 import com.google.gson.JsonObject;
-import dev.engine_room.flywheel.cef.WebLayer;
 
-/** The desktop remains in its native mode. CEF resolution is independent of the scene budget. */
+/** The desktop remains in its native mode. UI resolution is independent of the scene budget. */
 final class StageWindow {
 	private final long window;
 	private final int[] x = new int[1], y = new int[1], w = new int[1], h = new int[1];
@@ -118,7 +117,7 @@ final class StageWindow {
 		return viewport;
 	}
 
-	boolean update(WindowSettings settings, String url, WebLayer web, UiFrames frames) {
+	boolean update(WindowSettings settings, String url, StageUi web) {
 		long now = System.nanoTime();
 		boolean changed = !settings.equals(current);
 		if (changed || settings.fullscreen() && now >= verifyAt) {
@@ -127,8 +126,11 @@ final class StageWindow {
 		}
 		if (url != page) {
 			page = url;
-			String html = new String(Base64.getDecoder().decode(url.substring(url.indexOf(',')+1)),StandardCharsets.UTF_8);
-			responsive = html.contains("<meta name=\"aic-viewport\" content=\"responsive\">");
+			responsive = web.backend() == StageUi.Backend.FLYWHEEL;
+			if (!responsive) {
+				String html = new String(Base64.getDecoder().decode(url.substring(url.indexOf(',')+1)),StandardCharsets.UTF_8);
+				responsive = html.contains("<meta name=\"aic-viewport\" content=\"responsive\">");
+			}
 			changed = true;
 		}
 		var previous = viewport;
@@ -147,7 +149,6 @@ final class StageWindow {
 			if (nextW != browserW || nextH != browserH) {
 				browserW = nextW;
 				browserH = nextH;
-				frames.resize(browserW,browserH);
 				web.resize(browserW,browserH);
 			}
 		}
@@ -158,7 +159,11 @@ final class StageWindow {
 		status.addProperty("viewportX",viewport.left()); status.addProperty("viewportY",viewport.top());
 		status.addProperty("viewportWidth",viewport.width()); status.addProperty("viewportHeight",viewport.height());
 		status.addProperty("sceneWidth",sceneW); status.addProperty("sceneHeight",sceneH);
-		status.addProperty("cefWidth",browserW); status.addProperty("cefHeight",browserH);
+		status.addProperty("uiBackend",web.backend().id);
+		status.addProperty("uiWidth",browserW); status.addProperty("uiHeight",browserH);
+		if (web.backend() == StageUi.Backend.CEF) {
+			status.addProperty("cefWidth",browserW); status.addProperty("cefHeight",browserH);
+		}
 		return true;
 	}
 

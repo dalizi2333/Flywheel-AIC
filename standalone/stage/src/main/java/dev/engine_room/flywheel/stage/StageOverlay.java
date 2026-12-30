@@ -32,6 +32,7 @@ final class StageOverlay {
 			case "VERIFYING", "CHECKING" -> "Checking local files";
 			case "DOWNLOADING" -> "Downloading interface";
 			case "WAITING" -> "Waiting for installation";
+			case "LAYOUT" -> "Preparing interface";
 			default -> "Opening stage";
 		};
 		return paint(g -> {

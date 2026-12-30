@@ -20,8 +20,6 @@ import javax.imageio.ImageIO;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 
-import dev.engine_room.flywheel.cef.CefRuntime;
-import dev.engine_room.flywheel.cef.WebLayer;
 import dev.engine_room.flywheel.scene.Preset;
 import dev.engine_room.flywheel.api.render.Renderer;
 import dev.engine_room.flywheel.render.gl.ActorMesh;
@@ -61,11 +59,12 @@ public final class Stage {
 	public static void main(String[] args) throws Exception {
 		if (List.of(args).contains("--help")) {
 			System.out.println("stage [--console] [--debug[=port]] [--headless] game.json|story.js|scene.json|model [frame.png]");
+			System.out.println("JVM option -Daic.ui=cef (default) or -Daic.ui=flywheel");
 			return;
 		}
 		var options = Options.parse(args);
 		if (options.headless) {
-			try (var project = new StageProject(options.input, data -> new VirtualModel());
+			try (var project = new StageProject(options.input, data -> new VirtualModel(), StageUi.Backend.selected());
 					var control = new StageControl(project, options.console, options.port)) {
 				project.view = "headless";
 				long previous = System.nanoTime();
@@ -83,7 +82,8 @@ public final class Stage {
 
 		if (!glfwInit()) throw new IllegalStateException("GLFW unavailable");
 		try {
-			glfwWindowHint(GLFW_VISIBLE, options.screenshot == null && !StageBench.enabled() ? GLFW_TRUE : GLFW_FALSE);
+			boolean visible = options.screenshot == null && !StageBench.enabled() && !Boolean.getBoolean("aic.hidden");
+			glfwWindowHint(GLFW_VISIBLE, visible ? GLFW_TRUE : GLFW_FALSE);
 			glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
 			glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 			glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -114,11 +114,12 @@ public final class Stage {
 		public void close() {}
 	}
 
-	private static StageProject open(Path path, long window, StageWindow desktop, Screen screen, WebLayer web, CefRuntime runtime, StageShaders shaders) throws IOException {
-		if (!StageProject.isGame(path)) return new StageProject(path, ActorMesh::new);
+	private static StageProject open(Path path, long window, StageWindow desktop, Screen screen, StageUi web, StageShaders shaders) throws IOException {
+		if (!StageProject.isGame(path)) return new StageProject(path, ActorMesh::new, web.backend());
+		var backend = web.backend();
 		// Title pages have no scene. Only the GLFW thread will instantiate the renderer, on chapter entry.
 		var pending = CompletableFuture.supplyAsync(() -> {
-			try { return new StageProject(path, shaders.actors); }
+			try { return new StageProject(path, shaders.actors, backend); }
 			catch (IOException e) { throw new java.io.UncheckedIOException(e); }
 		}, task -> Thread.ofPlatform().daemon().name("stage-pages").start(task));
 		String phase = null;
@@ -131,7 +132,7 @@ public final class Stage {
 			}
 			if (loadingPacer != null) loadingPacer.begin(DisplaySettings.DEFAULTS);
 			web.tick();
-			String status = runtime.progress().phase().name();
+			String status = web.phase();
 			if (!status.equals(phase)) {
 				phase = status;
 				screen.upload(StageOverlay.loading(phase));
@@ -162,33 +163,30 @@ public final class Stage {
 	private static void runWindow(long window, Options options) throws Exception {
 		Path screenshot = options.screenshot;
 		Path path = options.input.toRealPath();
-		Path cache = Path.of(System.getProperty("aic.cache", Path.of(System.getProperty("user.home"), ".flywheel-aic").toString()));
-		String bundle = System.getProperty("aic.archive");
-		var runtime = new CefRuntime(cache, bundle == null ? null : Path.of(bundle), Boolean.getBoolean("aic.offline"), List.of());
+		var backend = StageUi.Backend.selected();
 		var desktop = new StageWindow(window);
-		var latest = new UiFrames();
 		try (var screen = new Screen()) {
 			desktop.measure().apply();
 			screen.loading(0);
 			glfwSwapBuffers(window);
 			glfwPollEvents();
 			mark("first_frame");
-			String url = StageProject.html(path);
+			String document = backend.document(path);
 			try (var effects = StageProject.isGame(path) ? new StageShaders(path.getParent()) : null;
-				 var web = new WebLayer(runtime, cache.resolve("stage-profile"), url, W, H, latest::offer);
-				 var project = open(path, window, desktop, screen, web, runtime, effects)) {
+				 var web = backend.open(document);
+				 var project = open(path, window, desktop, screen, web, effects)) {
 				if (project == null) return;
 				project.window(effects, options.screenshot == null && !Boolean.getBoolean("aic.mute"));
 				try (var control = new StageControl(project, options.console, options.port);
 					 var bench = StageBench.open()) {
-					play(window, desktop, screenshot, project, control, screen, web, runtime, latest, url, effects, bench);
+					play(window, desktop, screenshot, project, control, screen, web, document, effects, bench);
 				}
 			}
 		}
 	}
 
 	private static void play(long window, StageWindow desktop, Path screenshot, StageProject project, StageControl control, Screen screen,
-			WebLayer web, CefRuntime runtime, UiFrames latest, String url, StageShaders effects, StageBench bench) throws Exception {
+			StageUi web, String document, StageShaders effects, StageBench bench) throws Exception {
 		boolean smoke = screenshot != null;
 		var pacer = bench == null ? new DisplayPacer(window) : null;
 		if (smoke && bench != null) throw new IllegalArgumentException("Use either benchmark or screenshot");
@@ -217,6 +215,7 @@ public final class Stage {
 		while (!glfwWindowShouldClose(window) && !project.quitting) {
 			control.drain();
 			for (var event = web.pollAction(); event != null; event = web.pollAction()) input.event(event);
+			boolean lightChanged = false;
 			if (effects != null) {
 				if (sweepHz > 0 && project.drawing() && project.time >= nextLight) {
 					var sun = StageLight.SUN;
@@ -229,27 +228,28 @@ public final class Stage {
 				if (!current.equals(sent)) {
 					web.lighting(StageProject.JSON.toJson(project.webLight(current)));
 					sent = current;
+					lightChanged = true;
 				}
 			}
-			boolean screenChanged = desktop.update(project.windowSettings(), project.page(), web, latest);
+			boolean screenChanged = desktop.update(project.windowSettings(), project.page(), web);
 			project.windowStatus = desktop.status();
 			var picture = desktop.viewport();
 			if (pacer != null) {
 				screenChanged |= pacer.begin(project.display());
 				project.displayStatus = pacer.status();
 			}
-			if (revision != project.revision() || screenChanged) {
+			boolean changed = revision != project.revision() || screenChanged;
+			if (changed) {
 				revision = project.revision();
-				if (!url.equals(project.page())) {
-					url = project.page();
-					web.replacePage(url);
+				if (!document.equals(project.page())) {
+					document = project.page();
+					web.replacePage(document);
 					input.html = false;
-					latest.clear();
 				}
 				web.present(StageProject.JSON.toJson(project.presentation()));
 				if (!input.html) {
 					loading = null;
-					if (!project.game() || web.state() == WebLayer.State.FALLBACK)
+					if (!project.game() && !web.fallback())
 						screen.upload(nativeText(project));
 				}
 			}
@@ -263,15 +263,16 @@ public final class Stage {
 				} else glfwWaitEventsTimeout(.02);
 				continue;
 			}
-			var frame = web.interactive() ? latest.poll() : null;
-			if (web.state() == WebLayer.State.FALLBACK) {
-				if (input.html || !project.view.equals("native")) screen.upload(nativeText(project));
+			if (bench != null) bench.beforePaint();
+			var frame = web.paint(screen);
+			if (bench != null) bench.afterPaint();
+			if (web.fallback()) {
+				if (changed || input.html || !project.view.equals("native")) screen.upload(nativeText(project));
 				input.html = false;
 			} else if (frame != null) {
-				screen.upload(frame);
 				input.html = true;
 			}
-			project.view = input.html ? "cef" : web.state() == WebLayer.State.FALLBACK ? "native" : "loading";
+			project.view = input.html ? web.backend().id : web.fallback() ? "native" : "loading";
 			String title = "Flywheel-AIC Stage    /    " + project.view + (project.paused ? "    /    PAUSED" : "")
 					+ (input.html && effects != null && effects.ui.active() ? "    /    UI " + project.filter().mode() : "")
 					+ (effects != null && project.drawing() ? (project.light().pbr() ? "    /    PBR" : "    /    CEL") : "")
@@ -286,15 +287,15 @@ public final class Stage {
 			if (!smoke && project.drawing() && !project.paused) project.time += now - previous;
 			boolean processScene = effects != null && project.drawing() && !project.view.equals("loading");
 			if (bench != null) {
-				if (web.state() == WebLayer.State.FALLBACK || !project.drawing())
-					throw new IllegalStateException("Benchmark requires a story and CEF. Use -Daic.buttons=start");
-				if (input.html) bench.begin(picture.framebufferWidth(), picture.framebufferHeight(), frame == null ? 0 : frame.pixels().remaining());
+				if (web.fallback() || !project.drawing())
+					throw new IllegalStateException("Benchmark requires a story and working Web UI. Use -Daic.buttons=start");
+				if (input.html) bench.begin(picture.framebufferWidth(), picture.framebufferHeight(), web.backend(), frame, lightChanged);
 			}
 			if (processScene) effects.scene.begin(desktop.sceneWidth(), desktop.sceneHeight(),
 					desktop.sceneWidth() != picture.width() || desktop.sceneHeight() != picture.height());
 			glClear(GL_DEPTH_BUFFER_BIT);
 			if (project.game() && project.view.equals("loading")) {
-				String phase = runtime.progress().phase().name();
+				String phase = web.phase();
 				if (!phase.equals(loading)) {
 					loading = phase;
 					screen.upload(StageOverlay.loading(phase));
@@ -316,11 +317,11 @@ public final class Stage {
 			} else screen.draw(true);
 			if (bench != null) bench.afterUi();
 			previous = now;
-			if (smoke && (input.html || web.state() == WebLayer.State.FALLBACK)) {
+			if (smoke && (input.html || web.fallback())) {
 				capture(screenshot, picture.framebufferWidth(), picture.framebufferHeight());
 				System.out.println("STAGE_WINDOW " + project.windowStatus);
 				if (input.html == Boolean.getBoolean("aic.expectFallback")) throw new AssertionError(title + " " + web.diagnostic());
-				System.out.println(input.html ? "STAGE_CEF_PASS" : "STAGE_NATIVE_FALLBACK_PASS");
+				System.out.println(input.html ? "STAGE_" + web.backend().name() + "_PASS" : "STAGE_NATIVE_FALLBACK_PASS");
 				return;
 			}
 			if ((smoke || bench != null && !ready) && System.nanoTime() > deadline) throw new AssertionError("Web UI timeout");
@@ -337,13 +338,13 @@ public final class Stage {
 
 	static final class Controls {
 		final StageProject project;
-		final WebLayer web;
+		final StageUi web;
 		boolean html;
 		String error;
 		final StageWindow desktop;
 		final double[] cursorX = new double[1], cursorY = new double[1];
 
-		Controls(StageProject project, WebLayer web, StageWindow desktop) {
+		Controls(StageProject project, StageUi web, StageWindow desktop) {
 			this.project = project;
 			this.web = web;
 			this.desktop = desktop;

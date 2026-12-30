@@ -42,11 +42,19 @@ if (findProject(':scene')) project(':scene') {
 
 if (findProject(':stage')) project(':stage') {
     apply plugin: 'application'
+    apply from: rootProject.file('webui/webui-runtime.gradle')
     application {
         mainClass = 'dev.engine_room.flywheel.stage.Stage'
         applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8']
     }
-    test { useJUnitPlatform() }
+    tasks.named('run', JavaExec) {
+        systemProperties System.properties.findAll { key, value -> key.startsWith('aic.') }
+    }
+    test {
+        useJUnitPlatform()
+        inputs.property('stageGlTests', providers.environmentVariable('AIC_STAGE_GL_TEST').orElse('0'))
+        jvmArgs '--enable-native-access=ALL-UNNAMED'
+    }
     if (findProject(':colorwheel-desktop')) {
         sourceSets.main.java.srcDir 'src/colorwheel/java'
         dependencies { implementation project(':colorwheel-desktop') }
@@ -54,9 +62,7 @@ if (findProject(':stage')) project(':stage') {
         sourceSets.main.java.srcDir 'src/basic/java'
     }
     dependencies {
-        implementation 'org.graalvm.polyglot:polyglot:25.3.4.1'
         runtimeOnly 'org.xerial:sqlite-jdbc:3.55.0.0'
-        runtimeOnly 'org.graalvm.polyglot:js-community:25.3.4.1'
         implementation 'com.google.code.gson:gson:2.13.2'
         testImplementation platform('org.junit:junit-bom:6.1.1')
         testImplementation 'org.junit.jupiter:junit-jupiter'

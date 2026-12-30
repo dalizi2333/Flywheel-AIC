@@ -8,13 +8,17 @@ import com.google.gson.JsonObject;
 
 /** Opt-in, render-thread timings. CEF's separate GPU context is outside the timestamp range. */
 final class StageBench implements AutoCloseable {
-	private static final int RING = 64, MARKS = 5;
+	private static final int RING = 64, MARKS = 7;
 	private final int frames, warmup;
-	private final long[] cpu, gpu, actors, ui;
+	private final long[] cpu, gpu, actors, ui, cpuPaint, gpuPaint;
+	private final boolean[] repainted;
 	private final int[] queries;
 	private final long mask;
 	private int width, height, completed, uploads, waits, mark;
 	private long start, previous, bytes;
+	private int repaints, lightUpdates, recycled = -1;
+	private long paintStart, paintNanos, drawCalls, uploadBytes;
+	private StageUi.Backend backend;
 	private boolean active;
 
 	static boolean enabled() {
@@ -31,6 +35,8 @@ final class StageBench implements AutoCloseable {
 		if (frames < 1 || frames > 1_000_000 || warmup < 0 || warmup > 1_000_000)
 			throw new IllegalArgumentException("Expected aic.bench=1..1000000 and aic.warmup=0..1000000");
 		cpu = new long[frames];
+		cpuPaint = new long[frames];
+		repainted = new boolean[frames];
 		if (Boolean.parseBoolean(System.getProperty("aic.benchGpu", "true"))) {
 			int bits = glGetQueryi(GL_TIMESTAMP, GL_QUERY_COUNTER_BITS);
 			if (bits <= 0) throw new IllegalStateException("No GPU timer. Use -Daic.benchGpu=false for wall timings");
@@ -38,19 +44,38 @@ final class StageBench implements AutoCloseable {
 			gpu = new long[frames];
 			actors = new long[frames];
 			ui = new long[frames];
+			gpuPaint = new long[frames];
 			queries = new int[RING * MARKS];
 			glGenQueries(queries);
 		} else {
 			mask = 0;
-			gpu = actors = ui = null;
+			gpu = actors = ui = gpuPaint = null;
 			queries = null;
 		}
 	}
 
-	/** Call after the CEF upload (if any), just before the first host draw. */
-	void begin(int w, int h, int uploadedBytes) {
+	/** Track surface updates separately so the existing scene and compositing intervals stay comparable. */
+	void beforePaint() {
+		if (queries != null) {
+			if (completed >= RING && recycled != completed) {
+				read(completed - RING, true);
+				recycled = completed;
+			}
+			glQueryCounter(queries[(completed % RING) * MARKS], GL_TIMESTAMP);
+		}
+		paintStart = System.nanoTime();
+	}
+
+	void afterPaint() {
+		paintNanos = System.nanoTime() - paintStart;
+		if (queries != null) glQueryCounter(queries[(completed % RING) * MARKS + 1], GL_TIMESTAMP);
+	}
+
+	/** Only begin a measured frame once a complete UI surface has arrived. */
+	void begin(int w, int h, StageUi.Backend backend, StageUi.Paint paint, boolean lightChanged) {
 		if (active || completed >= warmup + frames) throw new IllegalStateException("Unexpected frame boundary");
 		if (completed == 0) {
+			this.backend = backend;
 			width = w;
 			height = h;
 			start = previous = System.nanoTime();
@@ -58,19 +83,26 @@ final class StageBench implements AutoCloseable {
 		if (w != width || h != height || w <= 0 || h <= 0)
 			throw new IllegalStateException("Benchmark requires a fixed, nonempty framebuffer");
 		active = true;
-		if (uploadedBytes > 0 && completed >= warmup) {
-			uploads++;
-			bytes += uploadedBytes;
+		if (completed >= warmup) {
+			if (lightChanged) lightUpdates++;
+			cpuPaint[completed - warmup] = paintNanos;
+			if (paint != null) {
+				repainted[completed - warmup] = true;
+				repaints++;
+				if (paint.cefBytes() > 0) uploads++;
+				bytes += paint.cefBytes();
+				drawCalls += paint.drawCalls();
+				uploadBytes += paint.uploadBytes();
+			}
 		}
-		if (queries != null && completed >= RING) read(completed - RING, true);
-		mark = 0;
-		stamp(0);
+		mark = 2;
+		stamp(2);
 	}
 
-	void actors() { stamp(1); }
-	void afterActors() { stamp(2); }
-	void ui() { stamp(3); }
-	void afterUi() { stamp(4); }
+	void actors() { stamp(3); }
+	void afterActors() { stamp(4); }
+	void ui() { stamp(5); }
+	void afterUi() { stamp(6); }
 
 	private void stamp(int expected) {
 		if (!active || queries == null) return;
@@ -99,17 +131,18 @@ final class StageBench implements AutoCloseable {
 	private void read(int frame, boolean recycling) {
 		int base = frame % RING * MARKS;
 		if (recycling && completed >= warmup
-				&& glGetQueryObjecti(queries[base + 4], GL_QUERY_RESULT_AVAILABLE) == GL_FALSE) waits++;
-		long last = timestamp(base + 4);
-		long first = timestamp(base);
-		long actorStart = timestamp(base + 1);
-		long actorEnd = timestamp(base + 2);
-		long uiStart = timestamp(base + 3);
+				&& glGetQueryObjecti(queries[base + 6], GL_QUERY_RESULT_AVAILABLE) == GL_FALSE) waits++;
+		long last = timestamp(base + 6);
+		long first = timestamp(base + 2);
+		long actorStart = timestamp(base + 3);
+		long actorEnd = timestamp(base + 4);
+		long uiStart = timestamp(base + 5);
 		int index = frame - warmup;
 		if (index < 0) return;
 		gpu[index] = (last - first) & mask;
 		actors[index] = (actorEnd - actorStart) & mask;
 		ui[index] = (last - uiStart) & mask;
+		gpuPaint[index] = (timestamp(base + 1) - timestamp(base)) & mask;
 	}
 
 	private long timestamp(int index) {
@@ -126,18 +159,37 @@ final class StageBench implements AutoCloseable {
 		result.addProperty("elapsedMs", nanos / 1e6);
 		result.addProperty("fps", frames * 1e9 / nanos);
 		result.addProperty("fullUiUpload", Boolean.getBoolean("aic.fullUiUpload"));
+		result.addProperty("uiBackend", backend.id);
+		result.addProperty("lightUpdates", lightUpdates);
+		result.addProperty("uiRepaints", repaints);
+		result.addProperty("flywheelDrawCalls", drawCalls);
+		result.addProperty("flywheelBytes", uploadBytes);
 		result.addProperty("cefUploads", uploads);
 		result.addProperty("cefBytes", bytes);
 		result.addProperty("cefMiBps", bytes * 1e9 / nanos / 1048576);
 		result.addProperty("gpuSamples", queries == null ? 0 : frames);
 		result.addProperty("gpuRingWaits", waits);
 		result.add("cpuFrameMs", stats(cpu));
+		if (repaints > 0) {
+			result.add("cpuUiRepaintMs", repaintStats(cpuPaint));
+			if (queries != null) result.add("gpuUiRepaintMs", repaintStats(gpuPaint));
+		}
+		result.add("cpuUiPaintMs", stats(cpuPaint));
 		if (queries != null) {
+			result.add("gpuUiPaintMs", stats(gpuPaint));
 			result.add("gpuFrameMs", stats(gpu));
 			result.add("gpuActorsMs", stats(actors));
 			result.add("gpuUiMs", stats(ui));
 		}
 		System.out.println("STAGE_BENCH " + result);
+	}
+
+	private JsonObject repaintStats(long[] samples) {
+		long[] updates = new long[repaints];
+		for (int i = 0, j = 0; i < frames; i++) {
+			if (repainted[i]) updates[j++] = samples[i];
+		}
+		return stats(updates);
 	}
 
 	private static JsonObject stats(long[] nanos) {

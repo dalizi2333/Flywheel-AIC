@@ -1,5 +1,5 @@
-// node standalone/stage/src/smoke/test-stage.mjs <V3 to V9 project directory> [--window]
-// Only the private copy is edited. The window check uses the bundled offline CEF archive.
+// node standalone/stage/src/smoke/test-stage.mjs <V3 to V9 project directory> [--window|--hidden] [--flywheel]
+// Only the private copy is edited. The default browser uses the bundled offline CEF archive.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
@@ -16,30 +16,36 @@ const video = game && fs.readFileSync(path.join(project,'pages.js'),'utf8').incl
 const display = game && fs.readFileSync(path.join(project,'pages.js'),'utf8').includes('"set_display"');
 const lights = fs.existsSync(path.join(project, 'shaders', 'light', 'labpbr.glsl'));
 const filters = fs.existsSync(path.join(project, 'shaders', 'ui.glsl'));
-const windowed = process.argv.includes('--window');
+const hidden = process.argv.includes('--hidden');
+const windowed = hidden || process.argv.includes('--window');
+const backend = process.argv.includes('--flywheel') ? 'flywheel' : 'cef';
+const page = backend === 'flywheel' ? 'flywheel.html' : 'ui.html';
 const target = process.env.STAGE_HOME ?? fileURLToPath(new URL('../../build/install/stage/', import.meta.url));
 const javaHome = process.env.GRAALVM_HOME ?? process.env.JAVA_HOME;
 const java = javaHome ? path.join(javaHome, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flywheel-stage-'));
 try {
-    for (const file of ['model', 'mare-io.fwskin', 'mare-faces.json', 'cast.json', 'ui.html',
+    for (const file of ['model', 'mare-io.fwskin', 'mare-faces.json', 'cast.json',
+        ...(fs.existsSync(path.join(project, page)) ? [page] : []),
         ...(library ? ['dialogue','shaders',...(fs.existsSync(path.join(project,'voices')) ? ['voices'] : [])] : []),
         ...(game ? ['game.json','locales','pages.js','rehearsal.js','sunset.js'] : ['story.js'])]) {
         fs.cpSync(path.join(project, file), path.join(dir, file), { recursive: true, dereference: true });
     }
     await testStage(false);
     if (game) await testStage(true);
+    if (backend === 'flywheel') assert.ok(!fs.existsSync(path.join(dir, 'cef')), 'Unexpected CEF initialization');
 } finally {
     fs.rmSync(dir, {recursive: true, force: true, maxRetries: 3});
 }
 
 async function testStage(second) {
     const file = path.join(dir, game ? 'game.json' : 'story.js');
-    const ui = path.join(dir, 'ui.html');
+    const ui = path.join(dir, page);
     const source = fs.readFileSync(file, 'utf8');
-    const html = fs.readFileSync(ui, 'utf8');
+    const html = fs.existsSync(ui) ? fs.readFileSync(ui, 'utf8') : null;
     const child = spawn(java, [
         '--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8',
+        '-Daic.ui=' + backend, ...(hidden ? ['-Daic.hidden=true', '-Daic.mute=true'] : []),
         '-Daic.offline=true', '-Daic.saves=' + path.join(dir,'saves'), '-Daic.cache=' + path.join(dir, 'cef'),
         '-Daic.archive=' + path.join(project, 'windows_amd64.tar.gz'), '-cp', path.join(target, 'lib', '*'),
         'dev.engine_room.flywheel.stage.Stage', '--debug', '--console', file, ...(windowed ? [] : ['--headless'])
@@ -86,12 +92,12 @@ async function testStage(second) {
         assert.equal(result.isError, fail, result.content[0].text);
         return result.structuredContent;
     }
-    async function waitForView() {
+    async function waitForView(expected = windowed ? backend : 'headless') {
         for (let i = 0; i < 450; i++) {
-            if ((await call('state')).view === (windowed ? 'cef' : 'headless')) return;
+            if ((await call('state')).view === expected) return;
             await new Promise(resolve => setTimeout(resolve, 100));
         }
-        throw Error('Stage view not ready');
+        throw Error('Stage view not ready: ' + expected);
     }
 
     try {
@@ -104,7 +110,19 @@ async function testStage(second) {
         if (game) {
             assert.equal(info.capabilities.tools.listChanged, true);
             await waitForView();
+            if (windowed && backend === 'flywheel' && !second) {
+                // Exercise native recovery through the real project reload path.
+                fs.writeFileSync(ui, '<html><body><script>throw Error("intentional Stage UI fault")</script></body></html>');
+                await call('reload');
+                await waitForView('native');
+                if (html === null) fs.unlinkSync(ui);
+                else fs.writeFileSync(ui, html);
+                await call('reload');
+                await waitForView();
+                console.log('NATIVE_RECOVERY_PASS');
+            }
             await testGame(call, rpc, second);
+            assert.equal((await call('state')).view, windowed ? backend : 'headless');
             console.log(video ? "VN9_E2E_PASS" : display ? "VN8_E2E_PASS" : lights ? "VN7_E2E_PASS" : filters ? "VN6_E2E_PASS" : library ? "VN5_E2E_PASS" : "VN4_E2E_PASS", (await call('state')).view, second ? "restore" : "play");
             return;
         }
@@ -133,13 +151,13 @@ async function testStage(second) {
         await call('reload', {}, true);
         assert.equal((await call('state')).dialogue.text, pick.dialogue.text);
         fs.writeFileSync(file, source.replace('正好。', '热重载成功。'));
-        fs.writeFileSync(ui, html.replace('GOLDEN HOUR', 'EVENING'));
+        if (html !== null) fs.writeFileSync(ui, html.replace('GOLDEN HOUR', 'EVENING'));
         assert.ok((await call('reload')).dialogue.text.startsWith('热重载成功'));
         await waitForView();
         await call('back');
         assert.equal((await call('choose', {index: 1})).actors[0].expression, 'surprised');
         fs.writeFileSync(file, source);
-        fs.writeFileSync(ui, html);
+        if (html !== null) fs.writeFileSync(ui, html);
         assert.equal((await call('restart')).dialogue.step, 1);
         await waitForView();
         console.log('VN3_E2E_PASS', (await call('state')).view);
@@ -265,7 +283,7 @@ async function testGame(call, rpc, second) {
         assert.equal(firstLine.lineId,'line1');
         if (windowed && filters) assert.deepEqual(firstLine.shaders.filter, {mode:1, strength:0.65});
         assert.equal((await call('history')).history.length, 1);
-        if (windowed && fs.existsSync(path.join(dir,'voices'))) {
+        if (windowed && !hidden && fs.existsSync(path.join(dir,'voices'))) {
             await call('replay_voice');
             let status;
             for (let i = 0; i < 100; i++) {
@@ -325,7 +343,7 @@ async function testGame(call, rpc, second) {
                 if (!windowed) return;
                 for (let i=0; i<80; ++i) {
                     const status = (await call('state')).windowStatus;
-                    if (status?.fullscreen === fullscreen && status.viewportWidth > 0 && status.cefWidth >= 960) return;
+                    if (status?.fullscreen === fullscreen && status.viewportWidth > 0 && (status.uiWidth ?? status.cefWidth) >= 960) return;
                     await new Promise(resolve => setTimeout(resolve,50));
                 }
                 assert.fail('No live viewport for fullscreen=' + fullscreen);
@@ -366,9 +384,11 @@ async function testGame(call, rpc, second) {
     }
     const pages = path.join(dir, 'pages.js');
     const source = fs.readFileSync(pages, 'utf8');
+    const priorTitle = (await call('state')).screen.title;
+    assert.ok(priorTitle.length > 0);
     fs.writeFileSync(pages, 'const = ;');
     await call('reload', {}, true);
-    assert.equal((await call('state')).screen.title, 'Before Sunset');
+    assert.equal((await call('state')).screen.title, priorTitle);
     fs.writeFileSync(pages, source.replace('return home;', 'tool("check_page","Test",{},()=>({result:{page:state.page}})); return home;'));
     await call('reload');
     assert.equal((await call('check_page')).page, 'title');
