@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 
+import dev.flywheelui.gl.GlUiRenderer;
 import dev.flywheelui.gl.PageCanvas;
 import dev.flywheelui.gl.PageTarget;
 
@@ -61,6 +62,7 @@ final class TextRuns {
 	void paint(PageTarget canvas, Style style, float scale, float x, float y, float width,
 			String align, int color, PageCanvas.Clip clip) {
 		var paragraph = measure(style);
+		boolean identity = clip.transform().equals(GlUiRenderer.Transform.IDENTITY);
 		for (int i = 0; i < paragraph.lines.size(); i++) {
 			var line = paragraph.lines.get(i);
 			float free = width - line.getVisibleAdvance();
@@ -77,12 +79,12 @@ final class TextRuns {
 			int top = (int) Math.floor(bounds.getY() * scale) - 1;
 			int right = (int) Math.ceil(bounds.getMaxX() * scale) + 1;
 			int bottom = (int) Math.ceil(bounds.getMaxY() * scale) + 1;
-			if (originY + bottom <= clip.top() * scale || originY + top >= clip.bottom() * scale) continue;
+			if (identity && (originY + bottom <= clip.top() * scale || originY + top >= clip.bottom() * scale)) continue;
 			// Tile long, unwrapped lines without splitting a shaped cluster.
 			for (int start = left; start < right; start += PageCanvas.SIZE) {
-				if (originX + start >= clip.right() * scale) break;
+				if (identity && originX + start >= clip.right() * scale) break;
 				int w = Math.min(PageCanvas.SIZE, right - start);
-				if (originX + start + w <= clip.left() * scale) continue;
+				if (identity && originX + start + w <= clip.left() * scale) continue;
 				var mask = new Mask(style, i, scale, start, top, w, bottom - top);
 				canvas.tile(mask, originX + start, originY + top, w, mask.height, color, clip,
 						() -> raster(line, mask), false);

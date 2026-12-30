@@ -45,14 +45,20 @@ public final class GlUiRenderer implements UiRenderer {
 	private final ByteBuffer staging;
 	private final int stride;
 
+	/** Affine mapping in logical coordinates. Equal adjacent matrices share a draw. */
+	public record Transform(float a, float b, float c, float d, float e, float f) {
+		public static final Transform IDENTITY = new Transform(1, 0, 0, 1, 0, 0);
+	}
+
 	/** Optional top-left clip and mask origin in physical atlas pixels. u=-1 selects a box, u>=0 a mask, u <= -2 an image. */
-	record Detail(float left, float top, float right, float bottom, int u, int v) {
+	record Detail(float left, float top, float right, float bottom, int u, int v, Transform transform) {
 		void put(ByteBuffer out) {
 			out.putFloat(left).putFloat(top).putFloat(right).putFloat(bottom).putInt(u).putInt(v);
 		}
 	}
 	private int program;
 	private int target;
+	private int transformX, transformY;
 	private int vao;
 	private int instances;
 	private boolean closed;
@@ -72,6 +78,10 @@ public final class GlUiRenderer implements UiRenderer {
 		try (var bindings = GlState.capture()) {
 			program = BoxProgram.create(page, capabilities.OpenGL43);
 			target = glGetUniformLocation(program, "target");
+			if (page) {
+				transformX = glGetUniformLocation(program, "transformX");
+				transformY = glGetUniformLocation(program, "transformY");
+			}
 			vao = glGenVertexArrays();
 			instances = glGenBuffers();
 			if (vao == 0 || instances == 0) {
@@ -123,10 +133,17 @@ public final class GlUiRenderer implements UiRenderer {
 			glBindVertexArray(vao);
 			glBindBuffer(GL_ARRAY_BUFFER, instances);
 			staging.clear();
+			Transform matrix = null;
 			for (int i = 0; i < frame.boxes().size(); i++) {
 				var box = frame.boxes().get(i);
 				if (box.width() == 0 || box.height() == 0 || (box.argb() >>> 24) == 0) {
 					continue;
+				}
+				if (details != null && !details.get(i).transform.equals(matrix)) {
+					if (staging.position() > 0) flush();
+					matrix = details.get(i).transform;
+					glUniform3f(transformX, matrix.a, matrix.c, matrix.e * frame.scale());
+					glUniform3f(transformY, matrix.b, matrix.d, matrix.f * frame.scale());
 				}
 				staging.putFloat(box.x()).putFloat(box.y()).putFloat(box.width()).putFloat(box.height());
 				staging.putFloat(box.radius()).putFloat(box.exponent()).putInt(box.argb());

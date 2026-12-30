@@ -27,6 +27,7 @@ final class BoxProgram {
 			layout(location = 1) in vec2 corner;
 			layout(location = 2) in uint argb;
 			#ifdef PAGE
+			uniform vec3 transformX, transformY;
 			layout(location = 3) in vec4 clip;
 			layout(location = 4) in ivec2 mask;
 			noperspective out vec2 positionPx;
@@ -47,6 +48,7 @@ final class BoxProgram {
 				local = (unit * 2.0 - 1.0) * (halfSize + 0.5);
 				vec2 pixel = box.xy * target.z + halfSize + local;
 				#ifdef PAGE
+				pixel = vec2(dot(transformX, vec3(pixel, 1)), dot(transformY, vec3(pixel, 1)));
 				positionPx = pixel;
 				clipPx = clip * target.z;
 				maskOrigin = mask;
@@ -74,6 +76,7 @@ final class BoxProgram {
 			flat in vec4 color;
 			layout(location = 0) out vec4 result;
 			#ifdef PAGE
+			uniform vec3 target;
 			uniform sampler2D atlas; // sampler uniforms default to texture unit zero
 			noperspective in vec2 positionPx;
 			flat in vec4 clipPx;
@@ -105,6 +108,13 @@ final class BoxProgram {
 				}
 				#ifdef PAGE
 				if (any(lessThan(positionPx, clipPx.xy)) || any(greaterThanEqual(positionPx, clipPx.zw))) discard;
+				if (maskOrigin.x == -1 && maskOrigin.y != 0) {
+					float thickness = intBitsToFloat(maskOrigin.y) * target.z;
+					float inner = max(radius - thickness, 0.0);
+					vec2 d = edge + thickness + inner;
+					float field = cornerNorm(max(d, 0.0)) - inner + min(max(d.x, d.y), 0.0);
+					coverage *= clamp(0.5 + field / max(fwidth(field), 1e-5), 0.0, 1.0);
+				}
 				if (maskOrigin.x != -1) {
 					vec2 p = local + halfSize;
 					if (any(lessThan(p, vec2(0))) || any(greaterThanEqual(p, 2.0 * halfSize))) discard;

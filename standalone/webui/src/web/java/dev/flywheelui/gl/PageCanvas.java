@@ -29,7 +29,11 @@ public final class PageCanvas implements PageTarget, AutoCloseable {
 
 	private record Slot(int x, int y) {}
 
-	public record Clip(float left, float top, float right, float bottom) {}
+	public record Clip(float left, float top, float right, float bottom, GlUiRenderer.Transform transform, float stroke) {
+		public Clip(float left, float top, float right, float bottom) {
+			this(left, top, right, bottom, GlUiRenderer.Transform.IDENTITY, 0);
+		}
+	}
 
 	public void draw(int width, int height, float scale, Runnable paint) {
 		if (closed) throw new IllegalStateException("Canvas is closed");
@@ -60,12 +64,12 @@ public final class PageCanvas implements PageTarget, AutoCloseable {
 
 	@Override
 	public void box(UiFrame.Box box, Clip clip) {
-		append(box, clip, -1, -1);
+		append(box, clip, -1, Float.floatToRawIntBits(clip.stroke));
 	}
 
 	private void append(UiFrame.Box box, Clip clip, int u, int v) {
 		boxes.add(box);
-		details.add(new GlUiRenderer.Detail(clip.left, clip.top, clip.right, clip.bottom, u, v));
+		details.add(new GlUiRenderer.Detail(clip.left, clip.top, clip.right, clip.bottom, u, v, clip.transform));
 	}
 
 	/** The cache key includes raster scale and all properties affecting mask geometry, excluding tint. */
