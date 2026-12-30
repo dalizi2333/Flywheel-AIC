@@ -26,7 +26,7 @@ abstract class WebPackages extends DefaultTask {
         files.delete { delete target }
         packages.get().each { name, spec ->
             def (version, digest, paths) = spec
-            def cache = new File(projectDirCache, digest + '.tgz')
+            def cache = new File(cacheDirectory.get().asFile, digest + '.tgz')
             def valid = { byte[] data ->
                 java.security.MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString() == digest
             }
@@ -52,7 +52,6 @@ abstract class WebPackages extends DefaultTask {
 
     @Internal abstract Property<Boolean> getOffline()
     @Internal abstract DirectoryProperty getCacheDirectory()
-    @Internal File getProjectDirCache() { cacheDirectory.get().asFile }
 }
 
 def packagesTask = tasks.register('webPackages', WebPackages) {

@@ -24,14 +24,24 @@ public final class DesktopDemo {
 
 	public static void main(String[] args) throws Exception {
 		if (args.length > 1) throw new IllegalArgumentException("Expected an optional self-contained HTML file");
-		try (var window = new ProbeWindow(true);
-				var page = args.length == 0 ? WebPage.demo() : new WebPage(Files.readString(Path.of(args[0])))) {
+		boolean test = args.length == 1 && args[0].equals("--smoke");
+		if (!test) System.out.println("Loading Vue and WebAssembly…");
+		try (var window = new ProbeWindow(false);
+				var page = args.length == 0 || test ? WebPage.demo() : new WebPage(Files.readString(Path.of(args[0])))) {
+			if (test) {
+				smoke(window.handle, page);
+				System.out.println("PASS desktop distribution");
+				return;
+			}
 			var demo = new DesktopDemo(page, window.handle);
 			demo.bind();
 			GLFW.glfwSwapInterval(1);
+			demo.paint();
+			GLFW.glfwShowWindow(window.handle);
 			while (!GLFW.glfwWindowShouldClose(window.handle)) {
 				demo.paint();
-				GLFW.glfwWaitEvents();
+				if (page.dirty() && demo.scale > 0) GLFW.glfwPollEvents();
+				else GLFW.glfwWaitEvents();
 			}
 		}
 	}

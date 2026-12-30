@@ -51,8 +51,19 @@ tasks.register('runtimeBundle', Sync) {
     into layout.buildDirectory.dir('runtime')
 }
 
-[polyglotProbe:'PolyglotProbe', glProbe:'GlProbe', renderProbe:'RenderProbe', vueProbe:'Probe',
- pageProbe:'PageProbe', pageProbe33:'PageProbe', renderProbe33:'RenderProbe', baseRenderProbe33:'RenderProbe', desktopDemo:'DesktopDemo', layoutProbe:'dev.flywheelui.layout.LayoutProbe'].each { taskName, entry ->
+[
+    polyglotProbe: 'PolyglotProbe',
+    vueProbe: 'Probe',
+    layoutProbe: 'dev.flywheelui.layout.LayoutProbe',
+    glProbe: 'GlProbe',
+    renderProbe: 'RenderProbe',
+    renderProbe33: 'RenderProbe',
+    baseRenderProbe33: 'RenderProbe',
+    pageProbe: 'PageProbe',
+    pageProbe33: 'PageProbe',
+    interactionBench: 'InteractionBench',
+    desktopDemo: 'DesktopDemo'
+].each { taskName, entry ->
     tasks.register(taskName, JavaExec) {
         classpath = taskName == 'layoutProbe' ? sourceSets.layoutProbe.runtimeClasspath : sourceSets.probe.runtimeClasspath
         mainClass = entry
@@ -66,3 +77,35 @@ tasks.register('runtimeBundle', Sync) {
     }
 }
 check.dependsOn vueProbe, polyglotProbe
+
+def desktopJar = tasks.register('desktopJar', Jar) {
+    archiveClassifier = 'desktop'
+    from(sourceSets.probe.output) {
+        include 'DesktopDemo.class', 'ProbeWindow.class'
+    }
+}
+def desktopBundle = tasks.register('desktopBundle', Sync) {
+    into layout.buildDirectory.dir('desktop')
+    from('src/desktop')
+    from('src/web/resources/dev/flywheelui/web/demo.html')
+    from('../../LICENSE.md')
+    into('lib') {
+        from runtimeJar, desktopJar, configurations.webRuntimeClasspath, configurations.probeRuntimeClasspath
+        include '*.jar'
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    }
+}
+tasks.register('desktopZip', Zip) {
+    dependsOn desktopBundle
+    from layout.buildDirectory.dir('desktop')
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    archiveFileName = 'Flywheel-UI-windows-x64.zip'
+}
+tasks.register('desktopSmoke', JavaExec) {
+    dependsOn desktopBundle
+    classpath = fileTree(layout.buildDirectory.dir('desktop/lib')) { include '*.jar' }
+    mainClass = 'DesktopDemo'
+    args '--smoke'
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    timeout = Duration.ofSeconds(90)
+}
