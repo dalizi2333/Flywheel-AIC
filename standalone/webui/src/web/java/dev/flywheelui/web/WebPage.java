@@ -26,7 +26,12 @@ import dev.flywheelui.gl.PageCanvas;
  */
 public final class WebPage implements AutoCloseable {
 	private final ArrayDeque<String> actions = new ArrayDeque<>();
-	private final List<Runnable> displayList = new ArrayList<>();
+	@FunctionalInterface
+	interface Command {
+		void paint(PageCanvas canvas, TextRuns text, float scale);
+	}
+
+	private final List<Command> displayList = new ArrayList<>();
 	private final TextRuns text = new TextRuns();
 	private final Context context;
 	private final Value bridge;
@@ -119,14 +124,14 @@ public final class WebPage implements AutoCloseable {
 		int color = a[8].asInt();
 		if (a.length == 10) {
 			String svg = a[9].asString();
-			displayList.add(() -> SvgTile.paint(canvas, svg, scale, x, y, w, h, color, clip));
+			displayList.add((target, fonts, deviceScale) -> SvgTile.paint(target, svg, deviceScale, x, y, w, h, color, clip));
 		} else if (a.length == 11) {
 			var box = new UiFrame.Box(x, y, w, h, number(a[9]), number(a[10]), color);
-			displayList.add(() -> canvas.box(box, clip));
+			displayList.add((target, fonts, deviceScale) -> target.box(box, clip));
 		} else {
 			var style = style(a, 9);
 			var align = a[15].asString();
-			displayList.add(() -> text.paint(canvas, style, scale, x, y, w, align, color, clip));
+			displayList.add((target, fonts, deviceScale) -> fonts.paint(target, style, deviceScale, x, y, w, align, color, clip));
 		}
 		return null;
 	}
@@ -168,8 +173,16 @@ public final class WebPage implements AutoCloseable {
 	public void draw(int width, int height, float scale) {
 		prepare(width, height, scale);
 		if (canvas == null) canvas = new PageCanvas();
-		canvas.draw(width, height, scale, () -> displayList.forEach(Runnable::run));
+		canvas.draw(width, height, scale, () -> {
+			for (var command : displayList) command.paint(canvas, text, scale);
+		});
 		pendingPaint = false;
+	}
+
+	/** Transfer only immutable geometry and strings. No guest handles, Java2D caches or GL objects escape. */
+	List<Command> snapshot() {
+		pendingPaint = false;
+		return List.copyOf(displayList);
 	}
 
 	public int lastDrawCalls() { return canvas == null ? 0 : canvas.lastDrawCalls(); }

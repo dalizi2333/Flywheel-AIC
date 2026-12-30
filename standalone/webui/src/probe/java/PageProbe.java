@@ -41,6 +41,7 @@ public final class PageProbe {
 				check(before == draw(page, "keyboard", 1), "keyboard style did not reset");
 				external(page);
 			}
+			AsyncPageProbe.verify();
 			try (var page = new WebPage(DOCUMENT)) {
 				draw(page, "events", 1);
 				check(ImageIO.read(REPORT.resolve("events.png").toFile()).getRGB(270, 30) == 0xfffc005e, "SVG color");
@@ -91,6 +92,28 @@ public final class PageProbe {
 						""");
 				draw(page, "stage", 1);
 				click(page, 650, 332, "choice:1");
+				page.present("""
+						{"page":"video","locale":"en-US","title":"Video","subtitle":"Click to cycle · Autosaved",
+						 "actions":[{"name":"mode","label":"Window mode","detail":"Borderless fullscreen"},
+						            {"name":"resolution","label":"Resolution","detail":"3840 × 2160"},
+						            {"name":"return","label":"Back"}],
+						 "windowStatus":{"viewportWidth":1920,"viewportHeight":1080},
+						 "window":{"fullscreen":true,"resolution":"3840x2160"},
+						 "strings":{"uiViewport":"Current viewport",
+						   "uiBorderlessFixed":"Fullscreen centers a 16:9 image. This limit applies to the 3D scene only, keeping text and menus sharp."}}
+						""");
+				draw(page, "video", 1);
+				click(page, 184, 194, "action:mode");
+				page.present("""
+						{"page":"journal","title":"回顾","subtitle":"日落前的彩排",
+						 "actions":[{"name":"history_1","label":"回放 01","detail":"发令练习 · 第 3 句"},
+						            {"name":"return","label":"返回"}],
+						 "journal":{"history":[{"id":"a","speaker":"训练员","text":"离日落还有十分钟。先排哪一段？"}],
+						            "achievements":["ready"]},
+						 "strings":{"uiHistory":"对话记录","uiAchievements":"成就","uiAchievement_ready":"准备就绪"}}
+						""");
+				draw(page, "journal", 1);
+				click(page, 184, 194, "action:history_1");
 			}
 		}
 		System.out.println("PASS Vue + DOM + Taffy + OpenGL");
