@@ -7,6 +7,7 @@ import dev.engine_room.flywheel.api.skin.SkinDatabase;
 import dev.engine_room.flywheel.api.skin.SkinChoices;
 
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -27,7 +28,15 @@ class Manage {
 
     public static void main(String[] args) throws Exception {
         if (args.length == 2 && args[0].equals("catalog")) {
-            var published = PackIndex.published(Path.of(args[1]), "server_compiled");
+            var game = Path.of(args[1]);
+            if (!Files.isDirectory(game)) throw new IllegalArgumentException("Expected an existing server directory");
+            PackIndex.Published published;
+            try {
+                published = PackIndex.published(game, "server_compiled");
+            } catch (NoSuchFileException missing) {
+                System.err.println("No server pack index yet. Start the server with local packs to build it. Use show for direct grants.");
+                return;
+            }
             published.handles().keySet().stream().sorted().forEach(id ->
                     System.out.println(id + " " + published.handles().get(id).digest()));
             return;

@@ -2,7 +2,10 @@ package dev.engine_room.flywheel.api.database;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -155,14 +158,8 @@ public final class PackIndex {
 
 	/** Read metadata only. Never creates a missing catalog or compiles source files. */
 	public static Published published(Path game, String scope) throws IOException {
-		var file = new PackIndex(game, scope, "unpublished").file;
-		if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) throw new IOException("Missing pack index");
-		try (var db = LocalAssetDatabase.connect(file); var sql = db.createStatement()) {
-			sql.execute("PRAGMA query_only=ON");
-			sql.execute("PRAGMA trusted_schema=OFF");
-			try (var version = sql.executeQuery("PRAGMA user_version")) {
-				if (!version.next() || version.getInt(1) != 1) throw new IOException("Unknown pack index format");
-			}
+		var index = new PackIndex(game, scope, "unpublished");
+		try (var db = index.open(true); var sql = db.createStatement()) {
 			var handles = new LinkedHashMap<String, Handle>();
 			String generation = null;
 			try (var result = sql.executeQuery("SELECT id,format,digest,generation FROM product ORDER BY id")) {
@@ -235,7 +232,7 @@ public final class PackIndex {
 	}
 
 	private Snapshot refresh(Scan scan, boolean publish, Staging<?> staging) throws SQLException, IOException {
-		try (var db = open()) {
+		try (var db = open(false)) {
 			db.setAutoCommit(false);
 			try {
 				var handles = new LinkedHashMap<String, Handle>();
@@ -372,7 +369,7 @@ public final class PackIndex {
 
 	/** A stale handle cannot accidentally load a new version or a different output format. */
 	public byte[] read(Handle handle) throws IOException {
-		try (var db = open();
+		try (var db = open(true);
 				var query = db.prepareStatement("""
 						SELECT id,generation,source,parser,format,digest,length(body),body FROM product
 						WHERE id=? AND generation=? AND format=? AND digest=?
@@ -410,7 +407,7 @@ public final class PackIndex {
 				SELECT id,generation,source,parser,format,digest,length(body),body FROM product
 				WHERE generation=? AND length(body) BETWEEN 1 AND ? AND id IN (
 				""" + String.join(",", java.util.Collections.nCopies(expected.size(), "?")) + ")";
-		try (var db = open(); var query = db.prepareStatement(sql)) {
+		try (var db = open(true); var query = db.prepareStatement(sql)) {
 			query.setString(1, generation);
 			query.setInt(2, maxBytesEach);
 			int i = 3;
@@ -424,19 +421,28 @@ public final class PackIndex {
 				}
 			}
 			return Map.copyOf(result);
+		} catch (NoSuchFileException missing) {
+			return Map.of();
 		} catch (SQLException failure) {
 			throw new IOException("Cannot read compiled pack group", failure);
 		}
 	}
 
-	private Connection open() throws SQLException, IOException {
-		if (Files.isSymbolicLink(file)) throw new IOException("Refusing a redirected pack index");
-		var db = LocalAssetDatabase.connect(file);
+	private Connection open(boolean readOnly) throws SQLException, IOException {
+		if (readOnly) {
+			if (!Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile())
+				throw new IOException("Expected a regular pack index");
+		} else if (Files.isSymbolicLink(file)) {
+			throw new IOException("Refusing a redirected pack index");
+		}
+		var db = LocalAssetDatabase.connect(file, readOnly);
 		try (var sql = db.createStatement()) {
+			if (readOnly) sql.execute("PRAGMA query_only=ON");
 			sql.execute("PRAGMA trusted_schema=OFF");
 			try (var version = sql.executeQuery("PRAGMA user_version")) {
 				if (!version.next() || version.getInt(1) > 1) throw new IOException("Unknown pack index format");
 				if (version.getInt(1) == 1) return db;
+				if (readOnly) throw new IOException("Unknown pack index format");
 			}
 			sql.execute("""
 					CREATE TABLE IF NOT EXISTS product (

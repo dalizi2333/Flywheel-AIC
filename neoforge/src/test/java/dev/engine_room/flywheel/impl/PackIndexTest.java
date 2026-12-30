@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.sql.Driver;
 import java.util.ArrayList;
@@ -40,6 +41,28 @@ class PackIndexTest {
 			calls.incrementAndGet();
 			return new byte[] { (byte) data, (byte) dependency };
 		});
+	}
+
+	@Test
+	void catalogAndStaleHandlesNeverInitializeOrRepairAnIndex() throws Exception {
+		var path = index().file();
+		assertThrows(NoSuchFileException.class, () -> PackIndex.published(game, "demo"));
+		assertTrue(Files.notExists(path.getParent()));
+		var handle = index().synchronize(List.of(source("a", 1, 2))).handles().get("a");
+		var published = PackIndex.published(game, "demo");
+		assertEquals(handle, published.handles().get("a"));
+		assertArrayEquals(new byte[] {1, 2}, published.index().readBatch(List.of(handle), 16).get("a"));
+		Files.delete(path);
+		assertTrue(published.index().readBatch(List.of(handle), 16).isEmpty());
+		assertThrows(NoSuchFileException.class, () -> published.index().read(handle));
+		assertTrue(Files.notExists(path));
+		Files.createFile(path);
+		assertThrows(IOException.class, () -> PackIndex.published(game, "demo"));
+		assertThrows(IOException.class, () -> published.index().readBatch(List.of(handle), 16));
+		assertEquals(0, Files.size(path));
+		Files.delete(path);
+		Files.createDirectory(path);
+		assertThrowsExactly(IOException.class, () -> PackIndex.published(game, "demo"));
 	}
 
 	@Test

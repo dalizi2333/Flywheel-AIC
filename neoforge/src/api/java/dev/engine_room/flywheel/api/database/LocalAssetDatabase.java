@@ -21,7 +21,7 @@ public final class LocalAssetDatabase {
 
 	/** Blocking. Open on a worker or during setup. The caller owns the connection. */
 	public static Connection open(Path file) throws IOException, SQLException {
-		var db = connect(file);
+		var db = connect(file, false);
 		try {
 			ensureSchema(db);
 			// A damaged v1 library must not report success or be silently recreated.
@@ -37,9 +37,9 @@ public final class LocalAssetDatabase {
 		}
 	}
 
-	static Connection connect(Path file) throws IOException, SQLException {
+	static Connection connect(Path file, boolean readOnly) throws IOException, SQLException {
 		var absolute = file.toAbsolutePath().normalize();
-		Files.createDirectories(absolute.getParent());
+		if (!readOnly) Files.createDirectories(absolute.getParent());
 		var options = new Properties();
 		options.setProperty("foreign_keys", "true");
 		options.setProperty("busy_timeout", "3000");
@@ -49,7 +49,9 @@ public final class LocalAssetDatabase {
 		} catch (ReflectiveOperationException failure) {
 			throw new SQLException("Missing bundled SQLite driver", failure);
 		}
-		return driver.connect("jdbc:sqlite:" + absolute.toUri().toASCIIString(), options);
+		// The index may disappear between a file check and opening SQLite. Readers must never recreate it.
+		var uri = absolute.toUri().toASCIIString() + (readOnly ? "?mode=ro" : "");
+		return driver.connect("jdbc:sqlite:" + uri, options);
 	}
 
 	private static void ensureSchema(Connection db) throws IOException, SQLException {

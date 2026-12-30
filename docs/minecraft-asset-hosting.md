@@ -77,8 +77,10 @@ TaCZ 测试输入的清单如下。最后两项可同时省略。这个清单只
 ```powershell
 java -cp $cp $tool catalog $game
 java -cp $cp $tool --local $game show $id
-java -cp $cp $tool --local $game equip-index $id 0 acme:ysm/mare '<sha256>'
+java -cp $cp $tool --local $game equip-index $id 0 $game acme:ysm/mare '<sha256>'
 ```
+
+`catalog` 只列出本机服务器已发布的编译产物。第一次扫描前目录为空，命令会提示启动服务器，不创建数据库。索引损坏或格式不匹配仍会报错。直接用 `equip` 导入的授权请按目标用 `show` 查询。示例中第一个 `$game` 是本地业务库所属的实例，第二个是编译产物来源。
 
 目录 ID 和摘要必须同时匹配。使用 PostgreSQL 的服主应配置相应的管理端环境，省略 `--local $game`，保留指向所选数据包索引的目录参数。物品还需[配置目标适配器](flywheel-aic-postgres.md)。`equip-index` 与 `equip` 一样会导入归档并创建明确的授权和绑定，不能由资源扫描代为调用。删除数据包不会吊销已购权限。要撤权请用 `revoke`。
 
