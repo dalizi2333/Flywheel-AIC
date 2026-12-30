@@ -12,19 +12,21 @@ $sample = 'D:\Flywheel-AIC-Stage-V9'
 $desktop = @('-p', 'standalone', '--max-workers=2', "-PysmModelDir=$models/YesSteveModel/model",
     "-PcolorwheelDesktopDir=$models/Colorwheel/desktop")
 $env:AIC_STAGE_GL_TEST = '1'
-.\gradlew.bat @desktop :stage:test :stage:installDist
+.\gradlew.bat @desktop :stage:test :stage:installDist :stage:distZip
 $lib = 'standalone/stage/build/install/stage/lib/*'
 $main = 'dev.engine_room.flywheel.stage.Stage'
 & "$env:JAVA_HOME/bin/java.exe" --enable-native-access=ALL-UNNAMED '-Daic.ui=flywheel' -cp $lib $main "$sample/game.json"
 ~~~
 
-两个后端共用安装包。编译时需要 JCEF API JAR，有本地副本时可传 `-PjcefJar=<绝对路径>`，Gradle 会校验摘要。首次构建还需解析 [WebUI 前端依赖](../webui/webui-runtime.gradle)。缺少 Colorwheel 模块时 Stage 采用基础角色材质。下文完整的 V9 着色器联调需要 Colorwheel。
+两个后端共用安装包。在本目录的 `build/distributions/stage.zip` 中解压 `stage` 目录。Windows 上可以把可信项目的 `game.json` 拖到 `stage/bin/stage-flywheel.cmd`，也可以在 `bin` 目录运行 `.\stage-flywheel.cmd "D:\项目\game.json" frame.png` 导出截图。`stage.bat` 保持原有默认行为。安装包不包含项目模型或剧情。
+
+编译时需要 JCEF API JAR，有本地副本时可传 `-PjcefJar=<绝对路径>`，Gradle 会校验摘要。首次构建还需解析 [WebUI 前端依赖](../webui/webui-runtime.gradle)。缺少 Colorwheel 模块时 Stage 采用基础角色材质。下文完整的 V9 着色器联调需要 Colorwheel。
 
 ## 页面、输入与回退
 
 - 打开 `game.json` 或剧情 JS 时，Flywheel 优先读取同目录下的 `flywheel.html`。缺省使用[内置 Vue 页面](../webui/src/web/resources/dev/flywheelui/web/stage.html)。CEF 继续使用原有 `ui.html`。单独打开模型或场景文件时，Flywheel 使用内置页面。
 - 自定义页面使用内联 HTML、CSS 和 JS。限制与 [WebUI](../webui/README.md) 一致。实现 `window.aicRender(state)` 接收完整展示状态，可用 `window.aicLight(light)` 接收增量灯光。按钮调用 `window.aicSend("action:start")`、`window.aicSend("next")` 或 `window.aicSend("choice:0")`。剧情选项以 0 开始。Stage 仅执行当前页面允许的动作。
-- 后台线程创建 JS 与 Wasm，再使用首份剧情和灯光 JSON 计算初始布局。GLFW 线程接管页面，绘制前同步最新状态，丢弃来自过期剧情的动作。GL 调用始终在 GLFW 线程执行。
+- 后台线程创建 JS 与 Wasm，再使用首份剧情和灯光 JSON 计算初始布局，并栅格化可见的文字和 SVG。GLFW 线程接管页面，绘制前同步最新状态，丢弃来自过期剧情的动作。GL 调用始终在 GLFW 线程执行。
 - 窗口输入按 16∶9 画面映射，黑边不接收点击。Flywheel 始终使用 960 × 540 逻辑像素，独立的 UI 画布从 960 × 540 缩放至 3840 × 2160。键盘沿用 Stage 的剧情和调试快捷键。
 - 页面发生变化或画布缩放时，Flywheel 向透明 RGBA8 帧缓冲绘制，静止时复用同一纹理。合成沿用 [UI 滤镜](../SHADERS.md)，保留预乘透明度与左上角 UV。着色器作者使用 `sampleUi()` 采样相邻像素。原生加载和回退界面直接合成。
 - 自定义页面初始化、事件或绘制失败时，Stage 报告诊断并切回原生界面。按 R 重试当前文档，编辑文件后按 F5 重新读取。调试状态的 `view` 区分 `loading`、`cef`、`flywheel` 和 `native`。`windowStatus.uiWidth` 与 `uiHeight` 记录 UI 画布的物理像素尺寸。
@@ -95,6 +97,6 @@ Windows、GraalVM Community JDK 25、GeForce RTX 3060 Laptop GPU。每次启动�
 
 两条路径静止时都复用缓存。30 Hz 测试只改变 56 × 56 的色块，CEF 每次更新上传 12,544 字节，Flywheel 每次重绘用 1 次绘制调用和 468 字节。这里的传输差异随界面内容和脏区大小变化。Flywheel 的宿主重绘用时包含页面更新和布局，CEF 只记录宿主收到图像后的处理，因此该列不能用于比较两个引擎的全部 CPU 成本。
 
-启动时用 `-Daic.timings=true` 记录进程开始到第一帧原生画面、目标剧情首帧的间隔。这次静态 V9 测试使用已有的 CEF 缓存，CEF 为 1.029 秒和 3.639 秒，Flywheel 为 1.061 秒和 7.281 秒。Flywheel 的首次布局由后台线程完成，指针测试中首次提交可见内容的 GLFW 轮询耗时约 79 毫秒。这些启动观测没有计入上表。
+启动时用 `-Daic.timings=true` 记录进程开始到第一帧原生画面、目标剧情首帧的间隔。这次静态 V9 测试使用已有的 CEF 缓存，CEF 为 1.029 秒和 3.639 秒，Flywheel 为 1.061 秒和 7.281 秒。这些启动观测没有计入上表。单独测量标题页首次提交可见内容的 GLFW 轮询时，同步布局耗时约 1,904 毫秒，后台布局后为 78.6 毫秒，再把文字与 SVG 栅格化移到后台后为 21.7 毫秒。这三个数字都只计窗口线程的本次轮询时间。前后两次后台版本的固定剧情截图逐像素一致，共检查 960 × 540 个像素。
 
 本机开启图形测试后，Stage 通过 77 项测试。另有 1 项存档目录重定向测试因 Windows 缺少创建符号链接的权限跳过。两个后端均通过 6 点像素比对、窗口与指针测试、V9 联调和重启读档。Flywheel 还通过故障回退和编辑后重载。
