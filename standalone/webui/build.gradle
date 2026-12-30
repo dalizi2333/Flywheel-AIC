@@ -1,0 +1,68 @@
+plugins { id 'java-library' }
+group = 'dev.flywheelui'
+version = '0.1.0-SNAPSHOT'
+repositories { mavenCentral() }
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+sourceSets {
+    probe {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+dependencies {
+    def graal = '25.3.4.1'
+    probeImplementation "org.graalvm.polyglot:polyglot:$graal"
+    probeRuntimeOnly "org.graalvm.polyglot:js-community:$graal"
+    probeRuntimeOnly "org.graalvm.polyglot:wasm-community:$graal"
+    for (module in ['lwjgl','lwjgl-glfw','lwjgl-opengl']) {
+        probeImplementation "org.lwjgl:$module:3.3.6"
+        probeRuntimeOnly "org.lwjgl:$module:3.3.6:natives-windows"
+    }
+}
+['polyglotProbe':'PolyglotProbe','glProbe':'GlProbe'].each { taskName, entry ->
+    tasks.register(taskName, JavaExec) {
+        dependsOn probeClasses
+        classpath = sourceSets.probe.runtimeClasspath
+        mainClass = entry
+        jvmArgs '--enable-native-access=ALL-UNNAMED'
+        timeout = Duration.ofSeconds(45)
+    }
+}
+interface ProbeServices {
+    @javax.inject.Inject org.gradle.api.file.ArchiveOperations getArchives()
+    @javax.inject.Inject org.gradle.api.file.FileSystemOperations getFiles()
+}
+def probeServices = objects.newInstance(ProbeServices)
+tasks.register('vueProbe', JavaExec) {
+    dependsOn probeClasses
+    classpath = sourceSets.probe.runtimeClasspath
+    mainClass = 'Probe'
+    def dir = layout.buildDirectory.dir('vue-probe').get().asFile
+    workingDir dir
+    doFirst {
+        dir.mkdirs()
+        def packages = [
+            ['linkedom','0.18.15','package/worker.js','8497b257d8d2960b38639345452c1f91ae191b236d075441941e900a93ca3c3a'],
+            ['vue','3.5.48','package/dist/vue.runtime.global.prod.js','2c712a9044916d182c210200db6d548ba487c602f6ebb186ef8bc2111aaf85a0']
+        ]
+        packages.each { name, ver, path, hash ->
+            def archive = new File(dir, "$name-${ver}.tgz")
+            if (!archive.exists()) {
+                new URI("https://registry.npmjs.org/$name/-/$name-${ver}.tgz").toURL().withInputStream { input ->
+                    archive.bytes = input.bytes
+                }
+            }
+            assert java.security.MessageDigest.getInstance('SHA-256').digest(archive.bytes).encodeHex().toString() == hash
+            probeServices.files.copy {
+                from probeServices.archives.tarTree(probeServices.archives.gzip(archive))
+                include path
+                into dir
+            }
+        }
+    }
+}
+
+
+
+check.dependsOn vueProbe, polyglotProbe

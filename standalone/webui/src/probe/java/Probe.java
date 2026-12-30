@@ -1,0 +1,32 @@
+import java.nio.file.*;
+import org.graalvm.polyglot.*;
+class Probe {
+ public static void main(String[] args) throws Exception {
+  try(var c = Context.newBuilder("js").allowHostAccess(HostAccess.NONE).allowHostClassLookup(x->false).build()) {
+    c.getBindings("js").putMember("atob",(org.graalvm.polyglot.proxy.ProxyExecutable) a->new String(java.util.Base64.getDecoder().decode(a[0].asString()),java.nio.charset.StandardCharsets.ISO_8859_1));
+    c.eval(Source.newBuilder("js", Files.readString(Path.of("package/worker.js")) + """
+      const env = parseHTML('<html><head></head><body><div id="app"></div></body></html>');
+      Object.assign(globalThis,{window:env.window, document:env.document, Node, Element, SVGElement, HTMLElement, Event:env.window.Event, MutationObserver:env.window.MutationObserver});
+    ""","dom.mjs").mimeType("application/javascript+module").build());
+    c.eval("js",Files.readString(Path.of("package/dist/vue.runtime.global.prod.js")));
+    c.eval("js","""
+      const { h,ref,createApp }=Vue, items=ref([1,2,3]);
+      const app=createApp({render(){return h('section',{},[
+        h('button',{onClick:()=>items.value=[3,1,4]},'test'),
+        ...items.value.map(n=>h('p',{key:n,style:{color:'red'}},String(n)))
+      ])}});
+      app.mount('#app');
+      const old=document.querySelector('p');
+      console.log(document.body.innerHTML);
+      document.querySelector('button').click();
+    """);
+    c.eval("js","""
+      const nodes=[...document.querySelectorAll('p')];
+      console.log(document.body.innerHTML);
+      if (old!==nodes[1] || nodes.map(x=>x.textContent).join()!=='3,1,4') throw Error('diff');
+      app.unmount(); if (document.querySelector('p')) throw Error('unmount');
+      console.log('PASS');
+    """);
+  }
+ }
+}
