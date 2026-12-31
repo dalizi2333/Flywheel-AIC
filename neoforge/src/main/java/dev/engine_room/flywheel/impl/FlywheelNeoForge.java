@@ -7,6 +7,7 @@ import dev.engine_room.flywheel.api.Flywheel;
 import dev.engine_room.flywheel.api.database.LocalAssetDatabase;
 import dev.engine_room.flywheel.api.event.EndClientResourceReloadEvent;
 import dev.engine_room.flywheel.api.event.ReloadLevelRendererEvent;
+import dev.engine_room.flywheel.api.gui.BundledPanel;
 import dev.engine_room.flywheel.backend.compile.FlwBackendResourceReloader;
 import dev.engine_room.flywheel.backend.engine.uniform.Uniforms;
 import dev.engine_room.flywheel.backend.item.GpuItemRenderer;
@@ -61,6 +62,7 @@ public final class FlywheelNeoForge {
 			}
 		});
 		dev.engine_room.flywheel.api.skin.ClientSkins.install(modEventBus);
+		BundledPanel.install(gameEventBus);
 		registerImplEventListeners(gameEventBus, modEventBus);
 		registerLibEventListeners(gameEventBus, modEventBus);
 		registerBackendEventListeners(gameEventBus, modEventBus);
