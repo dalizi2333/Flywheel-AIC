@@ -36,6 +36,7 @@ public final class ComponentProbe {
 		BufferedImage first = frame("studio", 0);
 		check("flex".equals(page.evaluate("getComputedStyle(document.querySelector('.studio')).display")), "Tailwind flex");
 		check("false".equals(page.evaluate("document.querySelector('#repeat').getAttribute('aria-checked')")), "switch");
+		checkClosed();
 		menu(1);
 		width = 740;
 		height = 510;
@@ -44,6 +45,8 @@ public final class ComponentProbe {
 		click("duration-400");
 		frame("selected", 3);
 		action("duration:400");
+		checkClosed();
+		focus("duration");
 		width = 960;
 		height = 540;
 		frame("restored", 4);
@@ -78,6 +81,85 @@ public final class ComponentProbe {
 		frame("narrow", 720);
 		check("none".equals(page.evaluate("getComputedStyle(document.querySelector('.plot')).display")), "media query");
 		menu(721);
+		keyboard();
+		consecutiveClicks();
+	}
+
+	private void consecutiveClicks() {
+		width = 960;
+		page.advance(800);
+		page.prepare(width,height,1);
+		// Stage can receive an action and click again before another paint.
+		// Rect queries would flush pending updates and hide a stale hit list.
+		for (int[] point : new int[][]{{650,245},{730,300},{830,305}}) {
+			page.move(point[0],point[1]);
+			page.mouse(point[0],point[1],true);
+			page.mouse(point[0],point[1],false);
+		}
+		action("duration:400");
+		action("repeat:true");
+		check(page.pollAction() == null, "unexpected action between frames");
+	}
+
+	private void checkClosed() {
+		check("true".equals(page.evaluate("""
+				(() => {
+				    const menu = document.querySelector('#options')
+				    const option = document.querySelector('#duration-400')
+				    option.focus()
+				    const r = option.getBoundingClientRect()
+				    const hit = document.elementFromPoint(r.x + 4,r.y + 4)
+				    return document.activeElement !== option && !menu.contains(hit) &&
+				        menu.hasAttribute('inert') && menu.getAttribute('aria-hidden') === 'true' &&
+				        getComputedStyle(option).visibility === 'hidden' &&
+				        document.querySelector('#duration').getAttribute('aria-expanded') === 'false'
+				})()""")), "closed menu intercepted input or remained visible");
+	}
+
+	private void focus(String id) {
+		check(id.equals(page.evaluate("document.activeElement.id")), "focus expected " + id
+				+ ", received " + page.evaluate("document.activeElement.id"));
+	}
+
+	private void press(String key, String expected) {
+		check(page.handleKey(key,false,false), "unhandled " + key);
+		page.prepare(width,height,1);
+		focus(expected);
+	}
+
+	private void keyboard() {
+		press("ArrowDown","duration-400");
+		press("ArrowDown","duration-800");
+		press("End","duration-1200");
+		press("Home","duration-400");
+		press("ArrowUp","duration-1200");
+		press("Enter","duration");
+		checkClosed();
+		action("duration:1200");
+		check("1200 ms".equals(page.evaluate("document.querySelector('.labels .value[aria-hidden=false]').textContent")),
+				"selected label");
+		press("ArrowUp","duration-1200");
+		press("Escape","duration");
+		checkClosed();
+		check(!page.handleKey("Escape",false,false), "closed menu consumed Escape");
+		press("ArrowDown","duration-400");
+		press("Tab","repeat");
+		checkClosed();
+		press("Tab","play");
+		press("Tab","duration");
+		press("ArrowDown","duration-400");
+		check(page.handleKey("Tab",true,false), "unhandled Shift+Tab");
+		page.prepare(width,height,1);
+		focus("play");
+		checkClosed();
+		press("Tab","duration");
+		press("Enter","duration");
+		aligned();
+		page.mouse(2,2,true);
+		page.mouse(2,2,false);
+		page.prepare(width,height,1);
+		checkClosed();
+		check(page.pollAction() == null, "unexpected action after dismissal");
 	}
 
 	private void menu(double time) throws Exception {
@@ -87,6 +169,13 @@ public final class ComponentProbe {
 	}
 
 	private void aligned() {
+		check("true".equals(page.evaluate("""
+				(() => {
+				    const menu = document.querySelector('#options')
+				    return !menu.hasAttribute('inert') && menu.getAttribute('aria-hidden') === 'false' &&
+				        getComputedStyle(menu).visibility !== 'hidden' &&
+				        document.querySelector('#duration').getAttribute('aria-expanded') === 'true'
+				})()""")), "menu not open");
 		var anchor = rect("duration");
 		var menu = rect("options");
 		check(near(anchor[0]+anchor[2],menu[0]+menu[2]) && near(anchor[1]+anchor[3]+8,menu[1]),

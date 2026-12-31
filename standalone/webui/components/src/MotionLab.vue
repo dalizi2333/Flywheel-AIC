@@ -21,30 +21,58 @@ const marker = computed(() => ({
 let frame = 0, origin = 0, positionVersion = 0
 let observer: ResizeObserver | undefined
 
+// The menu stays measurable while closed. Only viewport or control size
+// changes need Floating UI. A click only changes visibility and focus.
 async function positionMenu() {
     const version = ++positionVersion
-    if (!open.value || !anchor.value || !popup.value) return
+    if (!anchor.value || !popup.value) return
     const point = await computePosition(anchor.value, popup.value, {
         placement: 'bottom-end', strategy: 'fixed',
         middleware: [offset(8), flip(), shift({ padding: 12 })]
     })
-    if (!open.value || version !== positionVersion) return
+    if (version !== positionVersion) return
     left.value = Math.round(point.x)
     top.value = Math.round(point.y)
 }
 
-async function toggleMenu() {
+function toggleMenu() {
     open.value = !open.value
-    await nextTick()
-    if (open.value) await positionMenu()
+}
+
+function closeMenu() {
+    open.value = false
+    if (document.activeElement !== anchor.value) anchor.value?.focus({ preventScroll: true })
+}
+
+function menuKeys(event: KeyboardEvent) {
+    const { key } = event
+    if (open.value && (key === 'Escape' || key === 'Tab')) {
+        if (key === 'Escape') event.preventDefault()
+        // Tab's default action runs before Vue patches the closed menu.
+        // Exclude its buttons now, including reverse traversal from the trigger.
+        else popup.value!.inert = true
+        closeMenu()
+        return
+    }
+    if (key !== 'ArrowDown' && key !== 'ArrowUp' && !(open.value && (key === 'Home' || key === 'End'))) return
+    event.preventDefault()
+    const buttons = Array.from(popup.value!.querySelectorAll('button'))
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    const next = key === 'Home' ? 0 : key === 'End' ? buttons.length - 1
+        : current < 0 ? (key === 'ArrowDown' ? 0 : buttons.length - 1)
+        : (current + (key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+    open.value = true
+    void nextTick(() => {
+        if (open.value) buttons[next]?.focus({ preventScroll: true })
+    })
 }
 
 function select(value: Duration) {
     duration.value = value
-    open.value = false
-    anchor.value?.focus()
+    closeMenu()
     send('duration:' + value)
 }
+
 function setRepeat(value: boolean) {
     repeat.value = value
     send('repeat:' + value)
@@ -71,6 +99,7 @@ function togglePlayback() {
 onMounted(() => {
     observer = new ResizeObserver(() => { void positionMenu() })
     observer.observe(anchor.value!)
+    observer.observe(popup.value!)
     window.addEventListener('resize', positionMenu)
 })
 onUnmounted(() => {
@@ -81,9 +110,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <main class="studio flex items-center justify-center">
+    <main class="studio flex items-center justify-center" @mousedown="open = false">
         <section class="shell flex">
-            <section class="plot relative">
+            <section class="plot relative" v-memo="[duration, progress]">
                 <div class="plot-top flex items-center justify-between">
                     <span class="kicker">MOTION LAB</span>
                     <span class="signal flex items-center gap-2"><i class="led"></i> LIVE PREVIEW</span>
@@ -99,7 +128,10 @@ onUnmounted(() => {
                     <div id="marker" class="marker absolute" :style="marker"></div>
                 </div>
                 <div class="plot-bottom flex items-center justify-between">
-                    <span>Ease in-out</span><span class="time">{{ duration }} ms</span>
+                    <span>Ease in-out</span>
+                    <span class="time relative" v-memo="[duration]">
+                        <span v-for="value in presets" :key="value" class="value" :aria-hidden="duration !== value">{{ value }} ms</span>
+                    </span>
                 </div>
             </section>
             <aside class="settings">
@@ -107,30 +139,34 @@ onUnmounted(() => {
                 <h1>Curve editor</h1>
                 <div class="label">DURATION</div>
                 <button id="duration" ref="anchor" class="select flex items-center justify-between w-full"
-                    :aria-expanded="open" @click="toggleMenu">
-                    <span>{{ duration }} ms</span>
+                    :aria-expanded="open" aria-controls="options" @mousedown.stop @keydown="menuKeys" @click="toggleMenu">
+                    <span class="labels relative" v-memo="[duration]">
+                        <span v-for="value in presets" :key="value" class="value" :aria-hidden="duration !== value">{{ value }} ms</span>
+                    </span>
                     <svg width="14" height="10" viewBox="0 0 14 10">
                         <path stroke="#244449" stroke-width="2" fill="none" d="M1 2L7 8L13 2"/>
                     </svg>
                 </button>
                 <div class="row flex items-center justify-between">
                     <span>Loop playback</span>
-                    <Switch id="repeat" :model-value="repeat" aria-label="Loop playback" class="toggle relative"
+                    <Switch id="repeat" v-memo="[repeat]" :model-value="repeat" aria-label="Loop playback" class="toggle relative"
                         :class="{ active: repeat }" @update:model-value="setRepeat">
                         <span id="knob" class="knob absolute"></span>
                     </Switch>
                 </div>
-                <button id="play" class="play flex items-center justify-center w-full" @click="togglePlayback">
+                <button id="play" v-memo="[playing]" class="play flex items-center justify-center w-full" @click="togglePlayback">
                     {{ playing ? 'Stop playback' : 'Play motion' }}
                 </button>
             </aside>
         </section>
-        <div v-if="open" ref="popup" id="options" class="menu fixed"
+        <div ref="popup" id="options" class="menu fixed" :class="{ closed: !open }"
+            @mousedown.stop.prevent @keydown="menuKeys" :aria-hidden="!open" :inert="open ? undefined : true"
             :style="{ left: left + 'px', top: top + 'px' }">
-            <button v-for="value in presets" :key="value" :id="'duration-' + value"
+            <button v-for="value in presets" :key="value" v-memo="[duration === value]"
+                :id="'duration-' + value" :aria-pressed="duration === value"
                 class="option flex items-center justify-between w-full"
                 :class="{ chosen: duration === value }" @click="select(value)">
-                <span>{{ value }} ms</span><span v-if="duration === value">✓</span>
+                <span>{{ value }} ms</span><span class="tick" aria-hidden="true">✓</span>
             </button>
         </div>
     </main>

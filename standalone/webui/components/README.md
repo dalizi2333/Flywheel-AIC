@@ -13,6 +13,12 @@
 
 解压桌面包后也可双击 `MotionLab.cmd`。已编译的 [MotionLab.html](../src/desktop/MotionLab.html) 和[依赖许可](../src/desktop/MotionLab-NOTICES.txt) 一起随包提供。普通运行和 Gradle 测试不需要安装 Node。
 
+## 菜单与交互成本
+
+- 时长按钮支持鼠标和键盘。上下键打开选项并移动焦点，Home 与 End 跳到首尾，Enter 确认，Esc 收起并把焦点还给按钮。点击外部或按 Tab 也会关闭菜单。
+- 这里有三个固定选项。挂载时在隐藏状态量好浮层，控件大小或窗口变化后用 Floating UI 更新位置。关闭时通过 `visibility`、`pointer-events`、`inert` 和 `aria-hidden` 隔离鼠标与焦点。展开时移除布尔属性 `inert`，不能把它保留为字符串 `false`。
+- 时长文本保留最长标签的空间，边框保持 2 个逻辑像素。切换选项不改变布局尺寸。选项和图表按各自依赖使用 Vue 的 `v-memo`。这套实现会提前执行定位和文字测量，适用于这个小型菜单。大型列表仍需权衡首次挂载与常驻节点数。
+
 ## 开发和导出
 
 使用 Node 24 和 pnpm 11.25.0。首次准备包缓存时需要网络。在 `standalone/webui/components` 运行以下命令。
