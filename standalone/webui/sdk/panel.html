@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+body { margin:0; font-family:"Microsoft YaHei UI",sans-serif; }
+button { display:flex; width:200px; height:64px; justify-content:center; align-items:center;
+         font-size:18px; color:white; background-color:#923c34; border-radius:8px; }
+button.enabled { background-color:#17624b; }
+</style></head><body><div id="app"></div>
+<script>
+const state = Vue.ref({enabled:false});
+window.aicRender = next => { state.value = next; };
+Vue.createApp({
+    setup() {
+        return {state, toggle:() => window.aicSend(state.value.enabled ? 'disable' : 'enable')};
+    },
+    template:'<button :class="{enabled:state.enabled}" @click="toggle">{{state.enabled ? "已启用" : "已关闭"}}</button>'
+}).mount('#app');
+</script></body></html>

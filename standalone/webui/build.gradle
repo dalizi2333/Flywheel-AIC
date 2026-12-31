@@ -142,3 +142,5 @@ tasks.register('desktopZip', Zip) {
         timeout = Duration.ofSeconds(120)
     }
 }
+
+apply from: 'gui-sdk.gradle'
