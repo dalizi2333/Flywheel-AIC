@@ -163,6 +163,11 @@ public final class RuntimeProbe {
 			page.trace().reset();
 			clickLayer(page, "popup");
 			check(page.trace().sample().passes() == 0, "color-only active forced an intermediate update");
+			page.evaluate("sheet.textContent=baseCss+'#popup:active{background:linear-gradient(red,blue);box-shadow:2px 2px black}'");
+			image(page);
+			page.trace().reset();
+			clickLayer(page, "popup");
+			check(page.trace().sample().passes() == 0, "decorations triggered a hit-test layout");
 		}
 	}
 

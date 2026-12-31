@@ -382,10 +382,10 @@
             const score = specificity(tokens);
             const [map,key] = bucket(tokens);
             const groups = group(text,layer,score,order);
-            // A color-only :active or :hover cannot move the next input target.
+            // Painting a background, including shorthand resets, cannot move the next input target.
             // Keep the conservative path for variables, geometry and stacking.
             const affectsHit = groups.some(g => g.props.some(([name]) =>
-                !/^(?:color|background(?:-color)?|border-(?:top|right|bottom|left)-color)$/.test(name)));
+                !/^(?:color|background(?:-(?:color|image|position|size|repeat|origin|clip))?|box-shadow|border-(?:top|right|bottom|left)-color)$/.test(name)));
             indexDependencies(tokens,sheet,affectsHit);
             const only = tokens.length === 1 && tokens[0];
             let test = null;
