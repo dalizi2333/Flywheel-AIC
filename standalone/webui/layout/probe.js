@@ -42,6 +42,44 @@
         }).slice(6, 8);
     }
 
+    // Keep one hand-encoded row here. This also catches a coordinated change
+    // in css-grid.js and Rust that would silently change the Wasm interface.
+    function grid() {
+        const container = row();
+        container[1] = 512 | 1024;
+        container[16] = container[17] = 10;
+        container.grid = [
+            0,0,0,0,0, 0,0,             // item defaults, justify-items, auto-flow
+            1,3,1, 1,0,5,1, 0,0,         // repeat(3,minmax(0,1fr))
+            1,2,1, 1,0,5,1, 0,0,         // repeat(2,minmax(0,1fr))
+            0,0,0                         // auto columns/rows, named areas
+        ];
+        const wide = row(0), tall = row(0);
+        wide[1] = tall[1] = 1024;
+        wide.grid = [0,2,2,0,0,0];       // column span 2
+        tall.grid = [0,1,3,0,1,1,1,-1];  // last column, row 1 / -1
+        const rows = [container,wide,tall,row(0)];
+        const retained = layoutTree(rows,320,210);
+        box(retained,1,0,0,210,100);
+        box(retained,2,220,0,100,210);
+        box(retained,3,0,110,100,100);
+        box(layoutTree(rows,620,110),2,420,0,200,110);
+        const broken = row();
+        broken[1] = 512 | 1024;
+        rejects(() => layoutTree([broken],320,210),/Missing grid/);
+        broken.grid = container.grid.slice(0,-1);
+        rejects(() => layoutTree([broken],320,210),/Invalid/);
+        broken.grid = [...container.grid,0];
+        rejects(() => layoutTree([broken],320,210),/Invalid/);
+        broken.grid = [NaN];
+        rejects(() => layoutTree([broken],320,210),/Invalid/);
+        handle.release();
+        const used = retained.gridTracks.get(0);
+        if (used.columns.join() !== '100,100,100' || used.rows.join() !== '100,100')
+            throw new Error('Lost used tracks after releasing layout memory');
+        box(layoutTree(rows,320,210),3,0,110,100,100);
+    }
+
     function check() {
         const root = row();
         root[4] = 3; // align-items:center
@@ -118,6 +156,7 @@
         box(placed, 4, 280, 85, 30, 10);
         body[9] = 120;
         box(layoutTree([body], 320, 100), 0, 5, 3, 140, 94);
+        grid();
 
         rejects(() => layoutTree([root, row(1)], 10, 10), /Invalid/);
         rejects(() => layoutTree([root], NaN, 10), /Invalid/);
@@ -143,7 +182,7 @@
         handle.release();
         box(layoutTree(rows, 320, 120), 3, 145, 50, 165, 20);
         box(retained, 4, 161.5, 53, 144.5, 12);
-        return 'flex, block, %, wrap, absolute, fixed, static, resize, error recovery, ownership, growth ' +
+        return 'flex, block, grid, %, wrap, absolute, fixed, static, resize, error recovery, ownership, growth ' +
             before + ' → ' + after + ' B';
     }
 

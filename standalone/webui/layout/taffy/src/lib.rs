@@ -1,9 +1,11 @@
-//! The caller borrows only the two contiguous frame buffers. Rust owns the tree,
+//! The caller borrows only contiguous frame buffers. Rust owns the tree,
 //! the allocation sizes and every pointer. See ../../README.md for the row format.
 use std::cell::RefCell;
 use std::ptr::null_mut;
 
 use taffy::prelude::*;
+
+mod grid;
 
 type Row = [f32; 32];
 type BoxRect = [f32; 4];
@@ -18,11 +20,15 @@ const WRAP: u32 = 32;
 const WRAP_REVERSE: u32 = 64;
 const STATIC: u32 = 128;
 const FIXED: u32 = 256;
+const GRID: u32 = 512;
+const GRID_STYLE: u32 = 1024;
 
 #[derive(Default)]
 struct Frame {
     rows: Vec<Row>,
     boxes: Vec<BoxRect>,
+    grid: Vec<f32>,
+    tracks: Vec<f32>,
 }
 
 thread_local! {
@@ -35,6 +41,8 @@ pub extern "C" fn input(count: usize) -> *mut Row {
         let Ok(mut frame) = cell.try_borrow_mut() else {
             return null_mut();
         };
+        frame.grid.clear();
+        frame.tracks.clear();
         if !(1..=MAX_NODES).contains(&count) {
             frame.rows.clear();
             return null_mut();
@@ -45,12 +53,45 @@ pub extern "C" fn input(count: usize) -> *mut Row {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn grid_input(words: usize) -> *mut f32 {
+    FRAME.with(|cell| {
+        let Ok(mut frame) = cell.try_borrow_mut() else {
+            return null_mut();
+        };
+        if frame.rows.is_empty() || !(1..=grid::MAX_WORDS).contains(&words) {
+            return null_mut();
+        }
+        frame.grid.resize(words, 0.0);
+        frame.grid.as_mut_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn grid_output() -> *const f32 {
+    FRAME.with(|cell| {
+        let Ok(frame) = cell.try_borrow() else {
+            return std::ptr::null();
+        };
+        if frame.tracks.is_empty() {
+            std::ptr::null()
+        } else {
+            frame.tracks.as_ptr()
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn layout(width: f32, height: f32) -> *mut BoxRect {
     FRAME.with(|cell| {
         let Ok(mut frame) = cell.try_borrow_mut() else {
             return null_mut();
         };
-        let Frame { rows, boxes } = &mut *frame;
+        let Frame {
+            rows,
+            boxes,
+            grid,
+            tracks,
+        } = &mut *frame;
         if rows.is_empty()
             || !width.is_finite()
             || !height.is_finite()
@@ -60,7 +101,8 @@ pub extern "C" fn layout(width: f32, height: f32) -> *mut BoxRect {
             return null_mut();
         }
         boxes.resize(rows.len(), [0.0; 4]);
-        if compute(rows, boxes, width, height).is_some() {
+        tracks.clear();
+        if compute(rows, boxes, grid, tracks, width, height).is_some() {
             boxes.as_mut_ptr()
         } else {
             null_mut()
@@ -77,11 +119,20 @@ pub extern "C" fn release() {
     })
 }
 
-fn compute(rows: &[Row], boxes: &mut [BoxRect], width: f32, height: f32) -> Option<()> {
+fn compute(
+    rows: &[Row],
+    boxes: &mut [BoxRect],
+    grid: &[f32],
+    tracks: &mut Vec<f32>,
+    width: f32,
+    height: f32,
+) -> Option<()> {
     let mut tree = TaffyTree::<usize>::with_capacity(rows.len());
     tree.disable_rounding();
     let mut nodes = Vec::with_capacity(rows.len());
     let mut depths = Vec::with_capacity(rows.len());
+    let mut extra = grid::Reader(grid);
+    let mut containers = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         if row.iter().enumerate().any(|(slot, value)| {
             value.is_infinite() || (value.is_nan() && !matches!(slot, 9..=15 | 22..=29))
@@ -89,6 +140,12 @@ fn compute(rows: &[Row], boxes: &mut [BoxRect], width: f32, height: f32) -> Opti
             return None;
         }
         let mut style = style(row);
+        if row[1] as u32 & GRID_STYLE != 0 {
+            extra.style(&mut style)?;
+        }
+        if style.display == Display::Grid {
+            containers.push(index);
+        }
         let parent = row[0] as usize;
         let depth = if index == 0 {
             if row[0] != -1.0 {
@@ -122,6 +179,24 @@ fn compute(rows: &[Row], boxes: &mut [BoxRect], width: f32, height: f32) -> Opti
         depths.push(depth);
     }
 
+    if !extra.0.is_empty() {
+        return None;
+    }
+    // Taffy optimizes a childless node into an intrinsic leaf. A hidden
+    // child selects the grid algorithm so explicit tracks still size an
+    // empty container. It has no DOM entry, measurement or painted box.
+    for &index in &containers {
+        let node = nodes[index];
+        if tree.child_count(node) == 0 {
+            let empty = tree
+                .new_leaf(Style {
+                    display: Display::None,
+                    ..Style::default()
+                })
+                .ok()?;
+            tree.add_child(node, empty).ok()?;
+        }
+    }
     let viewport = Size {
         width: AvailableSpace::Definite(width),
         height: AvailableSpace::Definite(height),
@@ -139,6 +214,17 @@ fn compute(rows: &[Row], boxes: &mut [BoxRect], width: f32, height: f32) -> Opti
     })
     .ok()?;
 
+    if !containers.is_empty() {
+        tracks.push(0.0);
+        for index in containers {
+            if let taffy::DetailedLayoutInfo::Grid(info) = tree.detailed_layout_info(nodes[index]) {
+                tracks.push(index as f32);
+                grid::write_tracks(tracks, &info.columns)?;
+                grid::write_tracks(tracks, &info.rows)?;
+            }
+        }
+        tracks[0] = tracks.len() as f32;
+    }
     // Each parent precedes its descendants, so no recursive coordinate walk is needed.
     for (index, node) in nodes.into_iter().enumerate() {
         let layout = tree.layout(node).ok()?;
@@ -210,14 +296,6 @@ fn style(row: &Row) -> Style {
         right: optional(i + 2),
         bottom: optional(i + 3),
     };
-    let align = |v: f32| match v as u32 {
-        1 => AlignItems::FLEX_START,
-        2 => AlignItems::FLEX_END,
-        3 => AlignItems::CENTER,
-        4 => AlignItems::STRETCH,
-        5 => AlignItems::BASELINE,
-        _ => AlignItems::NORMAL,
-    };
     let distribute = |v: f32| match v as u32 {
         1 => AlignContent::FLEX_START,
         2 => AlignContent::FLEX_END,
@@ -231,6 +309,8 @@ fn style(row: &Row) -> Style {
     Style {
         display: if flags & HIDDEN != 0 {
             Display::None
+        } else if flags & GRID != 0 {
+            Display::Grid
         } else if flags & BLOCK != 0 {
             Display::Block
         } else {
@@ -264,8 +344,8 @@ fn style(row: &Row) -> Style {
             _ => FlexDirection::Row,
         },
         justify_content: distribute(row[3]),
-        align_items: align(row[4]),
-        align_self: (row[5] != 0.0).then(|| align(row[5])),
+        align_items: align(row[4] as u32),
+        align_self: (row[5] != 0.0).then(|| align(row[5] as u32)),
         flex_grow: row[6],
         flex_shrink: row[7],
         size: Size {
@@ -296,6 +376,17 @@ fn style(row: &Row) -> Style {
         aspect_ratio: (row[30] > 0.0).then_some(row[30]),
         align_content: distribute(row[31]),
         ..Default::default()
+    }
+}
+
+fn align(value: u32) -> AlignItems {
+    match value {
+        1 => AlignItems::FLEX_START,
+        2 => AlignItems::FLEX_END,
+        3 => AlignItems::CENTER,
+        4 => AlignItems::STRETCH,
+        5 => AlignItems::BASELINE,
+        _ => AlignItems::NORMAL,
     }
 }
 

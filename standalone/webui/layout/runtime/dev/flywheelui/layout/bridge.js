@@ -33,6 +33,36 @@
     }
     let api = instantiate();
 
+    // Taffy returns the sizes of all used tracks. A sparse list after the
+    // sizes holds named lines so unnamed grids never encode any strings.
+    function readTracks(ptr) {
+        const data = new Float32Array(api.memory.buffer,ptr);
+        let cursor = 1;
+        function axis() {
+            const count = data[cursor++];
+            const sizes = data.slice(cursor,cursor + count);
+            cursor += count;
+            const groups = data[cursor++];
+            for (let i = 0; i < groups; i++) {
+                const index = data[cursor++], names = data[cursor++];
+                const list = [];
+                for (let j = 0; j < names; j++) {
+                    const length = data[cursor++];
+                    list.push(String.fromCharCode(...data.subarray(cursor,cursor + length)));
+                    cursor += length;
+                }
+                (sizes.lines ??= new Map()).set(index,list);
+            }
+            return sizes;
+        }
+        const tracks = new Map();
+        while (cursor < data[0]) {
+            const index = data[cursor++];
+            tracks.set(index,{columns:axis(),rows:axis()});
+        }
+        return tracks;
+    }
+
     function layoutTree(rows, width, height, measure) {
         if (busy) throw new Error('Reentrant layout');
         const count = rows.length;
@@ -46,15 +76,36 @@
             const input = api.input(count);
             if (!input) throw new Error('Unable to allocate layout input');
             const buffer = new Float32Array(api.memory.buffer, input, count * 32);
+            let extra, words = 0, grid = false;
             for (let i = 0; i < count; i++) {
-                if (rows[i].length !== 32) throw new TypeError('Expected 32 fields in row ' + i);
-                buffer.set(rows[i], i * 32);
+                const row = rows[i];
+                if (row.length !== 32) throw new TypeError('Expected 32 fields in row ' + i);
+                buffer.set(row, i * 32);
+                if (row[1] & 512) grid = true;
+                if (row[1] & 1024) {
+                    if (!row.grid?.length) throw new TypeError('Missing grid style in row ' + i);
+                    words += row.grid.length;
+                    (extra ??= []).push(row.grid);
+                }
+            }
+            if (words) {
+                if (!Number.isSafeInteger(words) || words > 1048576) throw new RangeError('Grid input too large');
+                const address = api.grid_input(words);
+                if (!address) throw new RangeError('Unable to allocate grid input');
+                const data = new Float32Array(api.memory.buffer,address,words);
+                let offset = 0;
+                for (const style of extra) {
+                    data.set(style,offset);
+                    offset += style.length;
+                }
             }
             const output = api.layout(width, height);
             if (failure) throw failure.error;
             if (!output) throw new RangeError('Invalid viewport, tree or layout result');
             // layout may grow linear memory. Reacquire the buffer, then return a JS-owned copy.
-            return new Float32Array(api.memory.buffer, output, count * 4).slice();
+            const boxes = new Float32Array(api.memory.buffer, output, count * 4).slice();
+            if (grid) boxes.gridTracks = readTracks(api.grid_output());
+            return boxes;
         } catch (error) {
             if (error instanceof WebAssembly.RuntimeError) api = instantiate();
             throw error;

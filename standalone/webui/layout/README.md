@@ -18,7 +18,7 @@
 .\layout\rebuild.ps1 -Verify
 ```
 
-Windows x64 上使用不同的源码路径和空 Cargo 缓存重建，得到相同的 120,966 字节文件。SHA-256 为 `dd73727b089ef1853a5a15dc9d2ef6a9a490411a762080131d05b17e391efe41`。构建脚本通过路径映射去掉 crates.io 缓存和源码的本机路径。
+Windows x64 上以锁文件进行离线重建并执行 `-Verify`，得到相同的 298,871 字节文件。SHA-256 为 `7bef59197e6bda81dddc98c152506d77b0d544e4d9b95ec0f9d322b1daadbfa6`。构建脚本通过路径映射去掉 crates.io 缓存和源码的本机路径。Grid 使用 Taffy 的 `grid` 和 `detailed_layout_info` 特性。由此引入的 [smallvec 1.16.7](https://crates.io/crates/smallvec/1.16.7) 已随模块保留 MIT 许可。
 
 <details>
 <summary>Windows x64 没有预装 Rust 时的独立重建步骤</summary>
@@ -59,7 +59,7 @@ $env:CARGO_HOME = Join-Path $tmp 'cargo'
 [WebPage](../src/web/java/dev/flywheelui/web/WebPage.java) 使用 GraalVM 25.3.4.1 的 JS 与 Wasm 上下文，启用 `js.webassembly`，允许 JS 求值 Wasm，开放这两个语言的多语言绑定，Java 反射访问保持关闭。宿主把随包模块的 Base64 内容传给初始化函数。实例的线性内存只属于这个页面上下文。
 
 - `layoutTree(rows, width, height, measure)` 一次传整棵树。每行 32 个 float32，共 128 字节。输出是平铺的 `Float32Array`，每行四个 float32，共 16 字节，顺序为绝对 x、y、宽、高。坐标以左上为原点，单位为逻辑像素。Taffy 关闭取整，物理缩放交给绘制端。
-- Rust 导出 `memory`、`input(count)`、`layout(width,height)`、`release()`。两个有返回值的函数返回字节偏移，0 表示失败。Rust 保留并复用两个向量的容量，调用者无权释放指针。`layout` 期间内存可增长，每次按最新的 `memory.buffer` 创建视图。返回前复制到 JS 自有数组，下一帧和 `release` 都不会覆盖旧结果。
+- Rust 导出 `memory`、`input(count)`、`grid_input(words)`、`layout(width,height)`、`grid_output()`、`release()`。申请输入缓冲或计算布局时返回字节偏移，0 表示失败。没有轨道数据时 `grid_output()` 返回 0。Rust 保留并复用缓冲区，调用者无权释放指针。申请空间和布局期间内存可增长，每次按最新的 `memory.buffer` 创建视图。返回前复制到 JS 自有数组，下一帧和 `release` 都不会覆盖旧结果。
 - 唯一导入是 `flywheel.measure`。桥接层用节点索引回查文字，向页面回调传入 `index, knownWidth, knownHeight, availableWidth, availableHeight`。未定尺寸为 NaN，可用空间的最小、最大内容尺寸分别编码为负无穷和正无穷。回调返回两个非负尺寸，桥接层同步写到 Rust 提供的两个 float32 槽内。回调不接触指针。Taffy 可以针对不同约束重复测量同一个叶节点。
 - 回调期间禁止重入布局。桥接层等 Rust 释放本次借用后再抛回调异常。调用 `release()` 会归还 Rust 的向量容量，Wasm 内存的页数不会随之减少。关闭页面上下文时整个实例失效。
 - 单次最多 16,384 个节点，根深度为 0，最深 48，线性内存上限为 64 MiB。空树返回空数组。父节点必须先于子节点。越界、循环引用、非有限结果与非法视口会使测试失败。
@@ -71,7 +71,7 @@ $env:CARGO_HOME = Join-Path $tmp 'cargo'
 | 下标 | 用途 |
 |---|---|
 | 0 | 父索引，根为 -1 |
-| 1 | 标记按位或。1 absolute、2 隐藏、4 测量叶、8 block、16 content-box、32 wrap、64 wrap-reverse、128 static、256 fixed。省略相关位时采用 relative、flex、border-box、nowrap。三个定位标记互斥 |
+| 1 | 标记按位或。1 absolute、2 隐藏、4 测量叶、8 block、16 content-box、32 wrap、64 wrap-reverse、128 static、256 fixed、512 grid、1024 携带 Grid 扩展。省略相关位时采用 relative、flex、border-box、nowrap。三个定位标记互斥 |
 | 2 | 依次为 row、column、row-reverse、column-reverse，起点为 0 |
 | 3、31 | justify-content、align-content。依次为 normal、flex-start、flex-end、center、space-between、space-around、space-evenly、stretch |
 | 4、5 | align-items、align-self。0 采用默认值，1 到 5 为 flex-start、flex-end、center、stretch、baseline |
@@ -84,7 +84,14 @@ $env:CARGO_HOME = Join-Path $tmp 'cargo'
 | 26 到 29 | inset，左、上、右、下 |
 | 30 | 宽高比，0 表示未指定 |
 
-只启用了 Taffy 的 Flexbox、Block 布局和树结构。该协议不传 Grid 轨道、HTML 行内格式上下文或完整 CSS 级联。它也不包含像素颜色、绘制指令和滚动位置。
+## Grid 轨道与 CSSOM
+
+[css-grid.js](../src/web/resources/dev/flywheelui/web/css-grid.js) 处理 Grid 声明和简写，生成 `row.grid` 数组。每个节点仍占 32 个基础字段。仅位 1024 为真的行按节点顺序拼入一块附加的 float32 输入，整页一次传入 `grid_input`。普通 Flexbox 与 Block 页面沿用原先的输入和输出。此协议不传颜色、绘制指令或 DOM 引用。
+
+- [grid.rs](taffy/src/grid.rs) 先读 `justify-self` 和列起止线、行起止线。网格容器另传 `justify-items`、自动放置方向、显式列和行、隐式列和行、命名区域。名字按 UTF-16 码元编码，长度前缀最多 256。数字线支持负编号，跨度必须为正。
+- 每条轨道由最小、最大两个值组成，均为单位代码和值。支持逻辑像素、比例、`auto`、`min-content`、`max-content`、`fr` 和 `fit-content()`。重复段同时记录次数或自动重复模式、轨道列表和命名线。固定次数展开后每轴最多 1,024 条显式轨道。自动重复次数由 Taffy 按实际可用空间计算。输入和轨道回读缓冲各最多 1,048,576 个 float32。
+- Taffy 默认把无子节点的盒子当作测量叶。空网格使用一个仅布局树可见的 `display:none` 子节点，让显式轨道仍参与容器尺寸计算。该子节点没有 DOM 身份、测量回调、绘制命令或命中区域。
+- `grid_output()` 指向的首项是总字数，后续按容器索引依次写入列、行的实际尺寸与命名线。JS 复制到 `boxes.gridTracks` 后，CSSOM 使用实际轨道结果，包含隐式轨道及收起的零宽轨道。视口、放置属性或模板变化后重新布局。示例及测试见 [CSS 文档](../css/README.md#grid-布局)。
 
 ## 本机布局测试
 
@@ -92,11 +99,11 @@ Windows x64、GraalVM Community JDK 25、GraalJS 与 GraalWasm 25.3.4.1。运行
 
 | 场景 | 结果 |
 |---|---|
-| 布局 | Flex 增长、收缩、轴线对齐、换行、间距、Block、百分比、最小和最大尺寸、内外边距、隐藏节点、绝对与固定定位、视口变化均通过 |
-| 边界和所有权 | 深度 48 和总节点数 16,384 通过。线性内存从 1,245,184 增至 22,151,168 字节。释放缓冲区并再次布局后，旧 JS 数组仍能读出原始结果 |
-| 异常恢复 | 错误父索引、超限深度、非法尺寸、测量异常和回调重入均被拒绝，之后可继续布局 |
+| 布局 | Flex 增长、收缩、轴线对齐、换行、间距、Block、Grid 跨行列和负编号、百分比、最小和最大尺寸、内外边距、隐藏节点、绝对与固定定位、视口变化均通过 |
+| 边界和所有权 | 深度 48 和总节点数 16,384 通过。线性内存从 1,245,184 增至 24,707,072 字节。释放缓冲区并再次布局后，旧 JS 盒子和轨道数组仍能读出原始结果 |
+| 异常恢复 | 错误父索引、超限深度、非法尺寸、缺失或截断的 Grid 数据、多余字段、测量异常和回调重入均被拒绝，之后可继续布局 |
 | 真实字体回调 | Java → JS → Wasm → JS → Java AWT TextLayout 共触发 4 次测量请求。17 像素 SansSerif 下 `Flywheel UI` 返回 88.802 × 21.383，和 Java 直接测量一致 |
-| 批传 | 129 行包含 16,512 字节输入和 2,064 字节输出。一次运行中，单独复制两段已打包数据的中位耗时为 7.27 微秒，执行完整行打包、Taffy 布局及结果复制为 832.05 微秒 |
+| 批传 | 129 行包含 16,512 字节输入和 2,064 字节输出。一次并发开发环境运行中，JVM 使用 `-XX:ActiveProcessorCount=3`，单独复制两段已打包数据的中位耗时为 9.03 微秒，执行完整行打包、Taffy 布局及结果复制为 5,227.99 微秒。该次样本不能与其他启动参数或负载下的测量直接比较 |
 
 [探针](probe.js) 用独立实例测两段 TypedArray 复制，再通过运行时入口测包含布局的整批处理。每批为一个根和 128 个等宽子节点，根宽度交替取 512 和 513。纯复制先预热 2,000 批，每组 500 批。布局先预热 400 批，每组 100 批。Java 对各 7 组计时，报告单批均值的中位数，检查每组结果和。这里没有测试页面选择器、文本回调、GPU 指令或帧率。JIT 和同时运行的进程会影响结果。
 
