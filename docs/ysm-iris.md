@@ -1,6 +1,6 @@
 # YSM 在 Iris 中的实体光照、投影与景深
 
-适用于 Minecraft 26.1.2、NeoForge 26.1.2.126 和 Java 25。两端安装 [Flywheel-AIC 1.0.7.5](aic-install.md) 及[配套 YSM-AIC](https://github.com/dalizi2333/YesSteveModel/tree/codex/26.1.2-gpu-vertices/neoforge)。以下光影选件只放在客户端。实测版本为 Iris 1.11.4、Sodium 0.9.2 和可选的官方 Colorwheel 1.3.2。
+适用于 Minecraft 26.1.2、NeoForge 26.1.2.126 和 Java 25。两端安装 [Flywheel-AIC 1.0.7.6](aic-install.md) 及[配套 YSM-AIC](https://github.com/dalizi2333/YesSteveModel/tree/codex/26.1.2-gpu-vertices/neoforge)。以下光影选件只放在客户端。实测版本为 Iris 1.11.4、Sodium 0.9.2 和可选的官方 Colorwheel 1.3.2。
 
 ## 使用
 

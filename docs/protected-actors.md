@@ -1,6 +1,6 @@
 # 按观察者下发生物外观与拔刀剑
 
-Minecraft 26.1.2，NeoForge 26.1.2.126，Java 25。专服和客户端各安装一份 `flywheel_aic [1.0.7.5,1.1)` 的 Flywheel-AIC，另装实际需要的下游。DokiMobs 仍依赖原版 Eyelib。服务端不装 Iris、Sodium 或 Colorwheel。
+Minecraft 26.1.2，NeoForge 26.1.2.126，Java 25。专服和客户端各安装一份 `flywheel_aic [1.0.7.6,1.1)` 的 Flywheel-AIC，另装实际需要的下游。DokiMobs 仍依赖原版 Eyelib。服务端不装 Iris、Sodium 或 Colorwheel。
 
 这三条路由都支持替换几何和材质。目标决定哪一个实体或物品换装，玩家 UUID 决定谁能看。玩家实际拿着物品也不会因此获权。两个观察者可以看同一把刀的不同外观。
 

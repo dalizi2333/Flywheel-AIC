@@ -30,7 +30,7 @@ DokiMobs 负责概率、数据附件、交互和是否替换。Eyelib 负责模�
 
 ## SlashBlade Resharped
 
-独立的 `slashblade_aic` 需要两端安装 `flywheel_aic [1.0.7.5,1.1)`。保留 `slashblade:` 的注册、配方和资产命名空间。入口和提交 API 已变，不能和 `slashblade` 同装。参见[开发分支](https://github.com/dalizi2333/SlashBlade_Resharped/tree/codex/26.1.2-flywheel)。
+独立的 `slashblade_aic` 需要两端安装 `flywheel_aic [1.0.7.6,1.1)`。保留 `slashblade:` 的注册、配方和资产命名空间。入口和提交 API 已变，不能和 `slashblade` 同装。参见[开发分支](https://github.com/dalizi2333/SlashBlade_Resharped/tree/codex/26.1.2-flywheel)。
 
 下游用 PMD/VMD 在 CPU 求出 `hardpointA` 和 `hardpointB`，在客户端按 OBJ 分组上传常驻网格。Flywheel-AIC 负责顶点变换、光照、发光和绘制。附魔闪光仍走宿主的 glint 通道。启用着色包时保留宿主提交，见下方光影对照。旧版的减色混合与只写颜色的特效目前使用标准透明或发光管线近似。这个路径没有把动作求解或跨实体合批计作 GPU 成果。
 
@@ -78,7 +78,7 @@ DokiMobs 负责概率、数据附件、交互和是否替换。Eyelib 负责模�
 
 ## 会话资产与光影
 
-配套的三个下游当前均要求 `flywheel_aic [1.0.7.5,1.1)`。[按观察者绑定模型](protected-actors.md)覆盖 Doki 生物、女仆和单把刀，允许复用当前骨骼与动作。YSM 的本地角色可以通过带 `SubmitNodeCollector` 的入口参与 [Iris 实体、手部与阴影阶段](ysm-iris.md)。下表保留此前公开模型的回归数据。
+配套的三个下游当前均要求 `flywheel_aic [1.0.7.6,1.1)`。[按观察者绑定模型](protected-actors.md)覆盖 Doki 生物、女仆和单把刀，允许复用当前骨骼与动作。YSM 的本地角色可以通过带 `SubmitNodeCollector` 的入口参与 [Iris 实体、手部与阴影阶段](ysm-iris.md)。下表保留此前公开模型的回归数据。
 
 ## 光影下的分工
 

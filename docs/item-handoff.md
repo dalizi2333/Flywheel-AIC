@@ -99,7 +99,7 @@ pwsh -NoProfile -File neoforge/src/verification/handoff/run.ps1 -PgBin build/pgt
 
 ### 光影、角色和授权交接
 
-当前 `flywheel_aic 1.0.7.5` 配套 YSM 使用[光影包的实体、手部和阴影程序](ysm-iris.md)。受保护角色按世界合成前写入和保留的深度验证，合成后检查最终画面对比度。以下保留旧版本的逐像素对照。
+当前 `flywheel_aic 1.0.7.6` 配套 YSM 使用[光影包的实体、手部和阴影程序](ysm-iris.md)。受保护角色按世界合成前写入和保留的深度验证，合成后检查最终画面对比度。以下保留旧版本的逐像素对照。
 
 开启 Iris 时，早期 YSM 会拒绝上传会话角色。上一轮的 [YSM 版本](https://github.com/dalizi2333/YesSteveModel/commit/ee7d43eab92f531edf3171e17504ab78043ac03c)在光影合成后、清除世界深度前绘制角色。模型仍走 YSM 的材质光照，不参与光影包的投影、景深和实体着色。第一人称手臂及阴影阶段保留宿主路径。TaCZ 独立枪身则接入光影包的手部或实体程序。
 
