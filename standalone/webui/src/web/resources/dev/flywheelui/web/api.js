@@ -43,8 +43,28 @@
         self:window,navigator:window.navigator});
     for (const name of ['Document','HTMLDocument','NodeList','Text','Comment','DocumentFragment','DOMParser',
         'HTMLButtonElement','HTMLDivElement','HTMLSelectElement','HTMLFormElement','HTMLAnchorElement',
-        'HTMLImageElement','HTMLLabelElement','ShadowRoot','customElements']) {
+        'HTMLImageElement','HTMLLabelElement','HTMLMediaElement','HTMLIFrameElement','ShadowRoot','customElements']) {
         if (!G[name] && window[name]) G[name] = window[name];
+    }
+    // Svelte caches getters from Node.prototype and calls them directly.
+    // LinkeDOM has no-op getters on that base, with real implementations on
+    // ParentNode, Element and CharacterData. Resolve these once, before patching.
+    for (const name of ['firstChild','lastChild','nextSibling','previousSibling']) {
+        const descriptor = Object.getOwnPropertyDescriptor(Node.prototype,name);
+        if (!descriptor?.get) continue;
+        function getter(proto) {
+            for (let p = proto; p && p !== Node.prototype; p = Object.getPrototypeOf(p)) {
+                const get = Object.getOwnPropertyDescriptor(p,name)?.get;
+                if (get) return get;
+            }
+            return descriptor.get;
+        }
+        const getters = {1:getter(element),3:getter(Text.prototype),8:getter(Comment.prototype),
+            9:getter(Object.getPrototypeOf(document)),11:getter(DocumentFragment.prototype)};
+        getters[4] = getters[3];
+        Object.defineProperty(Node.prototype,name,{...descriptor,get() {
+            return (getters[this.nodeType] || descriptor.get).call(this);
+        }});
     }
     if (!G.DOMException) {
         const codes = {IndexSizeError:1, HierarchyRequestError:3, WrongDocumentError:4, InvalidCharacterError:5,
@@ -97,7 +117,9 @@
     // removal, so detached nodes and listener mutation cannot give a false negative.
     const nativeTypes = new Set(['mousedown','mouseup','mousemove','mouseout','mouseover','mouseenter','mouseleave',
         'focus','blur','focusin','focusout','pointerdown','pointermove','pointerup','pointercancel',
-        'pointerover','pointerout','pointerenter','pointerleave','gotpointercapture','lostpointercapture']);
+        'pointerover','pointerout','pointerenter','pointerleave','gotpointercapture','lostpointercapture',
+        'keydown','keyup','keypress','wheel','beforeinput','input','change','select','selectionchange',
+        'compositionstart','compositionupdate','compositionend','scroll','scrollend','click','dblclick']);
     const unseen = new Set(nativeTypes);
     let pointerListeners = false;
     const listens = type => !unseen.has(type);
@@ -223,26 +245,38 @@
         method(EventTarget.prototype,fn.name,fn);
         window[fn.name] = G[fn.name] = fn.bind(window);
     }
+    // A property listener occupies its own slot. Reassigning it must not move it
+    // past later addEventListener registrations, even for the same callback.
+    const propertyListeners = new WeakMap();
     function handler(proto, name) {
-        const key = 'on' + name, map = new WeakMap();
-        if (key in proto) return;
-        define(proto,key,function() { return map.get(this) || null; },function(fn) {
-            if (map.has(this)) this.removeEventListener(name,map.get(this));
-            if (typeof fn === 'function') {
-                map.set(this,fn);
-                this.addEventListener(name,fn);
-            } else map.delete(this);
+        const key = 'on' + name;
+        if (Object.getOwnPropertyDescriptor(proto,key)?.configurable === false) return;
+        define(proto,key,function() { return propertyListeners.get(this)?.get(name)?.fn ?? null; },function(fn) {
+            let map = propertyListeners.get(this);
+            const old = map?.get(name);
+            if (typeof fn !== 'function') {
+                if (old) {
+                    this.removeEventListener(name,old);
+                    map.delete(name);
+                }
+            } else if (old) old.fn = fn;
+            else {
+                if (!map) propertyListeners.set(this,map = new Map());
+                const slot = {fn,handleEvent(event) {
+                    if (this.fn.call(event.currentTarget,event) === false) event.preventDefault();
+                }};
+                map.set(name,slot);
+                this.addEventListener(name,slot);
+            }
         });
     }
-    for (const type of ['resize','scroll','scrollend','load']) handler(window,type);
+    for (const type of ['resize','load']) handler(window,type);
     for (const type of nativeTypes) {
         handler(element,type);
+        if (Object.hasOwn(html,'on' + type)) handler(html,type);
         handler(document,type);
         handler(window,type);
     }
-    for (const type of ['pointerdown','pointerup','pointermove','pointercancel','pointerenter','pointerleave',
-        'pointerover','pointerout','gotpointercapture','lostpointercapture','wheel','beforeinput','compositionstart',
-        'compositionupdate','compositionend','selectionchange','focusin','focusout','scroll','scrollend']) handler(html,type);
 
     class UIEvent extends Event {
         constructor(type, init = {}) {
@@ -289,6 +323,13 @@
     class FocusEvent extends UIEvent {
         constructor(type, init = {}) { super(type,init); this.relatedTarget = init.relatedTarget ?? null; }
     }
+    const modifiers = new Map([['Alt','altKey'],['Control','ctrlKey'],['Meta','metaKey'],['Shift','shiftKey']]);
+    for (const ctor of [MouseEvent,KeyboardEvent]) method(ctor.prototype,'getModifierState',function(name) {
+        const key = modifiers.get(String(name));
+        return key !== undefined && !!this[key];
+    });
+    Object.setPrototypeOf(InputEvent.prototype,UIEvent.prototype);
+    method(InputEvent.prototype,'getTargetRanges',function() { return Array.from(this.ranges ?? []); });
     Object.assign(G,{UIEvent,MouseEvent,PointerEvent,WheelEvent,CompositionEvent,KeyboardEvent,FocusEvent});
 
     // CSSOM View. Taffy returns absolute unscrolled border boxes in CSS pixels.
@@ -415,12 +456,6 @@
             box.vy -= box.offsetY;
         }
         return offsets;
-    }
-    function styles(nodes) {
-        for (let i = 0; i < items.length; i++) {
-            items[i].entry = nodes[i];
-            items[i].s = nodes[i].s;
-        }
     }
     function visual(i,x,y,w,h,clip) {
         const box = items[i];
@@ -648,9 +683,11 @@
     function wheel(x,y,dx,dy,mode = 0) {
         hooks.flush();
         const target = hooks.hit(x,y) || document.documentElement;
-        const event = new WheelEvent('wheel',{bubbles:true,cancelable:true,composed:true,view:window,
-            clientX:x,clientY:y,deltaX:dx,deltaY:dy,deltaMode:mode});
-        if (!target.dispatchEvent(event)) return false;
+        if (listens('wheel')) {
+            const event = new WheelEvent('wheel',{bubbles:true,cancelable:true,composed:true,view:window,
+                clientX:x,clientY:y,deltaX:dx,deltaY:dy,deltaMode:mode});
+            if (!target.dispatchEvent(event)) return false;
+        }
         let box = measure(target);
         if (mode === 1) { dx *= box?.s.line || 16; dy *= box?.s.line || 16; }
         for (; box && (dx || dy); box = box.parent) {
@@ -930,6 +967,7 @@
         if (!hasObservers()) return false;
         let queued = false;
         for (const el of pendingScroll) {
+            if (!listens('scroll')) continue;
             queued = true;
             enqueue(() => {
                 if (el === document.documentElement) {
@@ -940,17 +978,20 @@
         }
         pendingScroll.clear();
         for (const el of controlsChanged) {
+            if (!listens('select') && !listens('selectionchange')) continue;
             queued = true;
             enqueue(() => {
-                el.dispatchEvent(new Event('select',{bubbles:true}));
-                el.dispatchEvent(new Event('selectionchange',{bubbles:true}));
+                if (listens('select')) el.dispatchEvent(new Event('select',{bubbles:true}));
+                if (listens('selectionchange')) el.dispatchEvent(new Event('selectionchange',{bubbles:true}));
             });
         }
         controlsChanged.clear();
         if (selectionChanged) {
-            queued = true;
             selectionChanged = false;
-            enqueue(() => document.dispatchEvent(new Event('selectionchange')));
+            if (listens('selectionchange')) {
+                queued = true;
+                enqueue(() => document.dispatchEvent(new Event('selectionchange')));
+            }
         }
         return gatherResize() || queued;
     }
@@ -1223,14 +1264,26 @@
             const remaining = Math.max(0,max-(el.value.length-end+begin));
             text = text.slice(0,remaining).replace(/[\uD800-\uDBFF]$/,'');
         }
-        const init = {bubbles:true,composed:true,inputType:type,data:type.startsWith('delete') ? null : text,isComposing:composed};
-        if (!el.dispatchEvent(new InputEvent('beforeinput',{...init,cancelable:!composed}))) return false;
+        function dispatch(name) {
+            const before = name === 'beforeinput';
+            const ranges = [];
+            if (before && !textControl(el)) {
+                const a = contentPoint(el,begin), b = contentPoint(el,end);
+                ranges.push(new StaticRange({startContainer:a.node,startOffset:a.offset,endContainer:b.node,endOffset:b.offset}));
+            }
+            const event = new InputEvent(name,{bubbles:true,cancelable:before && !composed,inputType:type,
+                data:type.startsWith('delete') || type === 'insertLineBreak' ? null : text,
+                dataTransfer:null,isComposing:composed,ranges});
+            Object.assign(event,{composed:true,view:window,detail:0});
+            return el.dispatchEvent(event);
+        }
+        if (listens('beforeinput') && !dispatch('beforeinput')) return false;
         if (active() !== el || !editable(el)) return false;
         if (textControl(el)) {
             if (!edits.has(el)) edits.set(el,el.value);
             replace(el,text,begin,end,'end');
         } else replaceContent(el,begin,end,text);
-        el.dispatchEvent(new InputEvent('input',init));
+        if (listens('input')) dispatch('input');
         invalidate();
         return true;
     }
@@ -1287,7 +1340,7 @@
         if (!editable(el)) return;
         data = String(data ?? '');
         if (!type.startsWith('composition')) type = 'composition' + type;
-        const send = () => el.dispatchEvent(new CompositionEvent(type,{bubbles:true,composed:true,view:window,data}));
+        const send = () => listens(type) && el.dispatchEvent(new CompositionEvent(type,{bubbles:true,composed:true,view:window,data}));
         if (type === 'compositionstart') {
             const {start,end} = ranges(el);
             composing = {el,start,end,before:valueOf(el).slice(start,end),data:''};
@@ -1314,12 +1367,12 @@
         if (composing?.el === el) {
             const data = composing.data;
             composing = null;
-            el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,composed:true,view:window,data}));
+            if (listens('compositionend')) el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,composed:true,view:window,data}));
         }
         if (edits.has(el)) {
             const before = edits.get(el);
             edits.delete(el);
-            if (before !== el.value) el.dispatchEvent(new Event('change',{bubbles:true}));
+            if (before !== el.value && listens('change')) el.dispatchEvent(new Event('change',{bubbles:true}));
         }
         hooks.focusVisible?.(el,false);
     }
@@ -1490,6 +1543,19 @@
         }
         return fragment;
     }
+    class StaticRange {
+        constructor({startContainer,startOffset,endContainer,endOffset}) {
+            for (const node of [startContainer,endContainer]) {
+                if (!(node instanceof Node)) throw TypeError('Expected Node');
+                if (node.nodeType === 2 || node.nodeType === 10)
+                    throw exception('InvalidNodeTypeError','Invalid static range boundary');
+            }
+            if (startOffset === undefined || endOffset === undefined) throw TypeError('Expected range offsets');
+            Object.assign(this,{startContainer,startOffset:startOffset>>>0,endContainer,endOffset:endOffset>>>0});
+            Object.freeze(this);
+        }
+        get collapsed() { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; }
+    }
     class Range {
         constructor() { this._start = this._end = point(document,0); }
         get startContainer() { return this._start.node; }
@@ -1647,11 +1713,12 @@
     }
     const selection = new Selection();
     brand(Range);
+    brand(StaticRange);
     brand(Selection);
-    Object.assign(G,{Range,Selection,getSelection:() => selection});
+    Object.assign(G,{Range,StaticRange,Selection,getSelection:() => selection});
     method(document,'createRange',() => new Range());
     method(document,'getSelection',G.getSelection);
 
-    return {viewport,layout,styles,visual,hasObservers,deliver,matchMedia,wheel,pointer,listens,startSelection,
+    return {viewport,layout,visual,hasObservers,deliver,matchMedia,wheel,pointer,listens,startSelection,
         tab,blur,input,edit,composition,selectionPaint,editable:editingHost};
 })

@@ -65,8 +65,10 @@ public final class ApiProbe {
 
 	private static void local() {
 		geometryAndScrolling();
+		nestedScrolling();
 		observerOrdering();
 		pointerAndFocus();
+		eventProperties();
 		textAndComposition();
 		pointerEditing();
 		editableContent();
@@ -146,6 +148,46 @@ public final class ApiProbe {
 			expect(p,"rect($('fixed'))","300,10,30,20");
 			expect(p,"rect(port)","20,-170,240,100");
 			expect(p,"Object.values(new DOMRect(6,8,-4,-2).toJSON())","6,8,-4,-2,2,6,6,8");
+		}
+	}
+
+	private static void nestedScrolling() {
+		try (var p = document("""
+				<style>
+				#outer {position:absolute;left:12px;top:12px;width:220px;height:120px;overflow:auto}
+				#inner {position:absolute;left:0;top:0;width:200px;height:80px;overflow:auto}
+				#item {position:absolute;left:0;top:150px;width:120px;height:30px}
+				#end {position:absolute;top:419px;width:1px;height:1px}
+				</style>
+				<div id=outer><div id=inner><div id=item></div></div><div id=end></div></div>
+				<script>
+				const outer=document.querySelector('#outer'), inner=document.querySelector('#inner');
+				const item=document.querySelector('#item'), scrollEvents=[];
+				outer.onscroll=()=>scrollEvents.push('outer');
+				inner.onscroll=()=>scrollEvents.push('inner');
+				</script>
+				""")) {
+			p.prepare(480,320,1);
+			expect(p,"[outer.scrollHeight,inner.scrollHeight]","420,180");
+			p.wheel(20,20,0,1,2);
+			expect(p,"[inner.scrollTop,outer.scrollTop]","80,0");
+			p.wheel(20,20,0,30,0);
+			expect(p,"[inner.scrollTop,outer.scrollTop]","100,0");
+			run(p,"inner.style.overscrollBehavior='contain'");
+			p.wheel(20,20,0,30,0);
+			expect(p,"outer.scrollTop","0");
+			run(p,"inner.style.overscrollBehavior='auto'");
+			p.wheel(20,20,0,30,0);
+			p.prepare(480,320,1);
+			expect(p,"[inner.scrollTop,outer.scrollTop,item.getBoundingClientRect().top]","100,30,32");
+			expect(p,"scrollEvents","inner,outer");
+			expect(p,"document.elementFromPoint(20,40)===item","true");
+			run(p,"inner.scrollTop=0; outer.scrollTop=130; item.scrollIntoView({block:'end',container:'nearest'});");
+			expect(p,"[inner.scrollTop,outer.scrollTop]","100,130");
+			run(p,"item.scrollIntoView({block:'nearest'})");
+			expect(p,"item.getBoundingClientRect().top","12");
+			run(p,"item.remove()");
+			expect(p,"[inner.scrollTop,inner.scrollHeight]","0,80");
 		}
 	}
 
@@ -236,6 +278,11 @@ public final class ApiProbe {
 			expect(p,"Object.prototype.toString.call(document.createElement('div'))","[object HTMLDivElement]");
 			expect(p,"Vue.ref(drag).value === drag","true");
 			expect(p,"Vue.ref(drag).value.getBoundingClientRect().width","80");
+			expect(p,"[typeof HTMLMediaElement,typeof HTMLIFrameElement]","function,function");
+			expect(p,"['firstChild','lastChild','nextSibling','previousSibling'].every(name=>{"
+					+ "const get=Object.getOwnPropertyDescriptor(Node.prototype,name).get;"
+					+ "return [document,document.body,drag,drag.firstChild,other,document.createComment('x'),"
+					+ "document.createDocumentFragment()].every(n=>get.call(n)===n[name]);})","true");
 			run(p,"window.direct=[];drag.onmousedown=()=>direct.push('down'); document.onmouseup=()=>direct.push('up');"
 					+ "window.onmousemove=()=>direct.push('move')");
 			p.mouse(30,30,true);
@@ -262,6 +309,55 @@ public final class ApiProbe {
 			run(p,"other.focus();other.blur();");
 			expect(p,"document.activeElement === document.body","true");
 			expect(p,"(() => {try {drag.setPointerCapture(999)} catch(e) {return e.name}})()","NotFoundError");
+		}
+	}
+
+	private static void eventProperties() {
+		try (var p = document("""
+				<button id=drag style="position:absolute;left:10px;top:10px;width:120px;height:40px">Drag</button>
+				<input id=text style="position:absolute;left:10px;top:60px;width:120px;height:40px">
+				<script>
+				const drag=document.querySelector('#drag'), field=document.querySelector('#text'), keys=[], captured=[];
+				document.onkeydown=()=>keys.push('old');
+				document.addEventListener('keydown',()=>keys.push('listener'));
+				document.onkeydown=e=>keys.push('property',e.getModifierState('Control'),e.getModifierState('Shift'),
+				    e.getModifierState('Alt'),e.getModifierState('Meta'),e.getModifierState('Other'));
+				window.onkeydown=e=>{keys.push(e.key);return false};
+				drag.onpointerdown=e=>{e.preventDefault();drag.setPointerCapture(e.pointerId)};
+				drag.ongotpointercapture=()=>captured.push('got');
+				drag.onlostpointercapture=()=>captured.push('lost');
+				document.onpointercancel=e=>captured.push(e.cancelable, e.target.id);
+				drag.onclick=()=>captured.push('click');
+				</script>
+				""")) {
+			p.prepare(320,240,1);
+			if (!p.handleKey("Q",true,true)) throw new AssertionError("Canceled keydown must reach the host");
+			expect(p,"keys","property,true,true,false,false,false,listener,Q");
+			run(p,"window.onkeydown=null; keys.length=0");
+			if (p.handleKey("q",false,false)) throw new AssertionError("Unclaimed key was consumed");
+			expect(p,"keys","property,false,false,false,false,false,listener");
+			expect(p,"new PointerEvent('pointerdown',{altKey:true}).getModifierState('Alt')","true");
+			p.mouse(30,30,true);
+			expect(p,"drag.hasPointerCapture(1)","true");
+			p.move(190,90);
+			p.cancelPointer();
+			expect(p,"captured","got,false,drag,lost");
+			expect(p,"drag.hasPointerCapture(1)","false");
+			run(p,"field.focus(); field.onkeydown=e=>{if(e.key==='x')e.preventDefault()};");
+			p.handleKey("x",false,false);
+			p.input("x");
+			expect(p,"field.value","");
+			run(p,"field.onkeydown=null");
+			p.handleKey("x",false,false);
+			p.input("x");
+			expect(p,"field.value","x");
+			run(p,"field.value=''; field.onbeforeinput=()=>false;");
+			p.input("x");
+			expect(p,"field.value","");
+			run(p,"field.onbeforeinput=null; document.oninput=e=>window.detail=[e instanceof UIEvent,"
+					+ "e instanceof InputEvent,e.data,e.isComposing,e.composed,e.getTargetRanges().length]");
+			p.input("y");
+			expect(p,"[field.value,detail]","y,true,true,y,false,true,0");
 		}
 	}
 
@@ -357,6 +453,8 @@ public final class ApiProbe {
 				<div id=h contenteditable="plaintext-only">Hello <span>world</span>!</div>
 				<script>
 				const h=document.querySelector('#h'), span=h.firstElementChild, s=getSelection(), log=[];
+				let firstRange;
+				h.onbeforeinput=e=>firstRange??=e.getTargetRanges()[0];
 				h.oninput=e=>log.push(e.inputType);
 				</script>
 				""")) {
@@ -364,6 +462,8 @@ public final class ApiProbe {
 			run(p,"h.focus();s.setBaseAndExtent(span.firstChild,4,span.firstChild,2)");
 			expect(p,"[document.activeElement===h,span.isContentEditable,s.direction,s.toString()]","true,true,backward,rl");
 			p.input("X");
+			expect(p,"[firstRange instanceof StaticRange,firstRange.startContainer===span.firstChild,"
+					+ "firstRange.startOffset,firstRange.endOffset,firstRange.collapsed]","true,true,2,4,false");
 			expect(p,"[h.textContent,h.firstElementChild===span,s.focusNode===span.firstChild,s.focusOffset]","Hello woXd!,true,true,3");
 			p.key("ArrowLeft",true,false);
 			expect(p,"s.toString()","X");

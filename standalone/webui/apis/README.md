@@ -47,12 +47,13 @@
 
 ## 焦点与宿主输入
 
-- 鼠标由宿主提供逻辑坐标。`setPointerCapture` 设置待捕获目标，后续事件转交前派发 `gotpointercapture`。抬起或取消时释放，失去目标会派发 `lostpointercapture`。事件沿固定路径执行捕获、目标和冒泡，支持 `once`、`passive` 与 `signal`。
+- 鼠标由宿主提供逻辑坐标。`setPointerCapture` 设置待捕获目标，后续事件转交前派发 `gotpointercapture`。抬起或取消时释放，失去目标会派发 `lostpointercapture`。事件沿固定路径执行捕获、目标和冒泡，支持 `once`、`passive` 与 `signal`。宿主失焦时可调用 `cancelPointer()`。
+- 窗口、文档和元素上的常用 `on*` 属性支持原位替换和取消。未赋值时不会注册对应监听器。键盘与指针事件提供 `getModifierState`，支持 Alt、Control、Meta 和 Shift。文本输入会派发 `beforeinput` 与 `input`，可编辑元素的 `beforeinput.getTargetRanges()` 提供替换前的 StaticRange。
 - `handleKey(key,shift,ctrl)` 报告页面是否消费按键。Tab 和 Shift+Tab 切换焦点。文本控件提供 `selectionStart`、`selectionEnd`、`selectionDirection`、`setSelectionRange` 与 `setRangeText`。支持拖选、方向键、Home、End、Ctrl+A、退格和删除。索引以 UTF-16 码元表示，删除尽可能使用字素簇。
 - 宿主通过 `input(text)` 提交 Unicode 文本。提供预编辑信息的宿主可调用 `composition("start","")`、若干次 `composition("update",text)` 和 `composition("end",text)`。空串结束会撤销尚未确认的替换。GLFW 路径目前只接收其字符回调提供的已提交文本。JS 组合事件验证与操作系统输入法候选窗是分开的能力。
 - 文档有一个 `Selection`，`Range` 保存真实节点与边界，支持选中、提取、替换和文本矩形测量。可编辑元素支持纯文本插入和换行，保留未被替换的子节点。文本控件绘制一行选择标记或插入光标，密码显示使用掩码。未实现富文本排版命令、撤销栈、系统剪贴板和原生输入法候选窗定位。
 
-输入语义参考 [Pointer Events](https://www.w3.org/TR/pointerevents3/) 和 [HTML 文本选择](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#textFieldSelection)。
+输入语义参考 [Pointer Events](https://www.w3.org/TR/pointerevents3/)、[HTML 事件处理属性](https://html.spec.whatwg.org/multipage/webappapis.html#event-handler-attributes)、[UI Events](https://www.w3.org/TR/uievents/)、[Input Events](https://www.w3.org/TR/input-events-2/) 和 [HTML 文本选择](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#textFieldSelection)。
 
 ## 运行边界
 

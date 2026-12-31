@@ -5,7 +5,7 @@
     const measurements = new Map();
     const edits = new Map();
     const changedText = new Set();
-    let tree = [], rows = [], indices = new WeakMap(), sheets, boxes, offsets, htmlStyle;
+    let order = null, tree = [], rows = [], indices = new WeakMap(), sheets, boxes, offsets, htmlStyle;
     let width = 960, height = 540, scale = 1;
     let rebuild = true, announced = false, resolving = false;
     let observer;
@@ -161,8 +161,61 @@
         return true;
     }
 
+    const positioned = s => s.position && s.position !== 'static';
+    const level = s => /^[+-]?\d+$/.test(s['z-index']) ? Number(s['z-index']) : null;
+    function isolates(s) {
+        return s.position === 'fixed' || s.position === 'sticky' || s.isolation === 'isolate' ||
+            s.opacity != null && parseFloat(s.opacity) < (String(s.opacity).endsWith('%') ? 100 : 1) ||
+            ['transform','translate','rotate','scale','filter'].some(k => s[k] && s[k] !== 'none');
+    }
+    // Build separate paint order only for trees using explicit z-index. Geometry
+    // and observer records remain in DOM order. Auto-positioned parents let a
+    // numbered descendant participate in the nearest enclosing stacking context.
+    function stacking() {
+        const hadOrder = order != null;
+        order = null;
+        if (!tree.some(e => e.node && level(e.s) != null)) {
+            if (hadOrder) for (const entry of tree) delete entry.slot;
+            return;
+        }
+        const context = (i,z) => ({i,z,base:[],before:[],after:[]});
+        const root = context(0,0);
+        const contexts = [root], groups = [root.base];
+        for (let i = 1; i < tree.length; i++) {
+            const {parent, node, s} = tree[i];
+            const owner = contexts[parent];
+            const z = node && (positioned(s) || tree[parent].s.display?.includes('flex')) ? level(s) : null;
+            if (node && (z != null || isolates(s))) {
+                const child = context(i,z ?? 0);
+                (child.z < 0 ? owner.before : owner.after).push(child);
+                contexts[i] = child;
+                groups[i] = child.base;
+            } else {
+                contexts[i] = owner;
+                if (node && positioned(s)) {
+                    const child = context(i,0);
+                    owner.after.push(child);
+                    groups[i] = child.base;
+                } else {
+                    groups[i] = groups[parent];
+                    groups[i].push(i);
+                }
+            }
+        }
+        order = [];
+        const compare = (a,b) => a.z - b.z || a.i - b.i;
+        function flatten(group) {
+            order.push(group.i);
+            for (const child of group.before.sort(compare)) flatten(child);
+            for (const i of group.base) order.push(i);
+            for (const child of group.after.sort(compare)) flatten(child);
+        }
+        flatten(root);
+        for (let i = 0; i < order.length; i++) tree[order[i]].slot = i;
+    }
+
     function partial() {
-        let reflow = false;
+        let reflow = false, reorder = false;
         const dirty = new Set(), roots = [];
         for (const [el, scope] of edits) {
             const i = indices.get(el);
@@ -189,6 +242,8 @@
                             old.weight !== next.weight) reflow ||= remeasure(entry);
                     continue;
                 }
+                reorder ||= old['z-index'] !== next['z-index'] || order != null &&
+                    (isolates(old) !== isolates(next) || old.position !== next.position || old.display !== next.display);
                 const row = css.row(parent,next,false);
                 reflow ||= !sameFields(rows[j],row) || old.overflow !== next.overflow ||
                     old['overflow-x'] !== next['overflow-x'] || old['overflow-y'] !== next['overflow-y'] ||
@@ -217,7 +272,7 @@
             reflow ||= remeasure(entry);
             dirty.add(i);
         }
-        return {dirty, reflow};
+        return {dirty, reflow, reorder};
     }
 
     function affine(s,x,y,w,h,ancestor) {
@@ -278,7 +333,7 @@
         ] : clip;
         entry.x = x; entry.y = y; entry.w = w; entry.h = h; entry.m = m; entry.outerClip = clip;
         api.visual(i,l,t,right-l,bottom-t,clip);
-        const start = i * 6;
+        const start = (entry.slot ?? i) * 6;
         let count = 0;
         entry.hit = false;
         if (s.visibility !== 'hidden' && w > 0 && h > 0 && l < clip[2] && t < clip[3] &&
@@ -329,9 +384,10 @@
     function hit(px,py,all=false) {
         const matches = all ? [] : null;
         for (let i = tree.length - 1; i >= 0; i--) {
-            if (!contains(tree[i],px,py)) continue;
-            if (!all) return tree[i].node;
-            matches.push(tree[i].node);
+            const entry = tree[order ? order[i] : i];
+            if (!contains(entry,px,py)) continue;
+            if (!all) return entry.node;
+            matches.push(entry.node);
         }
         return matches;
     }
@@ -354,6 +410,9 @@
                 refreshPseudos();
                 htmlStyle = css.style(document.documentElement,null,sheets);
                 if (document.body) visit(document.body,-1,htmlStyle);
+            }
+            if (!patch || patch.reorder) {
+                stacking();
                 __reset(tree.length);
             }
             const reflow = !patch || patch.reflow;
@@ -366,12 +425,13 @@
             if (reflow) offsets = api.layout(tree, boxes || new Float32Array(0));
             if (__profile) __profile(2,calls);
             const viewport = [0,0,width,height];
-            if (reflow) {
+            const repaint = reflow || patch.reorder;
+            if (repaint) {
                 for (let i = 0; i < tree.length; i++) render(i,viewport,api);
             } else {
                 for (const i of patch.dirty) render(i,viewport,api);
             }
-            if (__profile) __profile(3,reflow ? tree.length : patch.dirty.size);
+            if (__profile) __profile(3,repaint ? tree.length : patch.dirty.size);
         } catch (error) {
             rebuild = true;
             throw error;
@@ -395,7 +455,7 @@
         api.viewport(width,height,scale);
         mutations(observer.takeRecords());
         resolve(true);
-        return true;
+        return timeline.pending();
     }
     return {layout, hit, flush, invalidate, attribute, relevant:(el,pseudo) => css.pseudoRelevant(el,pseudo,sheets)};
 })

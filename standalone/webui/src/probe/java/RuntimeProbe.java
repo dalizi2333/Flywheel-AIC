@@ -95,11 +95,56 @@ public final class RuntimeProbe {
 						"idle should skip the entire scene");
 				check(GL43C.glGetError() == 0, "GL error");
 			}
+			stacking();
 			isolated();
 		} finally {
 			WebPage.shutdown();
 		}
 		System.out.println("PASS " + assertions + " runtime isolation, sparse invalidation and full-frame parity checks");
+	}
+
+	private static void stacking() {
+		try (var page = new WebPage("""
+				<html><head><style>
+				body { margin:0 }
+				#group, #popup, #cover { position:absolute; width:100px; height:100px; left:0; top:0 }
+				#group { background:#ffffff }
+				#popup { background:#33cc99; z-index:7 }
+				#cover { background:#ca3311; z-index:2 }
+				</style></head><body>
+				<div id="group"><div id="popup"></div></div><div id="cover"></div>
+				<script>
+				const group = document.getElementById('group')
+				const popup = document.getElementById('popup')
+				document.addEventListener('click',e=>aicSend(e.target.id))
+				</script></body></html>""")) {
+			layer(page, "popup", 0xff33cc99);
+			page.trace().reset();
+			page.evaluate("group.style.zIndex='1'");
+			layer(page, "cover", 0xffca3311);
+			check(page.trace().sample().layouts() == 0, "stacking forced layout");
+			page.evaluate("group.style.zIndex='3'");
+			layer(page, "popup", 0xff33cc99);
+			page.evaluate("popup.style.zIndex='-1'");
+			layer(page, "popup", 0xff33cc99);
+			page.evaluate("popup.style.pointerEvents='none'");
+			layer(page, "group", 0xff33cc99);
+			page.evaluate("popup.style.pointerEvents='auto'");
+			page.evaluate("popup.style.zIndex='7'");
+			page.evaluate("group.style.zIndex='auto'");
+			page.evaluate("group.style.transform='translateX(1px)'");
+			layer(page, "cover", 0xffca3311);
+			page.evaluate("group.style.transform='none'");
+			layer(page, "popup", 0xff33cc99);
+		}
+	}
+
+	private static void layer(WebPage page, String id, int color) {
+		check(pixel(image(page), 15, 15) == color, "paint layer " + id);
+		check(id.equals(page.evaluate("document.elementFromPoint(15,15).id")), "hit layer " + id);
+		page.mouse(15,15,true);
+		page.mouse(15,15,false);
+		check(id.equals(page.pollAction()), "dispatch layer " + id);
 	}
 
 	private static void isolated() throws Exception {
@@ -125,7 +170,12 @@ public final class RuntimeProbe {
 			} catch (PolyglotException expected) {
 				check(expected.getMessage().contains("invalid fixture"), "constructor failure");
 			}
+			var tasks = new java.util.ArrayDeque<Runnable>();
+			var queued = WebPage.warmUpAsync(tasks::addLast, 1);
+			check(!queued.isDone() && tasks.size() == 1, "warm-up must be deferred");
 			WebPage.shutdown();
+			tasks.removeFirst().run();
+			check(queued.isDone() && !queued.isCompletedExceptionally(), "retired warm-up");
 			try (var next = new WebPage(simple)) {
 				check("99".equals(first.evaluate("token")) && "12".equals(next.evaluate("token")), "retirement with live context");
 			}

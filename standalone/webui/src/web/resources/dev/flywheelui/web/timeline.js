@@ -562,6 +562,7 @@
     }
     return {
         begin, sync, step, next, pause, resume, close, enqueue,
+        pending:() => notifications.length > 0,
         style: effects.style, afterLayout: effects.afterLayout, hasEffects: effects.hasEffects,
         matrix: transforms.matrix, multiply: transforms.multiply, computedTransform: transforms.computedTransform
     };

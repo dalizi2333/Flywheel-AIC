@@ -1,5 +1,5 @@
 ((css, makeTimeline, makeApi, makeScene) => {
-    let lastX, lastY, pointerDown = false;
+    let lastX, lastY, pointerDown = false, canceledKey = null;
     let hover = null, pressed = null, focus = null, api, scene;
     window.aicSend = __send;
     window.Vue = Vue;
@@ -136,7 +136,14 @@
             fire(el,'focusin',{relatedTarget:old});
         }
     }
+    const focusable = __selector('input,textarea,button,select,a[href],[tabindex],[contenteditable]:not([contenteditable=false])');
+    function closest(node, test) {
+        for (let el = node; el; el = el.parentElement) if (test(el)) return el;
+        return null;
+    }
+    const disabled = el => el.hasAttribute('disabled');
     function mouse(x,y,down) {
+        canceledKey = null;
         const physical = scene.hit(x,y);
         if (x !== lastX || y !== lastY || physical !== hover) move(x,y,physical);
         const info = {clientX:x,clientY:y,button:0,buttons:down ? 1 : 0};
@@ -147,7 +154,7 @@
             path(pressed,'active');
             if (!el) return;
             if (fire(el,'mousedown',info)) {
-                const control = el.closest('input,textarea,button,select,a[href],[tabindex],[contenteditable]:not([contenteditable=false])');
+                const control = closest(el,focusable);
                 setFocus(control?.disabled ? null : control);
                 if (control && focus === control) api.startSelection(control,x,y);
             }
@@ -157,10 +164,11 @@
             pressed = null;
             if (!el) return;
             fire(el,'mouseup',info);
-            if (before === el && el.isConnected && !el.closest('[disabled]')) fire(el,'click',info);
+            if (before === el && el.isConnected && !closest(el,disabled)) fire(el,'click',info);
         }
     }
     function cancelPointer() {
+        canceledKey = null;
         if (pointerDown) {
             pointerDown = false;
             pressed = null;
@@ -174,6 +182,9 @@
         const info = {key,shiftKey,ctrlKey};
         const el = focus || document.body;
         let handled = !fire(el,'keydown',info);
+        // GLFW delivers committed characters separately. Suppress only a matching
+        // printable character after a canceled keydown, never an IME composition.
+        canceledKey = handled && !ctrlKey && Array.from(key).length === 1 ? key.toLowerCase() : null;
         if (!handled) {
             if (key === 'Tab') {
                 api.tab(shiftKey);
@@ -188,6 +199,15 @@
         fire(focus || document.body,'keyup',info);
         return handled;
     }
+    function input(text) {
+        const skip = canceledKey;
+        canceledKey = null;
+        if (skip !== String(text).toLowerCase()) api.input(text);
+    }
+    function composition(type,data) {
+        canceledKey = null;
+        api.composition(type,data);
+    }
     function traced(fn) {
         if (!__profile) return fn;
         return (...args) => {
@@ -198,7 +218,7 @@
     }
     return {
         scripts, ready, timeline, layout:scene.layout, move:traced(move), mouse:traced(mouse),
-        cancelPointer:traced(cancelPointer), key:traced(key), input:traced(api.input), composition:traced(api.composition), wheel:traced(api.wheel),
+        cancelPointer:traced(cancelPointer), key:traced(key), input:traced(input), composition:traced(composition), wheel:traced(api.wheel),
         present:traced(json => window.aicRender(JSON.parse(json))),
         lighting:traced(json => window.aicLight?.(JSON.parse(json)))
     };
