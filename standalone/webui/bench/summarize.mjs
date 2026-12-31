@@ -39,6 +39,7 @@ for (const file of sources) {
     const expected = sequence.get('1click')
     const paths = ['1click','1hover','2click','2hover']
     if (sequence.has('3motion')) paths.push('3motion')
+    if (sequence.has('1select') || sequence.has('2select')) paths.push('1select','2select')
     if (!(expected > 20) || paths.some(key => sequence.get(key) !== expected))
         throw Error('Incomplete openings or uneven sample counts in ' + file)
 }

@@ -23,3 +23,12 @@ MotionLab-NOTICES.txt 列出组件示例依赖的许可。
     .\Flywheel-UI.cmd --preheat=256
     .\Flywheel-UI.cmd --preheat=256 --responsive .\MotionLab.html
 自检命令为 .\Flywheel-UI.cmd --smoke。
+
+GraalVM Community 25 用户可以试用独立的快速启动入口。仅影响此次桌面进程，
+设置 Java 堆上限 960 MiB 并调整编译选项。其他 JVM 请使用原入口。
+    .\Flywheel-UI-Quick.cmd
+    .\Flywheel-UI-Quick.cmd --responsive .\MotionLab.html
+    .\Flywheel-UI-Quick.cmd --preheat=256
+快速启动默认不预热。长时间工作的页面请参考实测报告选择入口。
+在时长按钮上按方向键展开选项，按 Home、End 或方向键选择，Enter 应用，
+Esc 关闭菜单并回到按钮。再次按 Esc 退出。

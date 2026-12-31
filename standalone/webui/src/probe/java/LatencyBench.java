@@ -43,8 +43,16 @@ public final class LatencyBench {
 			int warmClicks = args.length < 4 ? 0 : Integer.parseInt(args[3]);
 			try {
 				if (warmClicks > 0) warm(warmClicks);
-				for (int run = 1; run <= 2; run++) bench.exercise(run, samples);
-				if (args.length > 4 && args[4].equals("motion")) bench.motion(samples);
+				String fixture = args.length > 4 ? args[4] : "shape";
+				if (fixture.equals("component")) {
+					String html = Files.readString(Path.of(args.length > 5 ? args[5] : "src/desktop/MotionLab.html"));
+					for (int run = 1; run <= 2; run++) bench.component(run, samples, html);
+				} else {
+					if (!fixture.equals("motion") && !fixture.equals("shape"))
+						throw new IllegalArgumentException("Expected shape, motion or component");
+					for (int run = 1; run <= 2; run++) bench.exercise(run, samples);
+					if (fixture.equals("motion")) bench.motion(samples);
+				}
 			} finally {
 				WebPage.shutdown();
 			}
@@ -112,6 +120,66 @@ public final class LatencyBench {
 				report(kind, times);
 			}
 		}
+	}
+
+	// Make the Vue SFC the first document of a fresh VM. Measure both the cost
+	// of opening the menu (including Floating UI) and selecting an option.
+	private void component(int run, int samples, String html) {
+		long bytes = allocated(), start = System.nanoTime();
+		try (var page = new WebPage(html)) {
+			page.advance(0);
+			paint(page);
+			long first = System.nanoTime();
+			log(run, "startup", 0, first - start, allocated() - bytes, page);
+			long[] opening = new long[samples], selecting = new long[samples], hovering = new long[samples];
+			for (int i = 1; i <= WARM + samples; i++) {
+				long elapsed = menuInput(page, run, "click", i, 705, 241);
+				// Assertions run only after the timed snapshot. The next click depends
+				// on the actual position of the popup, not a JS action shortcut.
+				if (i == 1) {
+					String position = page.evaluate("""
+							(() => {
+							    const a = document.querySelector('#duration').getBoundingClientRect();
+							    const b = document.querySelector('#options').getBoundingClientRect();
+							    return Math.abs(b.right - a.right) <= 1 && Math.abs(b.top - a.bottom - 8) <= 1;
+							})()""");
+					if (!"true".equals(position)) throw new AssertionError("Misplaced menu");
+				}
+				boolean shortTime = i % 2 == 1;
+				long chosen = menuInput(page, run, "select", i, 755, shortTime ? 300 : 376);
+				if (!(shortTime ? "duration:400" : "duration:1200").equals(page.pollAction()))
+					throw new AssertionError("Unexpected selection " + i);
+				if (i > WARM) {
+					opening[i-WARM-1] = elapsed;
+					selecting[i-WARM-1] = chosen;
+				}
+			}
+			for (int i = 1; i <= WARM + samples; i++) {
+				long elapsed = menuInput(page, run, "hover", i, 705, i % 2 == 1 ? 241 : 386);
+				if (i > WARM) hovering[i-WARM-1] = elapsed;
+			}
+			report("open menu", opening);
+			report("select option", selecting);
+			report("hover", hovering);
+		}
+	}
+
+	private long menuInput(WebPage page, int run, String kind, int index, int x, int y) {
+		page.trace().reset();
+		long bytes = allocated(), start = System.nanoTime();
+		if (kind.equals("hover")) {
+			page.move(x, y);
+		} else {
+			page.mouse(x, y, true);
+			page.mouse(x, y, false);
+		}
+		paint(page);
+		long elapsed = System.nanoTime() - start;
+		long used = allocated() - bytes;
+		log(run, kind, index, elapsed, used, page);
+		if (page.trace().sample().painted() == 0) throw new AssertionError("No " + kind + " update " + index);
+		if (index == 1) System.out.printf("%s first %.3f ms%n", kind, elapsed / 1e6);
+		return elapsed;
 	}
 
 	private void motion(int samples) throws Exception {
