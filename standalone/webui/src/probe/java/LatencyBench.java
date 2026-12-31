@@ -4,6 +4,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.lwjgl.opengl.GL43C;
 
@@ -32,15 +34,38 @@ public final class LatencyBench {
 		Path path = Path.of("build/reports/latency", args.length < 2 ? mode + ".csv" : args[1]);
 		Files.createDirectories(path.getParent());
 		int samples = args.length < 3 ? 120 : Integer.parseInt(args[2]);
+		if (samples < 1 || samples > 5000) throw new IllegalArgumentException("Expected 1..5000 samples");
 		boolean gpu = mode.equals("gl");
 		if (!gpu && !mode.equals("cpu")) throw new IllegalArgumentException("Expected cpu or gl");
 		try (var window = gpu ? new ProbeWindow(false) : null; var writer = new PrintWriter(Files.newBufferedWriter(path))) {
-			writer.println("open,case,index,total_ns,allocated_B,event_ns,checkpoint_ns,style_ns,layout_ns,emit_ns,paint_bridge_ns,measure_ns,raster_ns,submit_ns,commands,measures,layouts,visits,painted,passes,draws,upload_B");
+			writer.println("open,case,index,total_ns,allocated_B,event_ns,checkpoint_ns,style_ns,layout_ns,emit_ns,paint_bridge_ns,measure_ns,raster_ns,submit_ns,commands,measures,layouts,visits,painted,passes,draws,upload_B,vue_ns,text_raster_ns,svg_raster_ns,callbacks_ns");
 			var bench = new LatencyBench(writer, gpu);
-			for (int run = 1; run <= 2; run++) bench.exercise(run, samples);
+			int warmClicks = args.length < 4 ? 0 : Integer.parseInt(args[3]);
+			try {
+				if (warmClicks > 0) warm(warmClicks);
+				for (int run = 1; run <= 2; run++) bench.exercise(run, samples);
+				if (args.length > 4 && args[4].equals("motion")) bench.motion(samples);
+			} finally {
+				WebPage.shutdown();
+			}
 			if (writer.checkError()) throw new IllegalStateException("Failed to write " + path);
 		}
 		System.out.println("PASS " + path);
+	}
+
+	private static void warm(int clicks) throws Exception {
+		var memory = ManagementFactory.getMemoryMXBean();
+		long before = memory.getHeapMemoryUsage().getUsed();
+		long start = System.nanoTime();
+		try (var worker = Executors.newSingleThreadExecutor()) {
+			long initial = worker.submit(LatencyBench::allocated).get();
+			WebPage.warmUpAsync(worker, clicks).get(240, TimeUnit.SECONDS);
+			long elapsed = System.nanoTime() - start;
+			long total = worker.submit(LatencyBench::allocated).get() - initial;
+			long after = memory.getHeapMemoryUsage().getUsed();
+			System.out.printf("Warm-up %,d clicks: %.2f ms, %.1f MiB allocated on worker, heap %.1f -> %.1f MiB%n",
+					clicks, elapsed / 1e6, total / 1048576., before / 1048576., after / 1048576.);
+		}
 	}
 
 	private static long allocated() {
@@ -89,19 +114,50 @@ public final class LatencyBench {
 		}
 	}
 
+	private void motion(int samples) throws Exception {
+		String html = Files.readString(Path.of("src/desktop/MotionLab.html"));
+		try (var page = new WebPage(html)) {
+			long initialBytes = allocated(), init = System.nanoTime();
+			page.advance(0);
+			paint(page);
+			log(3, "sfc-initial-paint", 0, System.nanoTime()-init, allocated()-initialBytes, page);
+			page.mouse(834,305,true);
+			page.mouse(834,305,false);
+			page.mouse(696,387,true);
+			page.mouse(696,387,false);
+			if (!"repeat:true".equals(page.pollAction()) || !"play".equals(page.pollAction()))
+				throw new AssertionError("SFC not playing");
+			paint(page);
+			long[] times = new long[samples];
+			for (int i = 1; i <= WARM + samples; i++) {
+				page.trace().reset();
+				long bytes = allocated(), start = System.nanoTime();
+				page.advance(i * (1000. / 60));
+				paint(page);
+				long elapsed = System.nanoTime() - start;
+				long used = allocated() - bytes;
+				if (page.trace().sample().painted() == 0) throw new AssertionError("No motion in frame " + i);
+				log(3, "motion", i, elapsed, used, page);
+				if (i > WARM) times[i-WARM-1] = elapsed;
+			}
+			report("motion", times);
+		}
+	}
+
 	private void log(int run, String kind, int index, long elapsed, long used, WebPage page) {
 		PageTrace.Sample s = page.trace().sample();
-		out.printf("%d,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d%n",
+		out.printf("%d,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d%n",
 				run, kind, index, elapsed, used, s.dispatch(), s.checkpoint(), s.style(), s.layout(),
 				s.emit(), s.paint(), s.measure(), s.raster(), s.submit(), s.commands(), s.measures(),
-				s.layouts(), s.visits(), s.painted(), s.passes(), page.lastDrawCalls(), page.lastUploadBytes());
+				s.layouts(), s.visits(), s.painted(), s.passes(), page.lastDrawCalls(), page.lastUploadBytes(),
+				s.vue(), s.glyphs(), s.vectors(), s.callbacks());
 	}
 
 	private static void report(String label, long[] samples) {
 		Arrays.sort(samples);
 		int n = samples.length;
-		System.out.printf("%s n=%d p50 %.3f p95 %.3f", label, n,
-				(samples[(n-1)/2] + samples[n/2])/2e6, samples[(int) Math.ceil(n * .95) - 1]/1e6);
+		System.out.printf("%s n=%d p50 %.3f", label, n, (samples[(n-1)/2] + samples[n/2])/2e6);
+		if (n >= 20) System.out.printf(" p95 %.3f", samples[(int) Math.ceil(n * .95) - 1]/1e6);
 		if (n >= 100) System.out.printf(" p99 %.3f", samples[(int) Math.ceil(n * .99) - 1]/1e6);
 		System.out.println(" ms");
 	}
