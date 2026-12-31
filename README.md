@@ -12,6 +12,44 @@
 > 由于 `ResourceLocation` 改名为 `Identifier`，**API 与官方版二进制不兼容**（属永久性基线差异，japicmp 棘轮已确认无新增不兼容）。
 > **Alpha 状态：非官方发布版，仅供 AIC 及协作者使用。** 官方项目见 [Engine-Room/Flywheel](https://github.com/Engine-Room/Flywheel)。
 
+### 下游模组开发指南（CurseMaven）
+
+适用于 Minecraft 26.1.2、NeoForge ModDev、Java 25。YSM-AIC、TaCZ-AIC 等下游编译时只需引入 Flywheel-AIC 主模组。当前工作树用于构建 GUI SDK，需要 GPU 扩展时请使用 [AIC GUI 宿主分支](https://github.com/dalizi2333/Flywheel-AIC/tree/26.1.2/aic-gui-hosts) 的模组产物。**当前尚无公开文件 ID**，联调可直接用下面的本机命令。
+
+1. 复制 [flywheel-consumer.gradle](standalone/webui/sdk/flywheel-consumer.gradle) 到下游项目的 `gradle/`，在应用 Java 和 ModDev 插件后引入。移除原先指向同级仓库的 Flywheel 文件依赖和路径检查。
+
+   ```groovy
+   apply from: 'gradle/flywheel-consumer.gradle'
+   ```
+
+2. 在下游模组目录运行以下命令。编译和专服无需 GUI。可选的 [GUI SDK](standalone/webui/sdk/README.md) 可在本仓库的 `standalone/webui` 下用 `./gradlew guiSdkZip` 构建，产物在 `build/distributions/`。
+
+   ```bash
+   ./gradlew compileJava -PflywheelJar=/path/to/flywheel-aic.jar
+   ./gradlew runClient -PflywheelJar=/path/to/flywheel-aic.jar -PguiSdkZip=/path/to/Flywheel-AIC-GUI.zip
+   ```
+
+3. 文件发布后，在下游的 `gradle.properties` 提交固定版本的数字 ID。按 [CurseMaven 说明](https://www.cursemaven.com/) 从 CurseForge 项目页获取项目 ID，从具体文件页 URL 获取文件 ID。下面均为占位符。若 SDK 没有可解析的独立文件，删掉第二项并继续使用本机 ZIP。
+
+   ```properties
+   flywheelCurse=<主模组项目ID>:<主模组文件ID>
+   guiSdkCurse=<SDK项目ID>:<SDK文件ID>
+   ```
+
+   脚本将第一项解析为 `curse.maven:flywheel-aic-项目ID:文件ID`。第二项仅由客户端开发任务解压到 `build/flywheel-gui/lib`，不进入模组类路径。设置本机参数时会覆盖对应的远端文件。若项目只允许在 settings.gradle 声明仓库，把脚本的 repositories 块移入 dependencyResolutionManagement。
+
+4. 在下游的 `META-INF/neoforge.mods.toml` 声明必需依赖。将 `ysm_aic` 换成自己的模组 ID，按实际使用的 API 选择版本范围。
+
+   ```toml
+   [[dependencies.ysm_aic]]
+   modId="flywheel_aic"
+   type="required"
+   versionRange="[1.0.7.6,1.1)"
+   side="BOTH"
+   ```
+
+CurseMaven 不会根据 NeoForge 元数据递归安装其他 Mod。下游使用的其他依赖要分别声明，并在 CurseForge 发布文件时标注必需关系。客户端与专服各安装一份 Flywheel-AIC，它同时提供 `flywheel` 和 `flywheel_aic`。不要内嵌 Flywheel、重复安装官方版，或把 GUI 的 Graal 运行库放进 `mods`。
+
 ### Flywheel GUI
 
 NeoForge 客户端从现有 Flywheel-AIC 依赖使用 [BundledPage](common/src/api/java/dev/engine_room/flywheel/api/gui/BundledPage.java)。在 `standalone/webui` 执行 `./gradlew guiSdkSmoke` 构建并验证共享运行库。各模组提供自己的页面和操作处理器。详见[客户端接入](standalone/webui/sdk/README.md)、[已验证的 Web 能力](standalone/webui/COMPATIBILITY.md)和 [Stage 旧项目迁移](standalone/stage/README.md)。常规渲染和专用服务端无需加载 GUI 运行库。

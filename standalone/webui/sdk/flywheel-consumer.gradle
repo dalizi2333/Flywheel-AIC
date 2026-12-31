@@ -19,9 +19,15 @@ dependencies {
 }
 
 // Optional trusted SDK. Keep Graal and the JS/Wasm engines off the mod classpath.
-// guiSdkZip accepts a local file. guiSdkModule accepts a separate Maven ZIP artifact.
+// Use the SDK file ID, never the mod file ID. Local ZIPs override remote coordinates.
 def sdk = providers.gradleProperty('guiSdkZip').orNull
 def module = providers.gradleProperty('guiSdkModule').orNull
+def sdkIds = providers.gradleProperty('guiSdkCurse').orNull
+if (!sdk && sdkIds) {
+    if (!(sdkIds ==~ /[0-9]+:[0-9]+/) || sdkIds == ids)
+        throw new GradleException('guiSdkCurse requires PROJECT_ID:SDK_FILE_ID distinct from flywheelCurse')
+    module = "curse.maven:flywheel-aic-gui-${sdkIds}"
+}
 if (sdk || module) {
     def bundle = configurations.create('flywheelGuiBundle') {
         canBeConsumed = false
@@ -30,7 +36,13 @@ if (sdk || module) {
     dependencies.add(bundle.name, sdk ? files(sdk) : "${module}@zip")
     def destination = layout.buildDirectory.dir('flywheel-gui')
     def prepare = tasks.register('prepareFlywheelGui', Sync) {
-        from({ zipTree(bundle.singleFile) }) { include 'lib/**' }
+        // Sync skips doLast on NO-SOURCE, so reject a wrong file before filtering.
+        from({
+            def archive = zipTree(bundle.singleFile)
+            if (archive.matching { include 'lib/flywheel-ui-*-runtime.jar' }.isEmpty())
+                throw new GradleException('Missing Flywheel UI runtime. Check the SDK file ID.')
+            archive
+        }) { include 'lib/**' }
         into destination
         doLast {
             for (name in ['THIRD-PARTY-NOTICES.txt', 'DToA.java.txt']) {

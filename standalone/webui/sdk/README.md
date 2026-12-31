@@ -44,5 +44,5 @@ apply from: 'gradle/flywheel-consumer.gradle'
 替换旧的同级仓库路径、Flywheel 的 compileOnly/runtimeOnly/testImplementation 和本地 JAR 存在检查。保留 neoforge.mods.toml 里的 flywheel_aic 必需依赖、版本范围和其他 Mod 依赖。已有 localRuntime 配置的项目可以用它替代示例的 runtimeOnly。请勿将 Flywheel 或 GUI 运行库加入 Jar-in-Jar。
 
 * 发布前可使用 `-PflywheelJar=<本机主模组 JAR>`。发布后把 `flywheelCurse=项目数字ID:文件数字ID` 写入 gradle.properties，固定具体文件。本机参数优先。CurseMaven 只负责取这个文件，不会根据 NeoForge 元数据递归安装其他模组。
-* 编译、服务端、原生界面均无需 SDK。需要 WebGUI 的 Gradle runClient 或 runProbe 可以加 `-PguiSdkZip=<可信的 SDK ZIP 路径>`，或者在声明了可信 Maven 仓库后使用 `-PguiSdkModule=group:artifact:version` 指向单独发布的 ZIP。两者任选一个，原有 guiBundle 手动路径不要同时启用。示例没有预设尚未发布的线上坐标。
+* 编译、服务端、原生界面均无需 SDK。需要 WebGUI 的 Gradle runClient 或 runProbe 可以加 `-PguiSdkZip=<可信的 SDK ZIP 路径>`，若 SDK ZIP 已作为独立文件发布且 CurseMaven 可访问，也可以设置 `guiSdkCurse=项目数字ID:SDK文件数字ID`。SDK 和主模组的文件 ID 必须不同。本机 ZIP 优先。不要同时启用原有的 guiBundle 手动路径。示例没有预设尚未发布的线上坐标。
 * prepareFlywheelGui 仅解压 lib 到 build/flywheel-gui，保留许可目录。IDE 直接启动时可先执行该任务，再按上文设置 JVM 参数。SDK 内是可执行代码，使用固定版本和 Gradle dependency verification 核验远端文件。
