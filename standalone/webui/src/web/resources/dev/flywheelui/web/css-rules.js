@@ -1,6 +1,6 @@
 // LinkeDOM supplies css-what tokens and css-select predicates. Keep cascade
 // metadata separate from the compiled selector, which may reorder its tokens.
-(({until, split, uncomment, condition, media, isColor}) => {
+(({until, split, uncomment, condition, media, isColor}, grid) => {
     const sides = ['top','right','bottom','left'];
     const corners = ['top-left','top-right','bottom-right','bottom-left'];
     const pair = {
@@ -9,6 +9,7 @@
         'place-content':['align-content','justify-content']
     };
     const logical = {
+        'grid-column-gap':'column-gap', 'grid-row-gap':'row-gap',
         'inline-size':'width', 'block-size':'height',
         'min-inline-size':'min-width', 'min-block-size':'min-height',
         'max-inline-size':'max-width', 'max-block-size':'max-height'
@@ -29,6 +30,10 @@
     const borderStyle = /^(none|hidden|solid|dotted|dashed|double|groove|ridge|inset|outset)$/;
     function expand(key, value, write) {
         if (Object.hasOwn(logical,key)) return write(logical[key],value);
+        if (key === 'grid-gap') key = 'gap';
+        else if (key === 'grid' || key.startsWith('grid-')) return grid.expand(key,value,write);
+        if (key === 'display' && /^(?:(?:block|inline) )?(?:inline-)?grid$/i.test(value))
+            return write(key,/^inline/i.test(value) ? 'inline-grid' : 'grid');
         if (Object.hasOwn(pair,key)) {
             const parts = split(value);
             if (parts.length < 1 || parts.length > 2) return;
@@ -63,12 +68,28 @@
                 write('border-' + side + '-color',color);
             }
         } else if (key === 'background') {
-            if (wide.test(value) || /var\(/i.test(value) || isColor(value)) write('background-color',value);
-            else {
-                const parts = split(value);
-                write('background-color',parts.find(isColor) || 'transparent');
-                write('background-image',parts.find(x => /^(url|[\w-]*gradient)\(/i.test(x)) || 'none');
+            // Split only at top-level separators. Data URLs can contain '/', ';' and ','.
+            const reset = wide.test(value);
+            const simple = reset || /^var\(/i.test(value) || isColor(value);
+            let image, color = simple ? value : null;
+            const position = [], size = [], repeat = [], boxes = [];
+            if (!simple) {
+                const parts = split(value,'/');
+                for (let i = 0; i < parts.length; i++) for (const part of split(parts[i])) {
+                    if (/^(url|[\w-]*gradient)\(/i.test(part)) image ??= part;
+                    else if (isColor(part)) color = part;
+                    else if (/^(repeat|no-repeat|repeat-x|repeat-y)$/.test(part)) repeat.push(part);
+                    else if (/^(border|padding|content)-box$/.test(part)) boxes.push(part);
+                    else if (!/^(none|fixed|local|scroll)$/.test(part)) (i ? size : position).push(part);
+                }
             }
+            write('background-color',color || 'transparent');
+            write('background-image',reset ? value : image || 'none');
+            write('background-position',reset ? value : position.join(' ') || '0% 0%');
+            write('background-size',reset ? value : size.join(' ') || 'auto');
+            write('background-repeat',reset ? value : repeat.join(' ') || 'repeat');
+            write('background-origin',reset ? value : boxes[0] || 'padding-box');
+            write('background-clip',reset ? value : boxes.at(-1) || 'border-box');
         } else if (key === 'flex') {
             let grow = value, shrink = value, basis = value;
             if (value === 'none') [grow,shrink,basis] = ['0','0','auto'];
@@ -461,7 +482,9 @@
         if (i < 1) return false;
         const name = expr.slice(0,i).trim(), v = expr.slice(i + 1).trim();
         if (/^(color|background-color)$/.test(name)) return isColor(v);
-        if (name === 'display') return /^(none|block|flex|inline-flex)$/.test(v);
+        if (name === 'display') return /^(none|block|flex|inline-flex|grid|inline-grid|block grid|inline grid)$/i.test(v);
+        if (name === 'grid' || name.startsWith('grid-'))
+            return /^grid-(?:(?:row|column)-)?gap$/.test(name) || grid.expand(name,v);
         return /^(--|margin|padding|inset|gap|flex|width|height|opacity|border|transform|translate|scale|rotate|font|transition|animation)/.test(name);
     }
     function parse(sheet, text, container, selector = null, depth = 0) {
@@ -532,5 +555,7 @@
         sheet.parsedFrames.set(name,result);
         return result;
     }
-    return {rules, declarations, property, getInline, setInline, expand, affected, pseudoRelevant, matched, withInline, keyframes};
+    return {rules, declarations, property, getInline, setInline, expand, affected, pseudoRelevant, matched, withInline,
+        keyframes,supports:(property,value) => value === undefined ?
+            condition(String(property).trim(),supports) : supports(property + ':' + value)};
 })

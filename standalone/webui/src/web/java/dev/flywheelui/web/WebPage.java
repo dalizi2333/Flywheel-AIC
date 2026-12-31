@@ -148,13 +148,23 @@ public final class WebPage implements AutoCloseable {
 			js.putMember("__reset", (ProxyExecutable) a -> {
 				int count = a[0].asInt();
 				if (count < 0 || count > 16384) throw new IllegalArgumentException("Invalid slot count");
-				slots = new Command[count * 6];
+				slots = new Command[count * 8];
 				return null;
 			});
 			js.putMember("__paint", (ProxyExecutable) this::paint);
 			context.eval(runtime.resource("dom.mjs", () -> Source.newBuilder("js", resource("/dev/flywheelui/vendor/linkedom/worker.js") + """
 					const env = parseHTML(globalThis.__html);
 					delete globalThis.__html;
+					// The pinned LinkeDOM Image(w) constructor also sets height to w.
+					// Preserve the natural ratio when only one hint was supplied.
+					env.document[IMAGE] = globalThis.Image = function Image(width, height) {
+						if (!new.target) throw TypeError("Image requires new");
+						const img = env.document.createElement("img");
+						if (width !== undefined) img.width = width;
+						if (height !== undefined) img.height = height;
+						return img;
+					};
+					globalThis.Image.prototype = env.window.HTMLImageElement.prototype;
 					const parser = parseHTML('<html><head></head><body></body></html>').document;
 					globalThis.__styleElement = () => parser.createElement('style');
 					// Pinned worker.js embeds css-select. Compile once without caching ancestor
@@ -174,9 +184,12 @@ public final class WebPage implements AutoCloseable {
 					runtime.wasm(() -> Base64.getEncoder().encodeToString(bytes("/dev/flywheelui/layout/taffy.wasm"))));
 			eval("/dev/flywheelui/vendor/vue/vue.global.prod.js");
 			var values = eval("css-values.js");
-			var css = eval("style.js").execute(values, eval("css-rules.js").execute(values));
+			var grid = eval("css-grid.js").execute(values);
+			var css = eval("style.js").execute(values, eval("css-rules.js").execute(values, grid), grid, eval("decoration.js").execute(values));
 			var clock = eval("timeline.js").execute(eval("transforms.js"), eval("effects.js"));
-			bridge = eval("page.js").execute(css, clock, eval("api.js"), eval("scene.js"));
+			var images = eval("images.js").execute((ProxyExecutable) Bitmap::decode,
+					eval("canvas.js").execute((ProxyExecutable) CanvasSurface::create));
+			bridge = eval("page.js").execute(css, clock, eval("api.js"), eval("scene.js"), images);
 			timeline = bridge.getMember("timeline");
 			Value scripts = bridge.invokeMember("scripts");
 			for (int i = 0; i < scripts.getArraySize(); i++) {
@@ -235,6 +248,13 @@ public final class WebPage implements AutoCloseable {
 		if (a.length == 12) {
 			String svg = a[11].asString();
 			slots[index] = (target, fonts, deviceScale) -> SvgTile.paint(target, svg, deviceScale, x, y, w, h, color, clip);
+		} else if (a.length == 15) {
+			var offset = a[14];
+			slots[index] = new ShadowTile(x, y, w, h, color, clip, number(a[11]), number(a[12]), number(a[13]),
+					number(offset.getArrayElement(0)), number(offset.getArrayElement(1)), number(offset.getArrayElement(2)));
+		} else if (a.length == 16) {
+			var fit = BitmapTile.Fit.read(a[12], w, h, number(a[13]), number(a[14]), a[15].asBoolean());
+			slots[index] = new BitmapTile(a[11].asProxyObject(), x, y, w, h, fit, color, clip);
 		} else if (a.length == 13 || a.length == 14) {
 			var box = new UiFrame.Box(x, y, w, h, number(a[11]), number(a[12]), color);
 			slots[index] = (target, fonts, deviceScale) -> target.box(box, clip);

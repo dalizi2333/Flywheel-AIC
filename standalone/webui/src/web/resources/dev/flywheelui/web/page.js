@@ -1,4 +1,4 @@
-((css, makeTimeline, makeApi, makeScene) => {
+((css, makeTimeline, makeApi, makeScene, makeImages) => {
     let lastX, lastY, pointerDown = false, canceledKey = null;
     let hover = null, pressed = null, focus = null, api, scene;
     window.aicSend = __send;
@@ -9,7 +9,9 @@
     const timeline = makeTimeline({
         css, flush:() => scene.flush(), invalidate:node => scene.invalidate(node)
     });
-    scene = makeScene({css,timeline,getApi:() => api, refreshPseudos() {
+    const images = makeImages({css,timeline,measure:node => api.measure(node),
+        invalidate:(node,geometry) => { if (node.isConnected) scene.invalidate(node,1,geometry); }});
+    scene = makeScene({css,timeline,images,getApi:() => api, refreshPseudos() {
         path(hover,'hover',false);
         path(pressed,'active',false);
     }});
@@ -55,6 +57,7 @@
 
 
     function scripts() {
+        images.scan(document);
         const result = [];
         for (const script of document.querySelectorAll('script')) {
             if (script.src || script.type === 'module') throw Error('Expected inline classic scripts');
@@ -64,7 +67,7 @@
     }
     function ready() {
         document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
-        window.dispatchEvent(new Event('load'));
+        images.ready(() => window.dispatchEvent(new Event('load')));
     }
     function path(node, pseudo, notify = true) {
         const key = 'data-fw-' + pseudo;

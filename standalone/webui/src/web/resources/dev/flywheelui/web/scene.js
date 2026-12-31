@@ -1,7 +1,7 @@
 // Retain one entry per rendered DOM node and one slot range per entry. Geometry
 // remains in logical CSS pixels. Rebuild when the selector or tree dependency is
 // non-local, otherwise replace only the affected slots.
-(({ css, timeline, getApi, refreshPseudos }) => {
+(({ css, timeline, images, getApi, refreshPseudos }) => {
     const measurements = new Map();
     const edits = new Map();
     const changedText = new Set();
@@ -44,7 +44,8 @@
             return svg ? invalidate(svg) : invalidate();
         }
         if (name === 'hidden' || isInput(node) && (name === 'value' || name === 'placeholder' || name === 'type')) return invalidate();
-        if (scope || isSvg(node) || isInput(node)) invalidate(node,scope || 1,!synthetic || sheets.hitStates.has(name));
+        if (scope || isSvg(node) || isInput(node) || images.replaced(node) && ['src','width','height'].includes(name))
+            invalidate(node,scope || 1,!synthetic || sheets.hitStates.has(name));
     }
     function mutations(records) {
         for (const record of records) {
@@ -120,12 +121,14 @@
             boxes = layoutTree(resolved, width, height, measureLeaf);
             passes++;
         }
+        if (boxes.gridTracks) for (const [index,tracks] of boxes.gridTracks) tree[index].gridTracks = tracks;
         return passes;
     }
 
     function style(node, parent) {
         const base = css.style(node, parent, sheets);
-        return timeline.style(node, base, parent, sheets);
+        const current = timeline.style(node, base, parent, sheets);
+        return images.replaced(node) ? images.style(node,current) : current;
     }
     function visit(source, parent, inherited, preserve = false) {
         if (tree.length >= 16384) throw Error('Page exceeds 16384 layout nodes');
@@ -150,7 +153,7 @@
             let value = source.value || source.placeholder;
             if (source.type === 'password' && source.value) value = '•'.repeat(Array.from(source.value).length);
             if (value) visit(document.createTextNode(value), index, s, true);
-        } else if (!isSvg(source)) {
+        } else if (!isSvg(source) && !images.replaced(source)) {
             for (const child of source.childNodes) visit(child, index, s);
         }
         entry.end = tree.length;
@@ -185,7 +188,7 @@
         for (let i = 1; i < tree.length; i++) {
             const {parent, node, s} = tree[i];
             const owner = contexts[parent];
-            const z = node && (positioned(s) || tree[parent].s.display?.includes('flex')) ? level(s) : null;
+            const z = node && (positioned(s) || /(?:flex|grid)$/.test(tree[parent].s.display)) ? level(s) : null;
             if (node && (z != null || isolates(s))) {
                 const child = context(i,z ?? 0);
                 (child.z < 0 ? owner.before : owner.after).push(child);
@@ -334,7 +337,7 @@
         ] : clip;
         entry.x = x; entry.y = y; entry.w = w; entry.h = h; entry.m = m; entry.outerClip = clip;
         api.visual(i,l,t,right-l,bottom-t,clip);
-        const start = (entry.slot ?? i) * 6;
+        const start = (entry.slot ?? i) * 8;
         let count = 0;
         entry.inert = !!(p ? p.inert : document.documentElement.hasAttribute('inert')) || !!node?.hasAttribute('inert');
         entry.hit = false;
@@ -347,11 +350,13 @@
                 const [r,n] = css.corner(s,w,h);
                 entry.r = r; entry.n = n;
                 entry.hit = !entry.inert && s['pointer-events'] !== 'none';
+                if (s['box-shadow'] && s['box-shadow'] !== 'none') count += css.shadow(entry,start+count,clip,r);
                 const bg = css.color(s['background-color'], s.alpha);
                 if (bg >>> 24) __paint(start + count++,m,x,y,w,h,...clip,bg,r,n);
-                if (isSvg(node)) {
-                    const svg = node.outerHTML.replace(/currentColor/gi, s.color || '#000');
-                    __paint(start + count++,m,x,y,w,h,...clip,css.color('white', s.alpha),svg);
+                if (s['background-image'] && s['background-image'] !== 'none')
+                    count += images.background(start+count,entry,clip) || css.gradient(entry,start+count,clip,r);
+                if (isSvg(node) || images.replaced(node)) {
+                    count += images.paint(start+count,entry,clip);
                 } else if (isInput(node)) {
                     const marker = api.selectionPaint?.(node,x,y,w,h);
                     if (marker) __paint(start + count++,m,marker.x,marker.y,marker.w,marker.h,...clip,

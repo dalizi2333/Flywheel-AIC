@@ -1,11 +1,11 @@
 // Cascade, inheritance and the style-to-Taffy bridge. No DOM identity is kept
 // in a computed style, so identical sibling styles and layout rows can be shared.
-((values, selectors) => {
+((values, selectors, grid, decorations) => {
     const {length, color, media, until, setRootSize} = values;
     const {rules, declarations, property, expand, affected, pseudoRelevant, matched, withInline, keyframes} = selectors;
     const inherited = ['color', 'font-size', 'font-family', 'font-weight', 'font-style', 'line-height',
         'text-align', 'white-space', 'pointer-events', 'visibility', 'cursor', 'letter-spacing', 'word-spacing',
-        'text-transform', 'direction', 'user-select', 'fill', 'stroke'];
+        'text-transform', 'direction', 'user-select', 'fill', 'stroke', 'image-rendering'];
     const inheritedSet = new Set(inherited);
     const explicit = new WeakMap(), customs = new WeakMap(), priorities = new WeakMap();
     const unresolvedColors = new WeakMap();
@@ -329,8 +329,9 @@
             return r;
         }
         const flex = s.display === 'flex' || s.display === 'inline-flex';
+        const isGrid = s.display === 'grid' || s.display === 'inline-grid';
         r[1] = ({relative:0, absolute:1, fixed:256}[s.position] ?? 128)
-            | (flex ? 0 : 8) | (s['box-sizing'] === 'border-box' ? 0 : 16)
+            | (flex || isGrid ? 0 : 8) | (s['box-sizing'] === 'border-box' ? 0 : 16)
             | (s['flex-wrap'] === 'wrap' ? 32 : s['flex-wrap'] === 'wrap-reverse' ? 64 : 0);
         r[2] = index(directions,s['flex-direction']);
         r[3] = index(justify,s['justify-content']);
@@ -339,7 +340,7 @@
         const grow = length(s['flex-grow']), shrink = length(s['flex-shrink']);
         r[6] = grow >= 0 ? grow : 0;
         r[7] = shrink >= 0 ? shrink : 1;
-        let deferred;
+        let deferred = grid.row(r,s,index,align);
         const set = (i, v, extra = 0) => {
             if (extra) r[i] = extra;
             if (!v) return;
@@ -380,11 +381,12 @@
     }
 
     function sameExpressions(a,b) {
+        if (a.grid !== b.grid && (!a.grid || !b.grid || !same(a.grid,b.grid))) return false;
         if (!pending || a === b) return true;
         const x = expressions.get(a), y = expressions.get(b);
         if (x === y) return true;
         if (!x || !y || x.length !== y.length) return false;
-        return x.every((v,i) => v.slot === y[i].slot && v.value === y[i].value && v.extra === y[i].extra &&
+        return x.every((v,i) => v.slot === y[i].slot && v.axis === y[i].axis && v.value === y[i].value && v.extra === y[i].extra &&
             v.em === y[i].em && v.rem === y[i].rem);
     }
     // Pure percentages stay percentages in Taffy. Only mixed expressions
@@ -424,18 +426,19 @@
             const absolute = !!(original[1] & 1);
             if (original[1] & 256) parent = -1;
             else if (absolute) while (parent > 0 && rows[parent][1] & 128) parent = rows[parent][0];
-            for (const {slot,value,extra,em,rem} of list) {
-                const vertical = slot === 10 || slot === 12 || slot === 14 || slot === 17 || slot === 27 ||
+            for (const {axis,slot,value,extra = 0,em,rem} of list) {
+                const vertical = axis ? axis === 'rows' : slot === 10 || slot === 12 || slot === 14 || slot === 17 || slot === 27 ||
                     slot === 29 || slot === 15 && parent >= 0 && rows[parent][2] % 2 === 1;
-                const ref = slot === 16 || slot === 17 ? extent(i,vertical,false) : extent(parent,vertical,absolute);
+                const ref = axis || slot === 16 || slot === 17 ? extent(i,vertical,false) : extent(parent,vertical,absolute);
                 const n = length(value,em,ref,rem);
-                const resolved = extra + (slot < 22 ? Math.max(0,n) : n);
-                if (!Number.isFinite(resolved) || original[slot] === resolved) continue;
+                const resolved = extra + (axis || slot < 22 ? Math.max(0,n) : n);
+                if (!Number.isFinite(resolved) || (axis ? original.grid : original)[slot] === resolved) continue;
                 if (rows[i] === original) {
                     rows[i] = original.slice();
+                    if (original.grid) rows[i].grid = original.grid.slice();
                     expressions.set(rows[i],list);
                 }
-                rows[i][slot] = resolved;
+                (axis ? rows[i].grid : rows[i])[slot] = resolved;
                 changed = true;
             }
         }
@@ -450,7 +453,7 @@
             shape === 'square' ? 1024 : power != null ? 2 ** Math.max(0,Math.min(+power,30)) : 2;
         return [radius,exponent];
     }
-    return {rules, style, color, row, resolveRows, corner, media, declarations, property, keyframes, length, border,
-        getInline:selectors.getInline, setInline:selectors.setInline,
-        compute, resolve, affected, pseudoRelevant, inheritsChanged, sameExpressions, important};
+    return {...decorations, rules, style, color, row, resolveRows, corner, media, declarations, property, keyframes, length, border,
+        getInline:selectors.getInline, setInline:selectors.setInline, supports:selectors.supports, grid,
+        compute, resolve, affected, pseudoRelevant, inheritsChanged, sameExpressions, important, isColor:values.isColor};
 })

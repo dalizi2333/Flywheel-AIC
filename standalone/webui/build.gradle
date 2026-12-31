@@ -59,6 +59,10 @@ tasks.register('runtimeBundle', Sync) {
     renderProbe: 'RenderProbe',
     renderProbe33: 'RenderProbe',
     baseRenderProbe33: 'RenderProbe',
+    decorationProbe: 'DecorationProbe',
+    decorationProbe33: 'DecorationProbe',
+    imageProbe: 'ImageProbe',
+    imageProbe33: 'ImageProbe',
     pageProbe: 'PageProbe',
     pageProbe33: 'PageProbe',
     interactionBench: 'InteractionBench',
@@ -97,6 +101,7 @@ tasks.register('webUiCheck') {
     group = 'verification'
     description = 'Exercise GL 3.3/4.3, document runtime, shipped Vue components and the desktop bundle.'
     dependsOn 'check', 'glProbe', 'renderProbe', 'renderProbe33', 'baseRenderProbe33', 'layoutProbe',
+            'imageProbe', 'imageProbe33', 'decorationProbe', 'decorationProbe33',
             'pageProbe', 'pageProbe33', 'cssProbe', 'apiProbe', 'timelineProbe', 'runtimeProbe',
             'runtimeProbe33', 'componentProbe', 'componentProbe33', 'desktopSmoke', 'desktopPreheatSmoke'
 }

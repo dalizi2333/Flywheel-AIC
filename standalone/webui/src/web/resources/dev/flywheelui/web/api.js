@@ -271,6 +271,7 @@
         });
     }
     for (const type of ['resize','load']) handler(window,type);
+    for (const type of ['load','error']) handler(window.HTMLImageElement.prototype,type);
     for (const type of nativeTypes) {
         handler(element,type);
         if (Object.hasOwn(html,'on' + type)) handler(html,type);
@@ -511,6 +512,9 @@
     // Live CSSOM declarations. Values come from the cascade and used layout
     // dimensions, never by mutating CSS or creating a parallel style DOM.
     const defaults = {
+        'object-fit':'fill', 'object-position':'50% 50%', 'image-rendering':'auto',
+        'background-image':'none', 'background-size':'auto', 'background-position':'0% 0%',
+        'background-repeat':'repeat', 'background-origin':'padding-box', 'background-clip':'border-box',
         display:'block', position:'static', 'box-sizing':'content-box', 'z-index':'auto',
         'pointer-events':'auto', visibility:'visible', opacity:'1', 'background-color':'transparent',
         color:'black', 'font-size':'16px', 'font-weight':'400', 'font-family':'sans-serif',
@@ -518,6 +522,11 @@
         'overflow-y':'visible', overflow:'visible', transform:'none', 'transform-origin':'50% 50%',
         'flex-direction':'row', 'flex-grow':'0', 'flex-shrink':'1', 'flex-wrap':'nowrap', 'flex-basis':'auto',
         'justify-content':'normal', 'align-items':'normal', 'align-self':'auto',
+        'justify-items':'normal', 'justify-self':'auto', 'align-content':'normal',
+        'grid-template-columns':'none', 'grid-template-rows':'none', 'grid-template-areas':'none',
+        'grid-column-start':'auto', 'grid-column-end':'auto', 'grid-row-start':'auto', 'grid-row-end':'auto',
+        'grid-auto-columns':'auto', 'grid-auto-rows':'auto', 'grid-auto-flow':'row',
+        'column-gap':'normal', 'row-gap':'normal',
         'min-width':'auto', 'min-height':'auto', 'max-width':'none', 'max-height':'none',
         'writing-mode':'horizontal-tb', direction:'ltr', cursor:'auto', 'user-select':'auto', float:'none'
     };
@@ -544,7 +553,24 @@
     const px = n => (Math.round(n*10000)/10000) + 'px';
     function used(style,box,key) {
         if (key.startsWith('--')) return style[key] ?? '';
+        if (key.startsWith('grid-')) {
+            if (/^grid-(?:(?:row|column)-)?gap$/.test(key)) key = key.slice(5);
+            else {
+                const tracks = style.display === 'grid' || style.display === 'inline-grid' ? box?.entry.gridTracks : null;
+                const result = css.grid.used(style,tracks,key,px);
+                if (result != null) return result;
+            }
+        }
         const value = style[key] ?? defaults[key] ?? '';
+        if (key === 'row-gap' || key === 'column-gap') {
+            const size = cssLength(value,style.size);
+            return Number.isFinite(size) ? px(size) : value;
+        }
+        if (key === 'gap' || key === 'place-items' || key === 'place-self' || key === 'place-content') {
+            const a = used(style,box,key === 'gap' ? 'row-gap' : key.replace('place','align'));
+            const b = used(style,box,key === 'gap' ? 'column-gap' : key.replace('place','justify'));
+            return a === b ? a : a + ' ' + b;
+        }
         if (key === 'width' || key === 'height') {
             if (!box) return value || 'auto';
             const horizontal = key === 'width';
@@ -615,6 +641,8 @@
         });
     }
     G.getComputedStyle = getComputedStyle;
+    G.CSS ??= {};
+    G.CSS.supports = css.supports;
 
     // Overflow and viewport scrolling. All public scroll values are CSS pixels.
     // The next layout subtracts each ancestor's offset exactly once, before hit testing.
@@ -1721,6 +1749,6 @@
     method(document,'createRange',() => new Range());
     method(document,'getSelection',G.getSelection);
 
-    return {viewport,layout,visual,hasObservers,deliver,matchMedia,wheel,pointer,listens,startSelection,
+    return {viewport,layout,visual,measure,hasObservers,deliver,matchMedia,wheel,pointer,listens,startSelection,
         tab,blur,input,edit,composition,selectionPaint,editable:editingHost};
 })

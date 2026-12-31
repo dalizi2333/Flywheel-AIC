@@ -26,10 +26,14 @@ public final class CssProbe {
 					responsive(page);
 				}
 				selectors();
+				GridChecks.exercise();
 				System.out.println("PASS " + checks + " CSS checks on WebPage and OpenGL");
+			} else if (args[0].equals("--grid")) {
+				GridChecks.exercise();
+				System.out.println("PASS " + checks + " CSS Grid checks on WebPage and OpenGL");
 			} else if (args[0].equals("--fetch-wpt") || args[0].equals("--wpt")) {
 				wpt(args[0].equals("--fetch-wpt"), Pattern.compile(args.length > 1 ? args[1] : ".*"));
-			} else throw new IllegalArgumentException("Expected --[fetch-]wpt [path regex]");
+			} else throw new IllegalArgumentException("Expected --grid or --[fetch-]wpt [path regex]");
 		}
 	}
 
@@ -268,13 +272,13 @@ public final class CssProbe {
 		expect(page, "rect('tile')", "450,320,27,24");
 	}
 
-	private static void expect(WebPage page, String expr, String expected) {
+	static void expect(WebPage page, String expr, String expected) {
 		String result = page.evaluate(expr);
 		if (!expected.equals(result)) throw new AssertionError(expr + " expected " + expected + " got " + result);
 		checks++;
 	}
 
-	private static void draw(WebPage page, int width) {
+	static void draw(WebPage page, int width) {
 		GL43C.glViewport(0, 0, width, HEIGHT);
 		GL43C.glClearColor(1, 1, 1, 1);
 		GL43C.glClear(GL43C.GL_COLOR_BUFFER_BIT);
@@ -282,7 +286,7 @@ public final class CssProbe {
 		if (GL43C.glGetError() != GL43C.GL_NO_ERROR) throw new AssertionError("OpenGL error");
 	}
 
-	private static void pixel(int x, int y, int expected) {
+	static void pixel(int x, int y, int expected) {
 		try (var stack = MemoryStack.stackPush()) {
 			var buffer = stack.mallocInt(1);
 			GL43C.glReadPixels(x, HEIGHT - 1 - y, 1, 1, GL43C.GL_BGRA, GL43C.GL_UNSIGNED_BYTE, buffer);
