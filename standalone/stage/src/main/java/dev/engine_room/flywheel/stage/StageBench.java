@@ -192,12 +192,15 @@ final class StageBench implements AutoCloseable {
 		return stats(updates);
 	}
 
-	private static JsonObject stats(long[] nanos) {
+	/** Sort in place after measurement. Upper percentiles use nearest ranks. */
+	static JsonObject stats(long[] nanos) {
 		Arrays.sort(nanos);
 		int n = nanos.length;
 		var result = new JsonObject();
 		result.addProperty("p50", (nanos[(n - 1) / 2] + nanos[n / 2]) / 2e6);
-		result.addProperty("p95", nanos[(95 * n - 1) / 100] / 1e6);
+		if (n >= 20) result.addProperty("p95", nanos[(95 * n - 1) / 100] / 1e6);
+		if (n >= 100) result.addProperty("p99", nanos[(99 * n - 1) / 100] / 1e6);
+		else result.addProperty("max", nanos[n - 1] / 1e6);
 		return result;
 	}
 

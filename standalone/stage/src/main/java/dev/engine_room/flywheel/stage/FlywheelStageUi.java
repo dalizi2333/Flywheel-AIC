@@ -55,6 +55,14 @@ final class FlywheelStageUi implements StageUi {
 	}
 
 	public void tick() {
+		if (page != null) {
+			try {
+				page.tick();
+			} catch (RuntimeException | LinkageError failure) {
+				fail(failure);
+			}
+			return;
+		}
 		if (opening == null || !opening.isDone()) return;
 		var finished = opening;
 		if (!document.equals(openingDocument)) {
@@ -96,7 +104,7 @@ final class FlywheelStageUi implements StageUi {
 
 	public void resize(int width, int height) {
 		if (this.width == width && this.height == height) return;
-		mouse(-1, -1, false);
+		cancelPointer();
 		this.width = width;
 		this.height = height;
 		resized = true;
@@ -141,6 +149,43 @@ final class FlywheelStageUi implements StageUi {
 		if (page == null || resized) return;
 		try {
 			page.mouse(logicalX(x), logicalY(y), down);
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+		}
+	}
+
+	public void wheel(int x, int y, float dx, float dy) {
+		if (page == null || resized) return;
+		try {
+			page.wheel(logicalX(x), logicalY(y), dx, dy, 1);
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+		}
+	}
+
+	public void cancelPointer() {
+		if (page == null || resized) return;
+		try {
+			page.cancelPointer();
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+		}
+	}
+
+	public boolean key(String key, boolean shift, boolean ctrl) {
+		if (page == null || resized) return true;
+		try {
+			return page.handleKey(key, shift, ctrl);
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+			return true;
+		}
+	}
+
+	public void input(String text) {
+		if (page == null || resized) return;
+		try {
+			page.input(text);
 		} catch (RuntimeException | LinkageError failure) {
 			fail(failure);
 		}

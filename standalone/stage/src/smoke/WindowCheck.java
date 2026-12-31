@@ -21,6 +21,7 @@ public final class WindowCheck {
 	private final Stage.Controls controls;
 	private int revision = -1;
 	private int surfaceW, surfaceH;
+	private int paints;
 
 	WindowCheck(long handle, StageProject project, StageUi web, Screen screen) {
 		this.handle = handle;
@@ -53,7 +54,8 @@ public final class WindowCheck {
 					project.view = "cef";
 				}
 			} else if (web.paint(screen) != null) {
-				if (!controls.html)
+				paints++;
+				if (paints == 1)
 					System.out.println("WINDOW_FIRST_PAINT_MS " + (System.nanoTime() - started) / 1e6);
 				surfaceW = window.status().get("uiWidth").getAsInt();
 				surfaceH = window.status().get("uiHeight").getAsInt();
@@ -140,6 +142,133 @@ public final class WindowCheck {
 		click(p.windowWidth()*650.0/960, p.windowHeight()*332.0/540, "choice:1");
 		if (project.dialogue().step()!=4) throw new AssertionError("Missed branch");
 		System.out.println("WINDOW_POINTER_PASS");
+		if (web.backend() == StageUi.Backend.FLYWHEEL) exerciseInput();
+	}
+
+	private void awaitAction(String expected) throws Exception {
+		String action;
+		long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+		while ((action = web.pollAction()) == null && System.nanoTime() < end) pump(15);
+		if (!expected.equals(action)) throw new AssertionError("Expected " + expected + ", got " + action);
+	}
+
+	private double logicalX(double x) {
+		var p = window.viewport();
+		return (p.left()+p.width()*x/960)*p.windowWidth()/p.framebufferWidth();
+	}
+
+	private double logicalY(double y) {
+		var p = window.viewport();
+		return (p.top()+p.height()*y/540)*p.windowHeight()/p.framebufferHeight();
+	}
+
+	private void press(double x, double y) {
+		controls.move(logicalX(x),logicalY(y));
+		controls.mouse(logicalX(x),logicalY(y),GLFW_PRESS);
+		controls.mouse(logicalX(x),logicalY(y),GLFW_RELEASE);
+	}
+
+	private void exerciseInput() throws Exception {
+		web.replacePage("""
+				<!doctype html><html><head><style>
+				body {margin:0;width:960px;height:540px}
+				input,button,div {position:absolute;top:36px;width:160px;height:64px}
+				input {left:20px} button {left:240px} #port {left:560px;overflow:auto}
+				#content {position:static;height:500px;background:lime}
+				</style></head><body>
+				<input id="text" value="abc"><button id="verify">Verify</button><div id="port"><div id="content"></div></div>
+				<script>
+				window.aicRender = () => {};
+				const field = document.querySelector('#text'), button = document.querySelector('#verify');
+				const port = document.querySelector('#port');
+				let entries = 0, delta = 0;
+				field.onfocus = () => entries++;
+				field.onkeydown = e => { if (e.key === 'x') e.preventDefault(); };
+				button.onclick = () => window.aicSend(field.value === '拼好' && entries === 2 ? 'action:keyboard' : 'action:bad_field');
+				port.onwheel = e => { if (e.deltaMode === 1) delta = e.deltaY; };
+				port.onscroll = () => window.aicSend(delta === 3 && port.scrollTop > 0 ? 'action:wheel' : 'action:bad_scroll');
+				port.onpointerdown = e => port.setPointerCapture(e.pointerId);
+				port.onpointerup = e => { if (e.clientX < 400 && port.hasPointerCapture(e.pointerId)) window.aicSend('action:capture'); };
+				port.onpointercancel = () => window.aicSend('action:cancel');
+				setTimeout(() => requestAnimationFrame(() => window.aicSend('action:timer')), 20);
+				</script></body></html>
+				""");
+		controls.html = false;
+		glfwSetWindowSize(handle,1200,900);
+		pump(400);
+		awaitAction("action:timer");
+		var key = glfwSetKeyCallback(handle,null);
+		glfwSetKeyCallback(handle,key);
+		var text = glfwSetCharCallback(handle,null);
+		glfwSetCharCallback(handle,text);
+		var scroll = glfwSetScrollCallback(handle,null);
+		glfwSetScrollCallback(handle,scroll);
+		if (scroll == null) throw new AssertionError("Missing wheel callback");
+		press(60,56);
+		double before = project.time;
+		key.invoke(handle,GLFW_KEY_A,0,GLFW_PRESS,GLFW_MOD_CONTROL);
+		for (int c : "拼🦊z".codePoints().toArray()) text.invoke(handle,c);
+		key.invoke(handle,GLFW_KEY_LEFT,0,GLFW_PRESS,0);
+		if (project.time != before) throw new AssertionError("Edit also moved story time");
+		key.invoke(handle,GLFW_KEY_DELETE,0,GLFW_PRESS,0);
+		key.invoke(handle,GLFW_KEY_HOME,0,GLFW_PRESS,0);
+		key.invoke(handle,GLFW_KEY_RIGHT,0,GLFW_REPEAT,0);
+		key.invoke(handle,GLFW_KEY_END,0,GLFW_PRESS,GLFW_MOD_SHIFT);
+		text.invoke(handle,'X');
+		key.invoke(handle,GLFW_KEY_BACKSPACE,0,GLFW_PRESS,0);
+		key.invoke(handle,GLFW_KEY_X,0,GLFW_PRESS,0);
+		text.invoke(handle,'x');
+		text.invoke(handle,'好');
+		key.invoke(handle,GLFW_KEY_TAB,0,GLFW_PRESS,0);
+		key.invoke(handle,GLFW_KEY_TAB,0,GLFW_PRESS,GLFW_MOD_SHIFT);
+		key.invoke(handle,GLFW_KEY_TAB,0,GLFW_PRESS,0);
+		key.invoke(handle,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+		awaitAction("action:keyboard");
+		controls.scroll(logicalX(600),1,0,-1);
+		pump(25);
+		if (web.pollAction()!=null) throw new AssertionError("Letterbox accepted a wheel");
+		controls.scroll(logicalX(600),logicalY(56),0,-1);
+		awaitAction("action:wheel");
+		controls.mouse(logicalX(600),logicalY(56),GLFW_PRESS);
+		controls.move(logicalX(250),logicalY(56));
+		controls.mouse(logicalX(250),logicalY(56),GLFW_RELEASE);
+		awaitAction("action:capture");
+		if (web.pollAction()!=null) throw new AssertionError("Unexpected action after pointer capture");
+		var focus = glfwSetWindowFocusCallback(handle,null);
+		glfwSetWindowFocusCallback(handle,focus);
+		controls.mouse(logicalX(600),logicalY(56),GLFW_PRESS);
+		controls.move(logicalX(250),logicalY(56));
+		focus.invoke(handle,false);
+		controls.mouse(logicalX(250),logicalY(56),GLFW_RELEASE);
+		awaitAction("action:cancel");
+		if (web.pollAction()!=null) throw new AssertionError("Focus loss did not cancel capture");
+		System.out.println("WINDOW_WEB_INPUT_PASS");
+	}
+
+	/** Real SFC, with test-only action names adapted in the private fixture. */
+	private void exerciseMotion() throws Exception {
+		controls.bind(handle);
+		pump(150);
+		press(650,245);
+		pump(50);
+		press(730,300);
+		awaitAction("action:duration_400");
+		press(830,305);
+		awaitAction("action:repeat_true");
+		pump(280);
+		press(830,305);
+		awaitAction("action:repeat_false");
+		pump(280);
+		int before = paints;
+		press(650,390);
+		awaitAction("action:play");
+		awaitAction("action:finished");
+		pump(50);
+		int after = paints;
+		if (after <= before+1) throw new AssertionError("Missing playback frames");
+		pump(120);
+		if (paints != after || web.pollAction()!=null) throw new AssertionError("Expected idle after playback");
+		System.out.println("WINDOW_MOTION_PASS playFrames=" + (after-before));
 	}
 
 	public static void main(String[] args) throws Exception {
@@ -168,8 +297,13 @@ public final class WindowCheck {
 				 StageUi web = gpu ? backend.open(project.page()) :
 						 new StageUi.Cef(new CefRuntime(cache, root.resolve("windows_amd64.tar.gz"), true, List.of()),
 								 cache.resolve("window-test"), project.page())) {
-				new WindowCheck(handle,project,web,screen).exercise();
+				var check = new WindowCheck(handle,project,web,screen);
+				if (args.length > 1 && args[1].equals("--motion")) check.exerciseMotion();
+				else check.exercise();
 			} finally { org.lwjgl.glfw.Callbacks.glfwFreeCallbacks(handle); }
-		} finally { glfwTerminate(); }
+		} finally {
+			try { backend.shutdown(); }
+			finally { glfwTerminate(); }
+		}
 	}
 }

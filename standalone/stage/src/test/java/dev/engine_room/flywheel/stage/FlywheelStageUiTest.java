@@ -124,6 +124,7 @@ final class FlywheelStageUiTest {
 			}
 			assertEquals(GL43C.GL_NO_ERROR, GL43C.glGetError());
 		} finally {
+			StageUi.Backend.FLYWHEEL.shutdown();
 			GL.setCapabilities(null);
 			if (window != 0) GLFW.glfwDestroyWindow(window);
 			GLFW.glfwTerminate();

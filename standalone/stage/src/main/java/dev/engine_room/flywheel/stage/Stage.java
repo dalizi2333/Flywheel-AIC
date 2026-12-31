@@ -182,6 +182,8 @@ public final class Stage {
 					play(window, desktop, screenshot, project, control, screen, web, document, effects, bench);
 				}
 			}
+		} finally {
+			backend.shutdown();
 		}
 	}
 
@@ -352,9 +354,16 @@ public final class Stage {
 
 		void bind(long window) {
 			glfwSetKeyCallback(window, (w, key, scan, action, mods) -> {
-				if (action != GLFW_PRESS) return;
+				if (action != GLFW_PRESS && action != GLFW_REPEAT) return;
 				if (project.game() && project.view.equals("loading") && key != GLFW_KEY_ESCAPE && key != GLFW_KEY_F5) return;
 				try {
+					if (html && web.backend() == StageUi.Backend.FLYWHEEL) {
+						boolean shift = (mods & GLFW_MOD_SHIFT) != 0;
+						boolean ctrl = (mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER)) != 0;
+						String name = keyName(key, shift);
+						if (name != null && web.key(name, shift, ctrl)) return;
+					}
+					if (action != GLFW_PRESS) return;
 					error = null;
 					switch (key) {
 						case GLFW_KEY_ESCAPE -> project.previousPage();
@@ -397,9 +406,21 @@ public final class Stage {
 					}
 				} catch (Exception e) { fail(e); }
 			});
+			if (web.backend() == StageUi.Backend.FLYWHEEL) {
+				// GLFW supplies committed Unicode scalars, including IME output.
+				// Do not derive text from the layout-independent key callback.
+				glfwSetCharCallback(window, (w, codepoint) -> {
+					if (html && !Character.isISOControl(codepoint)) web.input(Character.toString(codepoint));
+				});
+				glfwSetScrollCallback(window, (w, dx, dy) -> {
+					if (!html) return;
+					glfwGetCursorPos(w,cursorX,cursorY);
+					scroll(cursorX[0],cursorY[0],dx,dy);
+				});
+			}
 			glfwSetWindowFocusCallback(window, (w, focused) -> {
 				// Cancel before GLFW sends synthetic button releases on focus loss.
-				if (!focused && html) web.mouse(-1,-1,false);
+				if (!focused && html) web.cancelPointer();
 			});
 			glfwSetCursorPosCallback(window, (w, cx, cy) -> move(cx,cy));
 			glfwSetCursorEnterCallback(window, (w, inside) -> {
@@ -410,6 +431,38 @@ public final class Stage {
 				glfwGetCursorPos(w,cursorX,cursorY);
 				mouse(cursorX[0],cursorY[0],action);
 			});
+		}
+
+		// Function keys remain host shortcuts even while editing a web control.
+		private static String keyName(int key, boolean shift) {
+			if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z)
+				return Character.toString((shift ? 'A' : 'a') + key - GLFW_KEY_A);
+			if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9) return Character.toString(key);
+			if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9) return Character.toString('0' + key - GLFW_KEY_KP_0);
+			return switch (key) {
+				case GLFW_KEY_TAB -> "Tab";
+				case GLFW_KEY_ENTER, GLFW_KEY_KP_ENTER -> "Enter";
+				case GLFW_KEY_ESCAPE -> "Escape";
+				case GLFW_KEY_SPACE -> " ";
+				case GLFW_KEY_BACKSPACE -> "Backspace";
+				case GLFW_KEY_DELETE -> "Delete";
+				case GLFW_KEY_INSERT -> "Insert";
+				case GLFW_KEY_HOME -> "Home";
+				case GLFW_KEY_END -> "End";
+				case GLFW_KEY_PAGE_UP -> "PageUp";
+				case GLFW_KEY_PAGE_DOWN -> "PageDown";
+				case GLFW_KEY_LEFT -> "ArrowLeft";
+				case GLFW_KEY_RIGHT -> "ArrowRight";
+				case GLFW_KEY_UP -> "ArrowUp";
+				case GLFW_KEY_DOWN -> "ArrowDown";
+				default -> null;
+			};
+		}
+
+		void scroll(double cx, double cy, double dx, double dy) {
+			if (!html) return;
+			var p = desktop.map(cx,cy,true);
+			if (p.inside()) web.wheel(p.x(), p.y(), (float)(-3*dx), (float)(-3*dy));
 		}
 
 		void move(double cx, double cy) {

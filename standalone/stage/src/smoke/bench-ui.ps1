@@ -6,7 +6,9 @@ param(
     [string]$Cache,
     [ValidateRange(1,10)][int]$Repeats = 2,
     [ValidateRange(0,1000000)][int]$Warmup = 512,
-    [ValidateRange(1,1000000)][int]$Frames = 2048
+    [ValidateRange(1,1000000)][int]$Frames = 2048,
+    [ValidateRange(1,10)][int]$FirstRound = 1,
+    [ValidateSet('0','30')][int[]]$SweepHz = @(0,30)
 )
 $ErrorActionPreference = 'Stop'
 $Project = (Resolve-Path -LiteralPath $Project).Path
@@ -60,8 +62,9 @@ try {
 }
 Write-Host 'STAGE_PAIRED_PIXELS_PASS'
 
-for ($run = 1; $run -le $Repeats; $run++) {
-    foreach ($hz in @(0,30)) {
+for ($round = 0; $round -lt $Repeats; $round++) {
+    $run = $FirstRound + $round
+    foreach ($hz in $SweepHz) {
         $order = @('cef','flywheel')
         if ($run % 2 -eq 0) { [array]::Reverse($order) }
         foreach ($backend in $order) {
@@ -73,6 +76,19 @@ for ($run = 1; $run -le $Repeats; $run++) {
             if ($record.lightUpdates -gt 5 -and $record.uiRepaints -eq 0) { throw "No visible $backend updates during light sweep." }
             if ($backend -eq 'flywheel' -and $record.uiRepaints -gt 0 -and $record.flywheelBytes -le 0) {
                 throw 'Repaints reported no GPU uploads.'
+            }
+            foreach ($metric in 'cpuFrameMs','gpuUiMs','cpuUiRepaintMs','gpuUiRepaintMs') {
+                if ($metric.StartsWith('gpu') -and $record.gpuSamples -eq 0) { continue }
+                $n = if ($metric.EndsWith('RepaintMs')) { $record.uiRepaints } else { $record.frames }
+                if ($n -eq 0) { continue }
+                $stats = $record.$metric
+                $tail = if ($n -ge 100) { $stats.p99 } else { $stats.max }
+                $mid = if ($n -ge 20) { $stats.p95 } else { $stats.p50 }
+                if ($null -eq $stats.p50 -or $null -eq $mid -or $null -eq $tail -or
+                        $stats.p50 -gt $mid -or $mid -gt $tail -or
+                        ($n -lt 20 -and $null -ne $stats.p95) -or ($n -lt 100 -and $null -ne $stats.p99)) {
+                    throw "Missing or unordered $backend $metric percentiles for $n samples."
+                }
             }
             $record | Add-Member -NotePropertyName sweepHz -NotePropertyValue $hz
             $record | Add-Member -NotePropertyName run -NotePropertyValue $run

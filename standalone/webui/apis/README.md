@@ -15,7 +15,7 @@
 
 也可以把环境变量 `FLYWHEEL_WPT_ROOT` 指向相同版本的本地 WPT 根目录。下载位置默认为 `.gradle/api-wpt/7044bdbb5896c941344bb8807916d4037c2c562e/`。源文件必须保留原始字节和换行。Java 探针在读取和下载时均校验 [ApiProbe.java](../src/probe/java/ApiProbe.java) 中列出的 SHA-256，已存在且校验失败的文件会报错。只有带 `--fetch-wpt` 的测试程序会向固定的 GitHub 仓库请求缺少的文件。
 
-本地探针在实际 GraalJS、LinkeDOM 与 Taffy 上运行，覆盖几何与滚动、遮挡与命中、动态样式、观察器顺序、Vue 浮层、焦点、文本编辑、拖选、Unicode 和输入法组合。无需 GL 上下文。配套的 `componentProbe` 用 GL 绘制 [MotionLab.vue](../components/src/MotionLab.vue)，检查真实 Vue SFC、Headless UI 开关、Floating UI 弹层与响应式重排。[Stage 联调](../../stage/README.md) 额外覆盖 GLFW 输入和真实页面时钟。
+本地探针在实际 GraalJS、LinkeDOM 与 Taffy 上通过了 119 条断言，覆盖几何与嵌套滚动、遮挡与命中、动态样式、观察器顺序、Vue 浮层、焦点、文本编辑、拖选、Unicode 和输入法组合。无需 GL 上下文。配套的 `componentProbe` 用 GL 绘制 [MotionLab.vue](../components/src/MotionLab.vue)，检查真实 Vue SFC、Headless UI 开关、Floating UI 弹层与响应式重排。[Stage 联调](../../stage/README.md) 额外覆盖 GLFW 输入和真实页面时钟。
 
 ### WPT 抽样
 

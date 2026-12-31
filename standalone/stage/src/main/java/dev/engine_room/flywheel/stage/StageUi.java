@@ -44,6 +44,10 @@ interface StageUi extends AutoCloseable {
 			var runtime = new CefRuntime(cache, bundle == null ? null : Path.of(bundle), Boolean.getBoolean("aic.offline"), List.of());
 			return new Cef(runtime, cache.resolve("stage-profile"), document);
 		}
+
+		void shutdown() {
+			if (this == FLYWHEEL) dev.flywheelui.web.WebPage.shutdown();
+		}
 	}
 
 	record Paint(int cefBytes, int drawCalls, long uploadBytes) {}
@@ -62,6 +66,10 @@ interface StageUi extends AutoCloseable {
 	void retry();
 	void move(int x, int y);
 	void mouse(int x, int y, boolean down);
+	default void cancelPointer() { mouse(-1, -1, false); }
+	default void wheel(int x, int y, float dx, float dy) {}
+	default boolean key(String key, boolean shift, boolean ctrl) { return false; }
+	default void input(String text) {}
 	String pollAction();
 	@Override void close();
 
