@@ -5,6 +5,7 @@ import java.util.concurrent.CompletableFuture;
 
 import javax.imageio.ImageIO;
 
+import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL43C;
 import org.lwjgl.system.MemoryUtil;
 
@@ -220,6 +221,11 @@ public final class PageProbe {
 
 	private static int draw(WebPage page, String name, int scale) throws Exception {
 		int width = 960 * scale, height = 540 * scale;
+		if (GL43C.glGetInteger(GL43C.GL_READ_FRAMEBUFFER_BINDING) == 0) {
+			int[] w = new int[1], h = new int[1];
+			GLFW.glfwGetFramebufferSize(GLFW.glfwGetCurrentContext(), w, h);
+			check(w[0] >= width && h[0] >= height, "Default framebuffer too small for " + name);
+		}
 		GL43C.glViewport(0, 0, width, height);
 		GL43C.glClearColor(.83f, .87f, .87f, 1);
 		GL43C.glClear(GL43C.GL_COLOR_BUFFER_BIT);

@@ -33,7 +33,7 @@ public final class DesktopDemo {
 		try (var window = new ProbeWindow(false);
 				var page = args.length == 0 || test ? WebPage.demo() : new WebPage(Files.readString(Path.of(args[args.length - 1])))) {
 			if (test) {
-				smoke(window.handle, page);
+				smoke(window.handle, page).smokeResize();
 				System.out.println("PASS desktop distribution");
 				return;
 			}
@@ -55,7 +55,8 @@ public final class DesktopDemo {
 		}
 	}
 
-	static void smoke(long window, WebPage page) {
+	// PageProbe reuses the unchanged 960 × 540 window after exercising pointer input.
+	static DesktopDemo smoke(long window, WebPage page) {
 		var demo = new DesktopDemo(page, window, false);
 		demo.paint();
 		if (demo.paint()) throw new AssertionError("Static desktop repainted");
@@ -66,8 +67,13 @@ public final class DesktopDemo {
 		demo.pointer(x, y, GLFW.GLFW_RELEASE);
 		if (!"count:1".equals(page.pollAction()) || !demo.paint()) throw new AssertionError("Desktop input");
 		if (!Double.isInfinite(demo.delay())) throw new AssertionError("Idle desktop must sleep");
+		return demo;
+	}
+
+	// Only the standalone distribution check owns the window and can resize it.
+	private void smokeResize() {
 		page.evaluate("requestAnimationFrame(() => { document.body.style.backgroundColor = 'black' })");
-		if (demo.delay() > 0 || !demo.paint() || !Double.isInfinite(demo.delay()))
+		if (delay() > 0 || !paint() || !Double.isInfinite(delay()))
 			throw new AssertionError("Wake on frame and return to idle");
 		var flexible = new DesktopDemo(page, window, true);
 		flexible.bind();

@@ -38,6 +38,6 @@ git diff -- ../src/desktop/MotionLab.html ../src/desktop/MotionLab-NOTICES.txt
 - [Headless UI](https://headlessui.com/v1/vue/switch) 的真实 Switch 组件维护开关语义，通过 `aria-checked` 和模型状态交叉检查。CSS transition 在第 90 毫秒产生中间位置，结束时滑块移动 20 像素。
 - [Floating UI](https://floating-ui.com/docs/computePosition) 从 DOM 引用读取锚点和浮层，用 `offset`、`flip` 与 `shift` 中间件计算位置。测试先打开，再改变窗口尺寸并重新定位，最后选择 400 ms。
 - `requestAnimationFrame` 以宿主时钟驱动 Vue 响应式状态。400 ms 单次播放检查起点、中点、终点和中点颜色。关闭循环后，最后一帧既没有待绘内容，也没有下一次定时唤醒。
-- [ComponentProbe](../src/probe/java/ComponentProbe.java) 通过真实坐标输入和 GL 读回验证 960 × 540、740 × 510 和 540 × 540。PNG 在 `build/reports/components/`。测试元素定位与渲染，不代表这两个组件库的全部组件已经通过。
+- [ComponentProbe](../src/probe/java/ComponentProbe.java) 通过真实坐标输入和 GL 读回验证 960 × 540、740 × 510 和 540 × 540。4.3 与 3.3 的 PNG 分别在 `build/reports/components/` 和 `build/reports/components33/`。测试元素定位与渲染，不代表这两个组件库的全部组件已经通过。
 
 脚本发送的 `duration:400`、`repeat:true`、`play`、`stop` 和 `finished` 仅供示例宿主读取。Stage 和 NeoForge 使用独立的测试入口，保留原有业务动作约束。

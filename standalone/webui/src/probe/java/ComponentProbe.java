@@ -12,7 +12,7 @@ import dev.flywheelui.web.WebPage;
 
 /** A bundled Vue SFC drives Headless UI, Floating UI and real Tailwind output. */
 public final class ComponentProbe {
-	private static final Path REPORT = Path.of("build/reports/components");
+	private static final Path REPORT = Path.of(ProbeWindow.GL33 ? "build/reports/components33" : "build/reports/components");
 	private final WebPage page;
 	private int width = 960;
 	private int height = 540;
