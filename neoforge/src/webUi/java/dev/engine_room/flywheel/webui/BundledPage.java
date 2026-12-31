@@ -8,9 +8,13 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -25,13 +29,17 @@ import java.util.concurrent.TimeUnit;
 final class BundledPage implements AutoCloseable {
 	private final URLClassLoader loader;
 	private final Object page;
+	private final String sourceSha256;
 	private final Method prepare, draw, dirty, settled, mouse, move, key, input, pollAction, drawCalls, uploadBytes, close;
+	private final Method pause, resume, cancelPointer, wheel, timing;
 
 	/** Truffle's native library must stay with one loader across screen lifetimes. */
 	static final class Bundle implements AutoCloseable {
 		private final URLClassLoader loader;
 		private final ThreadPoolExecutor worker;
 		private final String path = System.getProperty("flywheel.webui.page");
+		private final CompletableFuture<?> warmed;
+		private volatile boolean retired;
 
 		Bundle() {
 			Path directory = Path.of(System.getProperty("flywheel.webui.bundle"));
@@ -44,6 +52,20 @@ final class BundledPage implements AutoCloseable {
 			} catch (IOException error) {
 				throw new IllegalStateException("Could not load standalone Web UI bundle from " + directory, error);
 			}
+			Method shutdown;
+			Method warm;
+			try {
+				var runtime = loader.loadClass("dev.flywheelui.web.WebPage");
+				shutdown = runtime.getMethod("shutdown");
+				warm = runtime.getMethod("warmUpAsync", Executor.class, int.class);
+			} catch (ReflectiveOperationException error) {
+				try {
+					loader.close();
+				} catch (IOException closeError) {
+					error.addSuppressed(closeError);
+				}
+				throw new IllegalStateException("Web UI runtime API mismatch", error);
+			}
 			worker = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
 				Thread thread = Thread.ofPlatform().name("Flywheel Web UI worker").daemon(true).unstarted(task);
 				thread.setContextClassLoader(loader);
@@ -52,14 +74,18 @@ final class BundledPage implements AutoCloseable {
 				@Override
 				protected void terminated() {
 					// The last abandoned context must finish closing before its JARs are released.
-					try {
-						loader.close();
+					try (loader) {
+						invokeWithLoader(loader, null, shutdown);
 					} catch (IOException error) {
 						throw new UncheckedIOException(error);
 					}
+					retired = true;
 				}
 			};
 			worker.allowCoreThreadTimeOut(true);
+			int count = Integer.getInteger("flywheelui.preheat", 0);
+			warmed = count == 0 ? CompletableFuture.completedFuture(null)
+					: (CompletableFuture<?>) invokeWithLoader(loader, null, warm, worker, count);
 		}
 
 		boolean custom() {
@@ -73,6 +99,8 @@ final class BundledPage implements AutoCloseable {
 		}
 
 		private BundledPage open() {
+			// The optional warm-up precedes this load on the same FIFO worker.
+			warmed.join();
 			try {
 				return new BundledPage(loader, path == null ? null : Files.readString(Path.of(path)), worker);
 			} catch (IOException error) {
@@ -85,6 +113,14 @@ final class BundledPage implements AutoCloseable {
 		@Override
 		public void close() {
 			worker.shutdown();
+			// ClientStoppedEvent is immediately followed by JVM shutdown.
+			try {
+				if (!worker.awaitTermination(15, TimeUnit.SECONDS) || !retired)
+					throw new IllegalStateException("Web UI worker or runtime failed to stop");
+			} catch (InterruptedException error) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException("Interrupted while stopping Web UI", error);
+			}
 		}
 	}
 
@@ -146,6 +182,7 @@ final class BundledPage implements AutoCloseable {
 
 	private BundledPage(URLClassLoader loader, String html, Executor worker) throws ReflectiveOperationException {
 		this.loader = loader;
+		this.sourceSha256 = html != null && Boolean.getBoolean("flywheel.webui.motion") ? sha256(html) : null;
 		var type = loader.loadClass("dev.flywheelui.web.AsyncPage");
 		this.prepare = type.getMethod("prepare", int.class, int.class, float.class);
 		this.draw = type.getMethod("draw", int.class, int.class, float.class);
@@ -153,7 +190,12 @@ final class BundledPage implements AutoCloseable {
 		this.settled = type.getMethod("settled");
 		this.mouse = type.getMethod("mouse", float.class, float.class, boolean.class);
 		this.move = type.getMethod("move", float.class, float.class);
-		this.key = type.getMethod("key", String.class);
+		this.key = type.getMethod("key", String.class, boolean.class, boolean.class);
+		this.wheel = type.getMethod("wheel", float.class, float.class, float.class, float.class, int.class);
+		this.pause = type.getMethod("pause");
+		this.resume = type.getMethod("resume");
+		this.cancelPointer = type.getMethod("cancelPointer");
+		this.timing = type.getMethod("timing");
 		this.input = type.getMethod("input", String.class);
 		this.pollAction = type.getMethod("pollAction");
 		this.drawCalls = type.getMethod("lastDrawCalls");
@@ -161,6 +203,20 @@ final class BundledPage implements AutoCloseable {
 		this.close = type.getMethod("close");
 		this.page = html == null ? invoke(null, type.getMethod("demo", Executor.class), worker)
 				: invoke(null, type.getConstructor(String.class, Executor.class), html, worker);
+	}
+
+	// Fingerprint the exact script input. A later file read could see a new export.
+	private static String sha256(String html) {
+		try {
+			byte[] digest = MessageDigest.getInstance("SHA-256").digest(html.getBytes(StandardCharsets.UTF_8));
+			return HexFormat.of().withUpperCase().formatHex(digest);
+		} catch (NoSuchAlgorithmException impossible) {
+			throw new AssertionError(impossible);
+		}
+	}
+
+	String sourceSha256() {
+		return sourceSha256;
 	}
 
 	private void prepare(int width, int height, float scale) {
@@ -187,8 +243,21 @@ final class BundledPage implements AutoCloseable {
 		invoke(page, move, x, y);
 	}
 
-	void key(String value) {
-		invoke(page, key, value);
+	void key(String value, boolean shift, boolean control) {
+		invoke(page, key, value, shift, control);
+	}
+
+	void wheel(float x, float y, float dx, float dy) {
+		invoke(page, wheel, x, y, dx, dy, 1);
+	}
+
+	void paused(boolean paused) {
+		if (paused) invoke(page, cancelPointer);
+		invoke(page, paused ? pause : resume);
+	}
+
+	Object timing() {
+		return invoke(page, timing);
 	}
 
 	void input(String value) {
@@ -213,6 +282,10 @@ final class BundledPage implements AutoCloseable {
 	}
 
 	private Object invoke(Object target, Executable method, Object... args) {
+		return invokeWithLoader(loader, target, method, args);
+	}
+
+	private static Object invokeWithLoader(URLClassLoader loader, Object target, Executable method, Object... args) {
 		// Graal discovers language providers through the thread context loader.
 		Thread thread = Thread.currentThread();
 		ClassLoader previous = thread.getContextClassLoader();

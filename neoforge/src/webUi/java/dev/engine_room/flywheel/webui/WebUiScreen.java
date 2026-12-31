@@ -40,7 +40,7 @@ final class WebUiScreen extends Screen {
 	private String failure;
 	private int left, top, targetWidth, targetHeight;
 	private float pageScale;
-	private boolean painted, extracted, pressed, loadingFrame;
+	private boolean painted, extracted, pressed, loadingFrame, paused;
 
 	WebUiScreen(Screen previous, BundledPage.Bundle bundle, WebUiProbe probe) {
 		super(Component.literal("Flywheel Web UI"));
@@ -72,8 +72,12 @@ final class WebUiScreen extends Screen {
 
 	@Override
 	public void tick() {
-		if (loading == null) return;
 		RenderSystem.assertOnRenderThread();
+		if (loading == null) {
+			// Automated clients must also progress while the window is in the background.
+			if (probe == null) windowActive(minecraft.isWindowActive());
+			return;
+		}
 		try {
 			page = loading.poll();
 			if (page == null) return;
@@ -87,6 +91,14 @@ final class WebUiScreen extends Screen {
 		} catch (RuntimeException error) {
 			fail(error);
 		}
+	}
+
+	void windowActive(boolean active) {
+		boolean inactive = !active;
+		if (page == null || paused == inactive) return;
+		paused = inactive;
+		if (paused) pressed = false;
+		input(p -> p.paused(inactive));
 	}
 
 	@Override
@@ -139,6 +151,7 @@ final class WebUiScreen extends Screen {
 	}
 
 	void afterRender() {
+		long presented = probe == null ? 0 : System.nanoTime();
 		if (loadingFrame) {
 			loadingFrame = false;
 			if (probe != null) probe.afterLoadingFrame(this);
@@ -150,24 +163,31 @@ final class WebUiScreen extends Screen {
 			// The extracted GUI kept a texture view alive through this frame.
 			release();
 		} else if (probe != null && minecraft.getOverlay() == null) {
-			if (page.settled()) {
-				drainActions();
-				probe.afterRender(this, left, top, pageScale);
-			} else {
-				probe.waitingForUpdate();
-			}
+			boolean settled = page.settled();
+			if (settled) drainActions();
+			probe.afterRender(this, target, left, top, pageScale, presented, settled);
 		}
 	}
 
 	@Override
 	public void mouseMoved(double x, double y) {
-		// During the probe, synthetic button events already supply the pointer position.
-		if (probe == null) input(p -> p.move(pageX(x), pageY(y)));
+		if (probe == null) movePointer(x, y);
+	}
+
+	boolean movePointer(double x, double y) {
+		return input(p -> p.move(pageX(x), pageY(y)));
+	}
+
+	@Override
+	public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+		// GLFW positive Y scrolls up. DOM line deltas are positive downwards.
+		return input(p -> p.wheel(pageX(x), pageY(y), (float) scrollX, (float) -scrollY));
 	}
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-		if (page == null || event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false;
+		if (probe == null) windowActive(minecraft.isWindowActive());
+		if (page == null || paused || event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false;
 		float x = pageX(event.x());
 		float y = pageY(event.y());
 		if (x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) return false;
@@ -177,6 +197,9 @@ final class WebUiScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
+		// Focus can change between ticks. A synthetic release from GLFW must
+		// cancel the pointer before it gets a chance to activate the control.
+		if (probe == null) windowActive(minecraft.isWindowActive());
 		if (!pressed || event.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false;
 		pressed = false;
 		return input(p -> p.mouse(pageX(event.x()), pageY(event.y()), false));
@@ -194,10 +217,20 @@ final class WebUiScreen extends Screen {
 			case GLFW.GLFW_KEY_SPACE -> " ";
 			case GLFW.GLFW_KEY_BACKSPACE -> "Backspace";
 			case GLFW.GLFW_KEY_TAB -> "Tab";
+			case GLFW.GLFW_KEY_DELETE -> "Delete";
+			case GLFW.GLFW_KEY_LEFT -> "ArrowLeft";
+			case GLFW.GLFW_KEY_RIGHT -> "ArrowRight";
+			case GLFW.GLFW_KEY_UP -> "ArrowUp";
+			case GLFW.GLFW_KEY_DOWN -> "ArrowDown";
+			case GLFW.GLFW_KEY_HOME -> "Home";
+			case GLFW.GLFW_KEY_END -> "End";
+			case GLFW.GLFW_KEY_PAGE_UP -> "PageUp";
+			case GLFW.GLFW_KEY_PAGE_DOWN -> "PageDown";
+			case GLFW.GLFW_KEY_A -> event.hasControlDownWithQuirk() ? "a" : null;
 			default -> null;
 		};
 		if (key == null) return super.keyPressed(event);
-		return input(p -> p.key(key));
+		return input(p -> p.key(key, event.hasShiftDown(), event.hasControlDownWithQuirk()));
 	}
 
 	@Override
@@ -218,8 +251,8 @@ final class WebUiScreen extends Screen {
 	private void drainActions() {
 		String action;
 		while ((action = page.pollAction()) != null) {
-			LOG.info("Web UI action {}", action);
-			if (probe != null) probe.action(action);
+			if (probe == null) LOG.info("Web UI action {}", action);
+			else probe.action(action);
 		}
 	}
 
@@ -268,7 +301,7 @@ final class WebUiScreen extends Screen {
 				if (probe != null) probe.released(texture);
 			}
 			target = null;
-			pressed = extracted = loadingFrame = false;
+			pressed = extracted = loadingFrame = paused = false;
 		}
 	}
 }

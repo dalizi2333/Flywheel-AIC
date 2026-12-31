@@ -20,7 +20,10 @@ public final class WebUiClient {
 
 	public WebUiClient() {
 		var bus = NeoForge.EVENT_BUS;
-		bus.addListener((ClientStoppedEvent event) -> bundle.close());
+		bus.addListener((ClientStoppedEvent event) -> {
+			bundle.close();
+			if (probe != null) probe.stopped();
+		});
 		bus.addListener((ClientTickEvent.Post event) -> {
 			if (!opened) open();
 			if (probe != null) probe.tick();

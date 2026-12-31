@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
@@ -20,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.mojang.blaze3d.opengl.GlTexture;
+import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 
 import net.minecraft.client.Minecraft;
@@ -38,6 +40,8 @@ final class WebUiProbe {
 	private final Path report;
 	private final Runnable reopen;
 	private final boolean compat;
+	private final MotionProbe motion;
+	private WebUiLatency latency;
 	private final List<String> actions = new ArrayList<>();
 	private final List<Integer> colors = new ArrayList<>();
 	private final List<Integer> drawCalls = new ArrayList<>();
@@ -47,7 +51,9 @@ final class WebUiProbe {
 	private final List<Long> inputMillis = new ArrayList<>();
 	private final List<String> sizes = new ArrayList<>();
 	private List<Integer> state;
-	private long drawStart, inputStart;
+	private final List<WebUiLatency.Sample> functional = new ArrayList<>();
+	private WebUiLatency.Sample interaction;
+	private long drawStart;
 	private int priorPaints, released, originalWidth, resizeTicks, loadingFrames, pendingTicks, pendingFrames;
 	private Step step = Step.INITIAL;
 
@@ -64,19 +70,22 @@ final class WebUiProbe {
 		this.report = report;
 		this.reopen = reopen;
 		compat = Boolean.getBoolean("flywheel.webui.compat");
+		motion = Boolean.getBoolean("flywheel.webui.motion") ? new MotionProbe(report, this::capture) : null;
 		for (String mod : List.of("sodium", "iris")) {
 			check(ModList.get().isLoaded(mod) == compat, "Unexpected mod list for " + mod);
 		}
 	}
 
 	void beforeDraw() {
-		checkError("before Web UI");
-		state = snapshot();
+		if (interaction == null && (latency == null || !latency.measuring())) {
+			checkError("before Web UI");
+			state = snapshot();
+		}
 		drawStart = System.nanoTime();
 	}
 
 	void afterLoadingFrame(WebUiScreen screen) {
-		if (++loadingFrames != 1) return;
+		if (++loadingFrames != 1 || motion != null) return;
 		Minecraft client = Minecraft.getInstance();
 		closeScreen(client, screen);
 		check(released == 0, "A loading screen should not allocate a page texture");
@@ -98,15 +107,28 @@ final class WebUiProbe {
 	}
 
 	void afterDraw(BundledPage page, int width, int height, float scale) {
-		drawMicros.add((System.nanoTime() - drawStart) / 1000L);
+		long end = System.nanoTime();
+		if (latency != null && latency.measuring()) {
+			latency.draw(drawStart, end, page);
+			return;
+		}
+		if (interaction != null) {
+			interaction.draw(drawStart, end, page);
+			drawMicros.add((end - drawStart) / 1000L);
+			return;
+		}
 		check(state.equals(snapshot()), "Web UI changed Minecraft render pass bindings or raster state");
 		check(page.drawCalls() > 0 && page.uploadBytes() > 0, "No page geometry submitted");
+		checkError("after Web UI");
+		if (motion != null) {
+			motion.draw(page);
+			return;
+		}
+		if (latency != null) return;
+		drawMicros.add((end - drawStart) / 1000L);
 		String size = width + "x" + height;
 		if (sizes.isEmpty() || !sizes.getLast().equals(size)) sizes.add(size);
-		check(pixel(2, 2, height) == 0, "Transparent margin overwritten");
-		int button = pixel((int) (COLOR_X * scale), (int) (BUTTON_Y * scale), height);
-		check((button >>> 24) == 255 && (button & 0xffffff) != 0, "Missing opaque button");
-		colors.add(button);
+		readTarget(height, scale);
 		drawCalls.add(page.drawCalls());
 		uploadBytes.add(page.uploadBytes());
 		checkError("after Web UI");
@@ -114,12 +136,17 @@ final class WebUiProbe {
 				step, size, scale, page.drawCalls(), page.uploadBytes());
 	}
 
-	void action(String action) {
-		actions.add(action);
+	private void readTarget(int height, float scale) {
+		check(pixel(2, 2, height) == 0, "Transparent margin overwritten");
+		int button = pixel((int) (COLOR_X * scale), (int) (BUTTON_Y * scale), height);
+		check((button >>> 24) == 255 && (button & 0xffffff) != 0, "Missing opaque button");
+		colors.add(button);
 	}
 
-	void waitingForUpdate() {
-		pendingFrames++;
+	void action(String action) {
+		if (motion != null) motion.action(action);
+		else if (latency != null) latency.action(action);
+		else actions.add(action);
 	}
 
 	void released(GlTexture texture) {
@@ -127,11 +154,28 @@ final class WebUiProbe {
 		released++;
 	}
 
-	void afterRender(WebUiScreen screen, int left, int top, float scale) {
+	void afterRender(WebUiScreen screen, TextureTarget texture, int left, int top, float scale, long post, boolean settled) {
 		Minecraft client = Minecraft.getInstance();
+		var view = new View(screen, left, top, scale);
+		if (settled) pendingTicks = 0;
+		if (motion != null) {
+			if (motion.present(view, settled)) complete(client, screen);
+			return;
+		}
+		if (latency != null) {
+			if (latency.present(view, post, settled)) complete(client, screen);
+			return;
+		}
+		if (interaction != null && interaction.present(post)) {
+			drawCalls.add(interaction.lastCalls());
+			uploadBytes.add(interaction.lastBytes());
+		}
+		if (!settled) {
+			pendingFrames++;
+			return;
+		}
 		var target = client.getMainRenderTarget();
 		if (step == Step.REQUEST_RESIZE || (step == Step.RESIZE && target.width == originalWidth)) return;
-		pendingTicks = 0;
 		int count = switch (step) {
 			case INITIAL, IDLE -> 0;
 			case FIRST_CLICK -> 1;
@@ -140,13 +184,20 @@ final class WebUiProbe {
 			case FINAL_CLICK -> 4;
 		};
 		check(actions.equals(EXPECTED.subList(0, count)), "Unexpected actions at " + step + " " + actions);
-		if (inputStart != 0) {
-			inputMillis.add((System.nanoTime() - inputStart) / 1_000_000L);
-			inputStart = 0;
+		var encoder = RenderSystem.getDevice().createCommandEncoder();
+		if (interaction != null) {
+			// Never read or block on the framebuffer between input and either Post stamp.
+			inputMillis.add(interaction.finish(post) / 1_000_000L);
+			functional.add(interaction);
+			interaction = null;
+			check(drawCalls.getLast() > 0 && uploadBytes.getLast() > 0, "No page geometry submitted");
+			checkError("functional interaction");
+			try (var pass = encoder.createRenderPass(() -> "Verify page texture", texture.getColorTextureView(), OptionalInt.empty())) {
+				readTarget(texture.height, scale);
+			}
 		}
 		int x = left + (int) (COLOR_X * scale);
 		int y = top + (int) (BUTTON_Y * scale);
-		var encoder = RenderSystem.getDevice().createCommandEncoder();
 		int actual;
 		try (var pass = encoder.createRenderPass(() -> "Verify Web UI", target.getColorTextureView(), OptionalInt.empty())) {
 			actual = pixel(x, y, target.height);
@@ -175,17 +226,15 @@ final class WebUiProbe {
 			case INITIAL -> step = Step.IDLE;
 			case IDLE, FIRST_CLICK, RESIZE -> {
 				if (step == Step.RESIZE) check(sizes.size() == 2, "Page target did not resize");
-				double clickX = (left + (double) CLICK_X * scale) * screen.width / target.width;
-				double clickY = (top + (double) BUTTON_Y * scale) * screen.height / target.height;
-				var click = new MouseButtonEvent(clickX, clickY, new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0));
-				inputStart = System.nanoTime();
+				var click = view.mouse(CLICK_X, BUTTON_Y);
+				interaction = WebUiLatency.Sample.functional(functional.size(), CLICK_X, BUTTON_Y);
 				check(screen.mouseClicked(click, false) && screen.mouseReleased(click), "Screen rejected mouse input");
 				if (step == Step.IDLE) step = Step.FIRST_CLICK;
 				else if (step == Step.FIRST_CLICK) step = Step.SECOND_CLICK;
 				else step = Step.FINAL_CLICK;
 			}
 			case SECOND_CLICK -> {
-				inputStart = System.nanoTime();
+				interaction = WebUiLatency.Sample.functional(functional.size(), -1, -1);
 				check(screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0)), "Screen rejected Enter");
 				step = Step.ENTER;
 			}
@@ -199,14 +248,30 @@ final class WebUiProbe {
 				originalWidth = target.width;
 				step = Step.REQUEST_RESIZE;
 			}
-			case FINAL_CLICK -> {
-				closeScreen(client, screen);
-				check(loadingFrames > 0, "No loading frame reached the screen");
-				check(released == 2, "Both page textures must be released");
-				writeReport();
-				client.stop();
-			}
+			case FINAL_CLICK -> latency = new WebUiLatency(report, view);
 		}
+	}
+
+	private void complete(Minecraft client, WebUiScreen screen) {
+		closeScreen(client, screen);
+		if (motion == null) {
+			check(functional.size() == 4, "Missing early interactions");
+			WebUiLatency.write(report.resolveSibling(report.getFileName().toString().replace(".txt", "-early.csv")), functional, true);
+		}
+		check(loadingFrames > 0, "No loading frame reached the screen");
+		check(released == (motion == null ? 2 : 1), "Wrong number of page textures released");
+		writeReport();
+		client.stop();
+	}
+
+	void stopped() {
+		if (!Files.isRegularFile(report)) return;
+		try {
+			Files.writeString(report, "shutdown=complete\n", StandardOpenOption.APPEND);
+		} catch (IOException error) {
+			throw new UncheckedIOException(error);
+		}
+		LOG.info("WebPage shutdown complete, worker stopped and runtime loader closed");
 	}
 
 	private void closeScreen(Minecraft client, WebUiScreen screen) {
@@ -218,11 +283,14 @@ final class WebUiProbe {
 
 	private void writeReport() {
 		String result = "PASS Web UI, Sodium+Iris=" + compat + ", GPU=" + GL43C.glGetString(GL43C.GL_RENDERER)
-				+ ", GL=" + GL43C.glGetString(GL43C.GL_VERSION) + ", actions=" + actions
+				+ ", GL=" + GL43C.glGetString(GL43C.GL_VERSION) + ", preheat=" + Integer.getInteger("flywheelui.preheat", 0)
+				+ ", loading frames=" + loadingFrames + ", released=" + released + ", Esc us=" + closeMicros;
+		if (motion != null) result += motion.summary();
+		else result += ", actions=" + actions
 				+ ", colors=" + colors.stream().map(c -> "%08x".formatted(c)).toList()
-				+ ", targets=" + sizes + ", loading frames=" + loadingFrames + ", cancelled=1, released=" + released
+				+ ", targets=" + sizes + ", cancelled=1"
 				+ ", pending frames=" + pendingFrames + ", draws=" + drawCalls + ", uploaded bytes=" + uploadBytes
-				+ ", CPU draw us=" + drawMicros + ", Esc us=" + closeMicros + ", input to settled frame ms=" + inputMillis;
+				+ ", CPU draw us=" + drawMicros + ", input to settled frame ms=" + inputMillis + latency.summary();
 		try {
 			Files.createDirectories(report.getParent());
 			Files.writeString(report, result + "\n");
@@ -230,6 +298,41 @@ final class WebUiProbe {
 			throw new UncheckedIOException(error);
 		}
 		LOG.info(result);
+	}
+
+	record View(WebUiScreen screen, int left, int top, float scale) {
+		MouseButtonEvent mouse(int x, int y) {
+			var target = Minecraft.getInstance().getMainRenderTarget();
+			double sx = (left + (double) x * scale) * screen.width / target.width;
+			double sy = (top + (double) y * scale) * screen.height / target.height;
+			return new MouseButtonEvent(sx, sy, new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0));
+		}
+
+		void click(int x, int y) {
+			var event = mouse(x, y);
+			check(screen.mouseClicked(event, false) && screen.mouseReleased(event), "Screen rejected click");
+		}
+
+		void hover(int x, int y) {
+			var event = mouse(x, y);
+			check(screen.movePointer(event.x(), event.y()), "Screen rejected hover");
+		}
+
+		int color(int x, int y) {
+			var target = Minecraft.getInstance().getMainRenderTarget();
+			var encoder = RenderSystem.getDevice().createCommandEncoder();
+			try (var pass = encoder.createRenderPass(() -> "Verify Web UI color", target.getColorTextureView(), OptionalInt.empty())) {
+				return pixel(left + (int) (x * scale), top + (int) (y * scale), target.height);
+			}
+		}
+	}
+
+	private void capture(String suffix) {
+		var target = Minecraft.getInstance().getMainRenderTarget();
+		var encoder = RenderSystem.getDevice().createCommandEncoder();
+		try (var pass = encoder.createRenderPass(() -> "Capture Web UI", target.getColorTextureView(), OptionalInt.empty())) {
+			writeFrame(target.width, target.height, suffix);
+		}
 	}
 
 	private void writeFrame(int width, int height, String suffix) {
@@ -286,12 +389,12 @@ final class WebUiProbe {
 		}
 	}
 
-	private static void checkError(String stage) {
+	static void checkError(String stage) {
 		int error = GL43C.glGetError();
 		check(error == GL43C.GL_NO_ERROR, stage + " GL error 0x" + Integer.toHexString(error));
 	}
 
-	private static void check(boolean pass, String message) {
+	static void check(boolean pass, String message) {
 		if (!pass) throw new AssertionError(message);
 	}
 }

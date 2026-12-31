@@ -194,9 +194,12 @@ neoForge {
                 dir = webUiDir
                 tasks = listOf("runtimeBundle")
             }
-            for (run in listOf("webUi", "webUiTest", "webUiTestCompat")) {
+            val preheat = providers.gradleProperty("flywheelWebUiPreheat").orElse("0").get().toInt()
+            require(preheat in 0..512) { "-PflywheelWebUiPreheat must be between 0 and 512" }
+            for (run in listOf("webUi", "webUiTest", "webUiTestCompat", "webUiMotionTest", "webUiMotionTestCompat")) {
                 val verify = run != "webUi"
-                val compat = run == "webUiTestCompat"
+                val compat = run.endsWith("Compat")
+                val motion = run.startsWith("webUiMotion")
                 val report = layout.buildDirectory.file("reports/webui/$run.txt").get().asFile
                 create(run) {
                     client()
@@ -205,9 +208,16 @@ neoForge {
                     if (compat) sourceSet.set(compatMain)
                     programArguments.addAll("--width", "1120", "--height", "700")
                     systemProperty("flywheel.webui.bundle", webUiDir.resolve("build/runtime").absolutePath)
+                    systemProperty("flywheelui.preheat", preheat.toString())
                     if (verify) {
                         systemProperty("flywheel.webui.report", report.absolutePath)
                         systemProperty("flywheel.webui.compat", compat.toString())
+                        if (motion) {
+                            systemProperty("flywheel.webui.motion", "true")
+                            systemProperty("flywheel.webui.page", webUiDir.resolve("src/desktop/MotionLab.html").absolutePath)
+                        } else {
+                            systemProperty("flywheelui.profile", "true")
+                        }
                     } else {
                         providers.gradleProperty("flywheelWebUiPage").orNull?.let { path ->
                             systemProperty("flywheel.webui.page", path)
@@ -220,8 +230,9 @@ neoForge {
                         timeout.set(Duration.ofMinutes(4))
                         doFirst { check(!report.exists() || report.delete()) { "Could not clear $report" } }
                         doLast {
-                            check(report.isFile && report.readText().startsWith("PASS ")) {
-                                "Web UI client exited before completing the framebuffer and input checks"
+                            val result = if (report.isFile) report.readText() else ""
+                            check(result.startsWith("PASS ") && result.contains("shutdown=complete")) {
+                                "Web UI client exited before completing framebuffer, input and shutdown checks"
                             }
                         }
                     }
