@@ -1,5 +1,6 @@
 package dev.engine_room.flywheel.actorcheck;
 
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -16,18 +17,21 @@ import io.github.tt432.dokimobs.screen.CosPackExportScreen;
 import io.github.tt432.dokimobs.screen.CosPackLibraryScreen;
 import mods.flammpfeil.slashblade.capability.slashblade.BladeStateAccess;
 import mods.flammpfeil.slashblade.client.renderer.gui.BladeInspectionScreen;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.ClientCommandHandler;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.settings.KeyModifier;
 
 import static dev.engine_room.flywheel.actorcheck.Control.*;
 
@@ -64,6 +68,22 @@ final class ClientScene {
 	private void next() {
 		LOG.info("PANEL_STEP {} frames={}", phase++, frames);
 		frames = stable = 0;
+	}
+
+	// Queue the click on the actual mapping after checking its registration. The normal
+	// tick/frame listeners must open the screen. No global keyboard events are sent.
+	private static void shortcut(Minecraft mc, String name, int key) throws ReflectiveOperationException {
+		var mapping = KeyMapping.get(name);
+		check(mapping != null && Arrays.asList(mc.options.keyMappings).contains(mapping), "Unregistered " + name);
+		check(mapping.getKey().getValue() == key && mapping.getKeyModifier() == KeyModifier.ALT, "Binding " + name);
+		String label = Component.translatable(mapping.getName()).getString();
+		String category = mapping.getCategory().label().getString();
+		check(!label.equals(name) && !category.startsWith("key.category."), "Missing label for " + name);
+		LOG.info("PANEL_SHORTCUT category={} name={} key=Alt+{}", category, label, (char) key);
+		var count = KeyMapping.class.getDeclaredField("clickCount");
+		count.setAccessible(true);
+		check(count.getInt(mapping) == 0, "Click already queued for " + name);
+		count.setInt(mapping, 1);
 	}
 
 	private static MouseButtonEvent pointer(BundledPanel p, int x, int y) {
@@ -143,7 +163,11 @@ final class ClientScene {
 			if (++frames < 10) return;
 			check(frames < 4800, "Panel timeout " + phase);
 			Screen screen = mc.screen;
-			if (screen == null) return;
+			if (screen == null) {
+				if (phase == 8 || phase == 17 || phase == 20 || phase == 22)
+					check(frames < 180, "Shortcut or command did not open its screen, step " + phase);
+				return;
+			}
 			var p = panel(screen);
 			if (p != null && phase > 1) {
 				check(!p.failed(), "Page failed to boot " + phase);
@@ -316,10 +340,10 @@ final class ClientScene {
 			next();
 		} else if (phase == 7) {
 			released();
-			mc.setScreen(new CosPackLibraryScreen());
+			shortcut(mc, "Open Export Scrren", 'E'); // Preserve the existing mapping key in options.txt.
 			next();
 		} else if (phase == 16 && !mc.player.getOffhandItem().isEmpty()) {
-			BladeInspectionScreen.inspect(mc);
+			shortcut(mc, "key.slashblade.inspect", 'B');
 			next();
 		} else if (phase == 18) {
 			// This callback can precede another mod's Post listener in the same frame.
