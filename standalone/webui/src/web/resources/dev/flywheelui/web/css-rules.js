@@ -258,7 +258,7 @@
         }
         return klass ? ['classes',klass] : tag ? ['tags',tag] : ['general','*'];
     }
-    function indexDependencies(tokens, sheet, level = 1, outer = null) {
+    function indexDependencies(tokens, sheet, affectsHit, level = 1, outer = null) {
         // Keep the subject of each attribute test. For example, changing
         // body:hover cannot affect button:hover, even in a descendant rule.
         let end = tokens.length;
@@ -274,7 +274,7 @@
                     if (t.name === 'id') guard.id = t.value;
                 }
             }
-            for (let i = start; i < end; i++) dependency(tokens[i],sheet,guard);
+            for (let i = start; i < end; i++) dependency(tokens[i],sheet,guard,affectsHit);
             if (!start) return;
             // 1 is local, 2 can affect descendants, 3 crosses subtrees.
             const sibling = ['sibling','adjacent','parent'].includes(tokens[start - 1].type);
@@ -298,7 +298,7 @@
             map.set(key,Math.max(map.get(key) || 0,guard.level));
         }
     }
-    function dependency(t,sheet,guard) {
+    function dependency(t,sheet,guard,affectsHit) {
         if (t.type === 'pseudo' && t.name === 'focus-within') {
             // Reuse the existing focus marker for the element and descendants.
             t.name = 'is';
@@ -313,12 +313,13 @@
         }
         if (t.type === 'attribute') {
             const name = t.name.toLowerCase();
+            if (affectsHit && name.startsWith('data-fw-')) sheet.hitStates.add(name);
             depend(sheet,name,guard);
         } else if (t.type === 'pseudo') {
             if (Array.isArray(t.data)) {
                 for (const sub of t.data) {
-                    if (t.name === 'has') indexDependencies(sub,sheet,3);
-                    else indexDependencies(sub,sheet,guard.level,guard);
+                    if (t.name === 'has') indexDependencies(sub,sheet,affectsHit,3);
+                    else indexDependencies(sub,sheet,affectsHit,guard.level,guard);
                 }
             } else if (['checked','selected','enabled','disabled','required','optional','read-only','read-write',
                 'link','any-link','placeholder-shown'].includes(t.name)) {
@@ -359,7 +360,12 @@
             if (tokens.some(t => t.type === 'pseudo-element')) continue;
             const score = specificity(tokens);
             const [map,key] = bucket(tokens);
-            indexDependencies(tokens,sheet);
+            const groups = group(text,layer,score,order);
+            // A color-only :active or :hover cannot move the next input target.
+            // Keep the conservative path for variables, geometry and stacking.
+            const affectsHit = groups.some(g => g.props.some(([name]) =>
+                !/^(?:color|background(?:-color)?|border-(?:top|right|bottom|left)-color)$/.test(name)));
+            indexDependencies(tokens,sheet,affectsHit);
             const only = tokens.length === 1 && tokens[0];
             let test = null;
             if (!only || !['tag','universal'].includes(only.type) && only.ignoreCase !== 'quirks') {
@@ -368,7 +374,7 @@
             }
             let entries = sheet[map].get(key);
             if (!entries) sheet[map].set(key,entries = []);
-            for (const entry of group(text,layer,score,order)) {
+            for (const entry of groups) {
                 entry.test = test;
                 entries.push(entry);
             }
@@ -493,7 +499,7 @@
             sources.length === last.sources.length && sources.every((s,i) => s === last.sources[i])) return last;
         const sheet = {width:innerWidth, height:innerHeight, scale:devicePixelRatio, sources,
             ids:new Map(), classes:new Map(), tags:new Map(), general:new Map(), candidates:new Map(),
-            deps:Object.create(null), count:0, frames:[], keyframes:new Map(), parsedFrames:new Map(),
+            deps:Object.create(null), hitStates:new Set(), count:0, frames:[], keyframes:new Map(), parsedFrames:new Map(),
             registrations:new Map()};
         const root = {layers:new Map()};
         for (const source of sources) parse(sheet,uncomment(source),root);

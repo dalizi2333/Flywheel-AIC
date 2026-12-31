@@ -136,12 +136,43 @@ public final class RuntimeProbe {
 			layer(page, "cover", 0xffca3311);
 			page.evaluate("group.style.transform='none'");
 			layer(page, "popup", 0xff33cc99);
+			// Deliberately no prepare(), draw(), or DOM read between an edit and input.
+			page.evaluate("group.inert=true");
+			clickLayer(page, "cover");
+			check("true".equals(page.evaluate("group.hasAttribute('inert') && group.inert")), "inert reflection");
+			layer(page, "cover", 0xff33cc99);
+			page.evaluate("group.inert=false");
+			clickLayer(page, "popup");
+			page.evaluate("popup.style.visibility='hidden'");
+			clickLayer(page, "cover");
+			page.evaluate("popup.style.visibility='visible'");
+			clickLayer(page, "popup");
+			page.evaluate("popup.style.transform='translateX(125px)'");
+			clickLayer(page, "cover");
+			page.evaluate("popup.style.removeProperty('transform')");
+			clickLayer(page, "popup");
+			page.evaluate("globalThis.sheet=document.querySelector('style')");
+			page.evaluate("globalThis.baseCss=sheet.textContent");
+			page.evaluate("sheet.textContent=baseCss+'#popup:is(:active){transform:translateX(125px)}'");
+			image(page);
+			page.mouse(15,15,true);
+			page.mouse(15,15,false);
+			check(page.pollAction() == null, "active transform changed the release target");
+			page.evaluate("sheet.textContent=baseCss+'#popup:active{background:red}'");
+			image(page);
+			page.trace().reset();
+			clickLayer(page, "popup");
+			check(page.trace().sample().passes() == 0, "color-only active forced an intermediate update");
 		}
 	}
 
 	private static void layer(WebPage page, String id, int color) {
 		check(pixel(image(page), 15, 15) == color, "paint layer " + id);
 		check(id.equals(page.evaluate("document.elementFromPoint(15,15).id")), "hit layer " + id);
+		clickLayer(page, id);
+	}
+
+	private static void clickLayer(WebPage page, String id) {
 		page.mouse(15,15,true);
 		page.mouse(15,15,false);
 		check(id.equals(page.pollAction()), "dispatch layer " + id);

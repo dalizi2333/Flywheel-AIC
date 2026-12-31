@@ -73,10 +73,10 @@
         for (let el = node; el; el = el.parentElement) next.add(el);
         if (!notify) return;
         if (old) for (const el of old) {
-            if (!next.has(el) && scene.relevant(el,pseudo)) scene.attribute(el,key);
+            if (!next.has(el) && scene.relevant(el,pseudo)) scene.attribute(el,key,true);
         }
         for (const el of next) {
-            if (!old?.has(el) && scene.relevant(el,pseudo)) scene.attribute(el,key);
+            if (!old?.has(el) && scene.relevant(el,pseudo)) scene.attribute(el,key,true);
         }
     }
     function fire(target, type, fields = {}) {
@@ -116,7 +116,7 @@
         if (set.has(el) === !!on) return;
         if (on) set.add(el);
         else set.delete(el);
-        scene.attribute(el,key);
+        scene.attribute(el,key,true);
     }
     function setFocus(el) {
         if (focus === el) return;

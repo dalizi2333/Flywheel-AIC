@@ -1078,6 +1078,8 @@
     const active = () => hooks.focus()?.isConnected ? hooks.focus() : null;
     const focusableElement = el => !!el?.isConnected && el.matches(focusable) && !el.disabled &&
         !el.closest('[disabled],[inert],[hidden]') && byNode.has(el) && byNode.get(el).s.visibility !== 'hidden';
+    define(html,'inert',function() { return this.hasAttribute('inert'); },
+        function(on) { this.toggleAttribute('inert',!!on); });
     define(document,'activeElement',() => active() || document.body || document.documentElement);
     method(document,'hasFocus',() => true);
     define(element,'tabIndex',function() {

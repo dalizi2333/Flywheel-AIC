@@ -7,25 +7,26 @@
     const changedText = new Set();
     let order = null, tree = [], rows = [], indices = new WeakMap(), sheets, boxes, offsets, htmlStyle;
     let width = 960, height = 540, scale = 1;
-    let rebuild = true, announced = false, resolving = false;
+    let rebuild = true, announced = false, hitDirty = false, resolving = false;
     let observer;
     const isInput = node => node?.tagName === 'INPUT' || node?.tagName === 'TEXTAREA';
     const isSvg = node => node.localName === 'svg';
 
-    function announce() {
+    function announce(affectsHit = true) {
+        hitDirty ||= affectsHit;
         if (!announced) {
             announced = true;
             __invalidate();
         }
     }
-    function invalidate(node, scope = 1) {
+    function invalidate(node, scope = 1, affectsHit = true) {
         if (!node || !indices.has(node) || scope === 3) rebuild = true;
         else if (scope > 0) edits.set(node, Math.max(scope, edits.get(node) || 0));
-        announce();
+        announce(affectsHit);
     }
-    function attribute(node, name) {
+    function attribute(node, name, synthetic = false) {
         if (rebuild || !sheets) return invalidate();
-        const scope = css.affected(node, name, sheets);
+        const scope = Math.max(name === 'inert' ? 2 : 0, css.affected(node,name,sheets));
         if (node === document.documentElement) {
             if (scope === 3) return invalidate();
             if (scope) {
@@ -43,7 +44,7 @@
             return svg ? invalidate(svg) : invalidate();
         }
         if (name === 'hidden' || isInput(node) && (name === 'value' || name === 'placeholder' || name === 'type')) return invalidate();
-        if (scope || isSvg(node) || isInput(node)) invalidate(node,scope || 1);
+        if (scope || isSvg(node) || isInput(node)) invalidate(node,scope || 1,!synthetic || sheets.hitStates.has(name));
     }
     function mutations(records) {
         for (const record of records) {
@@ -335,6 +336,7 @@
         api.visual(i,l,t,right-l,bottom-t,clip);
         const start = (entry.slot ?? i) * 6;
         let count = 0;
+        entry.inert = !!(p ? p.inert : document.documentElement.hasAttribute('inert')) || !!node?.hasAttribute('inert');
         entry.hit = false;
         if (s.visibility !== 'hidden' && w > 0 && h > 0 && l < clip[2] && t < clip[3] &&
                 right > clip[0] && bottom > clip[1]) {
@@ -344,7 +346,7 @@
             } else {
                 const [r,n] = css.corner(s,w,h);
                 entry.r = r; entry.n = n;
-                entry.hit = s['pointer-events'] !== 'none';
+                entry.hit = !entry.inert && s['pointer-events'] !== 'none';
                 const bg = css.color(s['background-color'], s.alpha);
                 if (bg >>> 24) __paint(start + count++,m,x,y,w,h,...clip,bg,r,n);
                 if (isSvg(node)) {
@@ -382,6 +384,10 @@
         return entry.node.isConnected;
     }
     function hit(px,py,all=false) {
+        // The next input can arrive before draw(), including two clicks in
+        // one worker batch. Refresh geometry and hit flags without delivering
+        // observers or presenting an intermediate frame.
+        if (hitDirty) flush();
         const matches = all ? [] : null;
         for (let i = tree.length - 1; i >= 0; i--) {
             const entry = tree[order ? order[i] : i];
@@ -420,7 +426,7 @@
             rebuild = false;
             edits.clear();
             changedText.clear();
-            announced = false;
+            announced = hitDirty = false;
             const calls = reflow ? computeGeometry() : 0;
             if (reflow) offsets = api.layout(tree, boxes || new Float32Array(0));
             if (__profile) __profile(2,calls);
