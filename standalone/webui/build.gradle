@@ -1,0 +1,152 @@
+plugins { id 'java-library' }
+group = 'dev.flywheelui'
+version = '0.1.0-SNAPSHOT'
+repositories { mavenCentral() }
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+sourceSets {
+    gl {
+        compileClasspath += main.output
+        runtimeClasspath += main.output
+    }
+    web {
+        compileClasspath += main.output + gl.output
+        runtimeClasspath += main.output + gl.output
+    }
+    probe {
+        compileClasspath += web.compileClasspath + web.output
+        runtimeClasspath += web.runtimeClasspath
+    }
+    layoutProbe {
+        java.srcDir 'layout/src/main/java'
+    }
+}
+apply from: 'webui-runtime.gradle'
+dependencies {
+    for (module in ['lwjgl', 'lwjgl-opengl']) {
+        glCompileOnly "org.lwjgl:$module:3.3.6"
+        webCompileOnly "org.lwjgl:$module:3.3.6"
+    }
+    for (module in ['lwjgl', 'lwjgl-glfw', 'lwjgl-opengl']) {
+        probeImplementation "org.lwjgl:$module:3.3.6"
+        probeRuntimeOnly "org.lwjgl:$module:3.3.6:natives-windows"
+    }
+    layoutProbeImplementation 'org.graalvm.polyglot:polyglot:25.3.4.1'
+    layoutProbeRuntimeOnly 'org.graalvm.polyglot:js-community:25.3.4.1'
+    layoutProbeRuntimeOnly 'org.graalvm.polyglot:wasm-community:25.3.4.1'
+}
+
+def runtimeJar = tasks.register('runtimeJar', Jar) {
+    archiveClassifier = 'runtime'
+    from sourceSets.main.output, sourceSets.gl.output, sourceSets.web.output
+}
+assemble.dependsOn runtimeJar
+tasks.register('runtimeBundle', Sync) {
+    from runtimeJar
+    from(configurations.webRuntimeClasspath) { include '*.jar' }
+    into layout.buildDirectory.dir('runtime')
+}
+
+[
+    polyglotProbe: 'PolyglotProbe',
+    vueProbe: 'Probe',
+    layoutProbe: 'dev.flywheelui.layout.LayoutProbe',
+    glProbe: 'GlProbe',
+    renderProbe: 'RenderProbe',
+    renderProbe33: 'RenderProbe',
+    baseRenderProbe33: 'RenderProbe',
+    decorationProbe: 'DecorationProbe',
+    decorationProbe33: 'DecorationProbe',
+    imageProbe: 'ImageProbe',
+    imageProbe33: 'ImageProbe',
+    pageProbe: 'PageProbe',
+    pageProbe33: 'PageProbe',
+    interactionBench: 'InteractionBench',
+    latencyBench: 'LatencyBench',
+    asyncBench: 'AsyncBench',
+    cssProbe: 'CssProbe',
+    apiProbe: 'ApiProbe',
+    timelineProbe: 'TimelineProbe',
+    cssWpt: 'CssProbe',
+    apiWpt: 'ApiProbe',
+    timelineWpt: 'TimelineProbe',
+    componentProbe: 'ComponentProbe',
+    componentProbe33: 'ComponentProbe',
+    runtimeProbe: 'RuntimeProbe',
+    runtimeProbe33: 'RuntimeProbe',
+    desktopDemo: 'DesktopDemo'
+].each { taskName, entry ->
+    tasks.register(taskName, JavaExec) {
+        classpath = taskName == 'layoutProbe' ? sourceSets.layoutProbe.runtimeClasspath : sourceSets.probe.runtimeClasspath
+        mainClass = entry
+        jvmArgs '--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8'
+        if (taskName != 'desktopDemo') maxHeapSize = '960m'
+        if (taskName.endsWith('Wpt')) args '--wpt'
+        if (taskName.endsWith('33')) systemProperty 'flywheelui.gl33', true
+        if (taskName == 'baseRenderProbe33') {
+            systemProperty 'org.lwjgl.opengl.extensionFilter', 'GL_ARB_draw_buffers_blend,GL_ARB_viewport_array,GL_ARB_texture_storage'
+        }
+        if (taskName == 'layoutProbe') workingDir file('layout')
+        if (taskName != 'desktopDemo') timeout = Duration.ofSeconds(taskName.endsWith('Bench') ? 480 : 240)
+    }
+}
+check.dependsOn vueProbe, polyglotProbe
+
+// Explicit opt-in. The normal headless build does not require a graphics desktop or WPT checkout.
+tasks.register('webUiCheck') {
+    group = 'verification'
+    description = 'Exercise GL 3.3/4.3, document runtime, shipped Vue components and the desktop bundle.'
+    dependsOn 'check', 'glProbe', 'renderProbe', 'renderProbe33', 'baseRenderProbe33', 'layoutProbe',
+            'imageProbe', 'imageProbe33', 'decorationProbe', 'decorationProbe33',
+            'pageProbe', 'pageProbe33', 'cssProbe', 'apiProbe', 'timelineProbe', 'runtimeProbe',
+            'runtimeProbe33', 'componentProbe', 'componentProbe33', 'desktopSmoke', 'desktopPreheatSmoke'
+}
+
+tasks.register('wptCheck') {
+    group = 'verification'
+    description = 'Run the pinned CSS, DOM, Web Animations and timer cases from local WPT files.'
+    dependsOn 'cssWpt', 'apiWpt', 'timelineWpt'
+}
+
+def desktopJar = tasks.register('desktopJar', Jar) {
+    archiveClassifier = 'desktop'
+    from(sourceSets.probe.output) {
+        include 'DesktopDemo.class', 'ProbeWindow.class'
+    }
+}
+def desktopBundle = tasks.register('desktopBundle', Sync) {
+    into layout.buildDirectory.dir('desktop')
+    from('src/desktop')
+    from('src/web/resources/dev/flywheelui/web/demo.html')
+    from('../../LICENSE.md')
+    into('lib') {
+        from runtimeJar, desktopJar, configurations.webRuntimeClasspath, configurations.probeRuntimeClasspath
+        include '*.jar'
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    }
+}
+tasks.register('desktopZip', Zip) {
+    dependsOn desktopBundle
+    from layout.buildDirectory.dir('desktop')
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    archiveFileName = 'Flywheel-UI-windows-x64.zip'
+}
+[desktopSmoke: 0, desktopPreheatSmoke: 256].each { name, clicks ->
+    tasks.register(name, JavaExec) {
+        dependsOn desktopBundle
+        classpath = fileTree(layout.buildDirectory.dir('desktop/lib')) { include '*.jar' }
+        mainClass = 'DesktopDemo'
+        if (clicks) args "--preheat=$clicks"
+        args '--smoke'
+        jvmArgs '--enable-native-access=ALL-UNNAMED'
+        maxHeapSize = '960m'
+        timeout = Duration.ofSeconds(120)
+    }
+}
+
+apply from: 'gui-sdk.gradle'
+apply from: 'gui-licenses.gradle'

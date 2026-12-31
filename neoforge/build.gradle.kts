@@ -1,3 +1,4 @@
+import java.time.Duration
 import dev.engine_room.gradle.getExt
 
 plugins {
@@ -14,6 +15,8 @@ val api = sourceSets.create("api")
 val lib = sourceSets.create("lib")
 val backend = sourceSets.create("backend")
 val main = sourceSets.getByName("main")
+val webUi = if (providers.gradleProperty("flywheelWebUi").isPresent) sourceSets.create("webUi") else null
+val webUiDir = rootProject.file("standalone/webui")
 val testMod = sourceSets.create("testMod")
 val testModelMod = sourceSets.create("testModelMod")
 val s0 = sourceSets.create("s0")
@@ -89,6 +92,11 @@ transitiveSourceSets {
 neoForge {
     accessTransformers.from(file("src/main/resources/META-INF/accesstransformer.cfg"))
 
+    webUi?.let { ui ->
+        addModdingDependenciesTo(ui)
+        ui.compileClasspath += api.output
+        mods.create("flywheel_webui") { sourceSet(ui) }
+    }
     addModdingDependenciesTo(testMod)
     addModdingDependenciesTo(testModelMod)
     addModdingDependenciesTo(s0)
@@ -117,6 +125,67 @@ neoForge {
     } ?: viewerMod
 
     runs {
+        if (webUi != null) {
+            val bundle = tasks.register<GradleBuild>("prepareWebUiRuntime") {
+                dir = webUiDir
+                tasks = listOf("runtimeBundle")
+            }
+            val preheat = providers.gradleProperty("flywheelWebUiPreheat").orElse("0").get().toInt()
+            require(preheat in 0..512) { "-PflywheelWebUiPreheat must be between 0 and 512" }
+            for (run in listOf("webUi", "webUiTest", "webUiTestCompat", "webUiMotionTest", "webUiMotionTestCompat")) {
+                val verify = run != "webUi"
+                val compatRun = run.endsWith("Compat")
+                val motion = run.startsWith("webUiMotion")
+                val report = layout.buildDirectory.file("reports/webui/$run.txt").get().asFile
+                create(run) {
+                    client()
+                    gameDirectory.set(layout.projectDirectory.dir("run/$run"))
+                    loadedMods.set(setOf(flywheel, mods.getByName("flywheel_webui")))
+                    if (compatRun) sourceSet.set(compat)
+                    programArguments.addAll("--width", "1120", "--height", "700")
+                    systemProperty("flywheel.webui.bundle", webUiDir.resolve("build/runtime").absolutePath)
+                    systemProperty("flywheelui.preheat", preheat.toString())
+                    if (verify) {
+                        systemProperty("flywheel.webui.report", report.absolutePath)
+                        systemProperty("flywheel.webui.compat", compatRun.toString())
+                        if (motion) {
+                            systemProperty("flywheel.webui.motion", "true")
+                            systemProperty("flywheel.webui.page", webUiDir.resolve("src/desktop/MotionLab.html").absolutePath)
+                        } else {
+                            systemProperty("flywheelui.profile", "true")
+                        }
+                    } else {
+                        providers.gradleProperty("flywheelWebUiPage").orNull?.let { path ->
+                            systemProperty("flywheel.webui.page", path)
+                        }
+                    }
+                    taskBefore(bundle)
+                }
+                if (verify) {
+                    tasks.matching { it.name == "run" + run.replaceFirstChar(Char::uppercase) }.configureEach {
+                        timeout.set(Duration.ofMinutes(4))
+                        doFirst { check(!report.exists() || report.delete()) { "Could not clear $report" } }
+                        doLast {
+                            val result = if (report.isFile) report.readText() else ""
+                            check(result.startsWith("PASS ") && result.contains("shutdown=complete")) {
+                                "Web UI client exited before completing framebuffer, input and shutdown checks"
+                            }
+                        }
+                    }
+                } else {
+                    providers.gradleProperty("flywheelWebUiPage").orNull?.let { path ->
+                        tasks.matching { it.name == "runWebUi" }.configureEach {
+                            doFirst {
+                                val page = File(path)
+                                require(page.isAbsolute && page.isFile && page.canRead()) {
+                                    "-PflywheelWebUiPage must name a readable absolute HTML path"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         configureEach {
             if (providers.gradleProperty("gpuItemProbe").map(String::toBoolean).getOrElse(false)) {
                 systemProperty("flywheel.experimental.gpuItems", "true")

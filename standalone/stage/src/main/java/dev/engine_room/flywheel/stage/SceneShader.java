@@ -1,6 +1,73 @@
 package dev.engine_room.flywheel.stage;
 
-import static org.lwjgl.opengl.GL43C.*;
+import static org.lwjgl.opengl.GL43C.GL_ACTIVE_TEXTURE;
+import static org.lwjgl.opengl.GL43C.GL_ARRAY_SIZE;
+import static org.lwjgl.opengl.GL43C.GL_BLEND;
+import static org.lwjgl.opengl.GL43C.GL_CLAMP_TO_EDGE;
+import static org.lwjgl.opengl.GL43C.GL_COLOR_ATTACHMENT0;
+import static org.lwjgl.opengl.GL43C.GL_COLOR_BUFFER_BIT;
+import static org.lwjgl.opengl.GL43C.GL_CULL_FACE;
+import static org.lwjgl.opengl.GL43C.GL_CURRENT_PROGRAM;
+import static org.lwjgl.opengl.GL43C.GL_DEPTH_ATTACHMENT;
+import static org.lwjgl.opengl.GL43C.GL_DEPTH_COMPONENT24;
+import static org.lwjgl.opengl.GL43C.GL_DEPTH_TEST;
+import static org.lwjgl.opengl.GL43C.GL_DRAW_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL43C.GL_DRAW_FRAMEBUFFER_BINDING;
+import static org.lwjgl.opengl.GL43C.GL_FLOAT;
+import static org.lwjgl.opengl.GL43C.GL_FLOAT_VEC2;
+import static org.lwjgl.opengl.GL43C.GL_FRAMEBUFFER_COMPLETE;
+import static org.lwjgl.opengl.GL43C.GL_MAX_TEXTURE_SIZE;
+import static org.lwjgl.opengl.GL43C.GL_NEAREST;
+import static org.lwjgl.opengl.GL43C.GL_READ_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL43C.GL_READ_FRAMEBUFFER_BINDING;
+import static org.lwjgl.opengl.GL43C.GL_RGBA8;
+import static org.lwjgl.opengl.GL43C.GL_SAMPLER_2D;
+import static org.lwjgl.opengl.GL43C.GL_SAMPLER_BINDING;
+import static org.lwjgl.opengl.GL43C.GL_SCISSOR_TEST;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE0;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE1;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_2D;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_BINDING_2D;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_MAG_FILTER;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_MIN_FILTER;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_WRAP_S;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_WRAP_T;
+import static org.lwjgl.opengl.GL43C.GL_TRIANGLES;
+import static org.lwjgl.opengl.GL43C.GL_TYPE;
+import static org.lwjgl.opengl.GL43C.GL_UNIFORM;
+import static org.lwjgl.opengl.GL43C.GL_VERTEX_ARRAY_BINDING;
+import static org.lwjgl.opengl.GL43C.GL_VIEWPORT;
+import static org.lwjgl.opengl.GL43C.glActiveTexture;
+import static org.lwjgl.opengl.GL43C.glBindFramebuffer;
+import static org.lwjgl.opengl.GL43C.glBindSampler;
+import static org.lwjgl.opengl.GL43C.glBindTexture;
+import static org.lwjgl.opengl.GL43C.glBindVertexArray;
+import static org.lwjgl.opengl.GL43C.glBlitFramebuffer;
+import static org.lwjgl.opengl.GL43C.glCheckFramebufferStatus;
+import static org.lwjgl.opengl.GL43C.glDeleteFramebuffers;
+import static org.lwjgl.opengl.GL43C.glDeleteProgram;
+import static org.lwjgl.opengl.GL43C.glDeleteTextures;
+import static org.lwjgl.opengl.GL43C.glDeleteVertexArrays;
+import static org.lwjgl.opengl.GL43C.glDisable;
+import static org.lwjgl.opengl.GL43C.glDrawArrays;
+import static org.lwjgl.opengl.GL43C.glEnable;
+import static org.lwjgl.opengl.GL43C.glFramebufferTexture2D;
+import static org.lwjgl.opengl.GL43C.glGenFramebuffers;
+import static org.lwjgl.opengl.GL43C.glGenTextures;
+import static org.lwjgl.opengl.GL43C.glGenVertexArrays;
+import static org.lwjgl.opengl.GL43C.glGetInteger;
+import static org.lwjgl.opengl.GL43C.glGetIntegerv;
+import static org.lwjgl.opengl.GL43C.glGetProgramResourceIndex;
+import static org.lwjgl.opengl.GL43C.glGetProgramResourceiv;
+import static org.lwjgl.opengl.GL43C.glGetUniformLocation;
+import static org.lwjgl.opengl.GL43C.glIsEnabled;
+import static org.lwjgl.opengl.GL43C.glProgramUniform1i;
+import static org.lwjgl.opengl.GL43C.glTexParameteri;
+import static org.lwjgl.opengl.GL43C.glTexStorage2D;
+import static org.lwjgl.opengl.GL43C.glUniform1f;
+import static org.lwjgl.opengl.GL43C.glUniform2f;
+import static org.lwjgl.opengl.GL43C.glUseProgram;
+import static org.lwjgl.opengl.GL43C.glViewport;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -109,7 +176,7 @@ final class SceneShader implements AutoCloseable {
 		capturing = false;
 	}
 
-	/** Resolve only the scene. The CEF overlay draws on the original target afterwards. */
+	/** Resolve only the scene. The UI overlay draws on the original target afterwards. */
 	void end(float time) {
 		if (!capturing) return;
 		restoreDestination();

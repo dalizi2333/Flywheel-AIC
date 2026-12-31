@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shape Studio</title>
+<style>
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",sans-serif; color:#172c38; }
+main { position:absolute; left:48px; top:40px; width:864px; height:460px; display:flex;
+  background:#f8f9f4; border-radius:36px; corner-shape:squircle; padding:12px; }
+section { position:relative; width:430px; height:436px; background:#102e36; border-radius:26px; corner-shape:squircle; color:#f2fff3; }
+.brand { position:absolute; left:28px; top:24px; font-size:14px; font-weight:700; }
+.live { position:absolute; top:22px; right:26px; padding:4px 12px; border-radius:15px;
+  color:#a7ffe0; background:#1d4849; font-size:12px; font-weight:700; }
+.sample { position:absolute; width:216px; height:216px; border-radius:108px; }
+.caption { position:absolute; bottom:24px; left:28px; font-size:14px; color:#bdd6d5; }
+.number { position:absolute; bottom:24px; right:28px; font-family:monospace; color:#e5fbf1; font-size:13px; }
+aside { position:relative; width:410px; padding:38px 36px; }
+h1 { margin:0; font-size:34px; font-weight:700; }
+p { color:#516973; margin:6px 0 26px; font-size:16px; }
+label { display:block; color:#516973; font-size:12px; font-weight:700; }
+nav { display:flex; gap:5px; padding:4px; background:#e8ede9; border-radius:13px; margin:10px 0 26px; }
+button { display:flex; align-items:center; justify-content:center; color:#345459;
+  font-weight:600; border-radius:10px; font-size:15px; }
+nav button { flex:1; height:38px; }
+nav button:hover { background:#d1e1de; }
+nav button.chosen { color:#14343c; background:#ffffff; }
+.palette { display:flex; align-items:center; gap:12px; margin-top:11px; }
+.swatch { width:44px; height:44px; border-radius:22px; background:#e3eae5; }
+.swatch:hover { background:#a4b7bc; }
+.swatch.chosen { background:#19353d; }
+.swatch div { width:34px; height:34px; border-radius:17px; pointer-events:none; }
+#cycle { position:absolute; left:36px; bottom:44px; width:338px; height:54px; border-radius:15px;
+  background:#133f46; color:#fff; font-size:17px; }
+#cycle.odd { background:#275b9b; }
+nav button:focus { background:#c2e2d7; }
+.swatch:focus { background:#315eca; }
+#cycle:focus { color:#bfffe8; }
+#cycle:active { background:#346f75; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const {createApp, ref} = Vue;
+createApp({
+    ...(typeof __profile === 'function' ? {
+        beforeUpdate() { __profile(5) },
+        updated() { __profile(6) }
+    } : {}),
+    setup() {
+        const palette = ['#76efbf','#ffc574','#ff8e94','#87bafe','#cba7ff'];
+        const presets = ['Bevel','Round','Squircle'];
+        const shape = ref(2), tint = ref(0), count = ref(0);
+        function cycle() {
+            tint.value = (tint.value + 1) % palette.length;
+            window.aicSend('count:' + ++count.value);
+        }
+        return {palette, presets, shape, tint, count, cycle};
+    },
+    template: `
+    <main>
+      <section>
+        <div class="brand">FLYWHEEL   /   UI</div>
+        <div class="live">●   LIVE</div>
+        <div v-for="i in 5" :key="i" class="sample" :style="{
+          left: (48 + i * 19) + 'px', top: (68 + i * 13) + 'px',
+          backgroundColor: palette[tint], opacity: i === 5 ? 1 : i * 0.12,
+          cornerShape: 'superellipse(' + shape + ')'
+        }"></div>
+        <div class="caption">superellipse({{shape}})</div>
+        <div class="number">{{palette[tint].toUpperCase()}}</div>
+      </section>
+      <aside>
+        <h1>Shape Studio</h1>
+        <p>Explore the curve of a corner.</p>
+        <label>CORNER PROFILE</label>
+        <nav>
+          <button v-for="(preset,i) in presets" :key="preset" :class="{chosen:i === shape}"
+            @click="shape=i">{{preset}}</button>
+        </nav>
+        <label>FILL COLOR</label>
+        <div class="palette">
+          <button v-for="(color,i) in palette" :key="color" class="swatch" :class="{chosen:i===tint}"
+            @click="tint=i"><div :style="{backgroundColor:color}"></div></button>
+        </div>
+        <button id="cycle" :class="{odd: count % 2}" @click="cycle">Next color   →</button>
+      </aside>
+    </main>`
+}).mount('#app');
+</script>
+</body>
+</html>

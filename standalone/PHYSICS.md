@@ -2,7 +2,7 @@
 
 ## 本地试镜
 
-Windows x64、JDK 25、OpenGL 4.3。双击 `Physics.cmd`，选择「开始试镜」，用鼠标或空格切换七个镜头。`Debug.cmd` 另开控制台和仅监听本机的调试 MCP。随包有离线 CEF 时无需联网。第一次解包会在此目录创建独立浏览器缓存。
+Windows x64、JDK 25、OpenGL 4.3。双击 `Physics.cmd`，选择「开始试镜」，用鼠标或空格切换七个镜头。`Debug.cmd` 另开控制台和仅监听本机的调试 MCP。界面使用内置 Flywheel UI，可离线运行。
 
 运行包和源码包均不包含模型。默认只读加载当前用户文档目录中 `Flywheel-AIC-Stage/Flywheel-gpu-item-vertices/standalone/examples/field/minecraft/snapshot` 下的 `lumine` 和 `paimon`。也可以把包含这两个目录的文件夹拖到启动脚本上，或设置 `FLYWHEEL_MODEL_ROOT`。不要选择外层旧模型目录。仅使用自己有权使用的本地文件。
 
@@ -41,14 +41,12 @@ actor {"id":"paimon","pose":"ysm:extra:a_pose"}
 
 ## 从源码构建和复测
 
-在 `standalone` 目录使用 Gradle 9.8.1 和 PowerShell 7.4。下面的三个绝对路径替换为本机已有的模型根目录、JCEF API 与 Windows CEF 归档。`assemble.ps1` 要求新的目标目录，避免覆盖项目。创建的试镜目录只用于本地开发，另行分发前需核对各依赖许可及随附文件。
+在 `standalone` 目录使用 Gradle 9.8.1 和 PowerShell 7.4。将模型路径替换为本机已有的模型根目录。`assemble.ps1` 要求新的目标目录，避免覆盖项目。创建的试镜目录只用于本地开发，另行分发前需核对各依赖许可及随附文件。
 
 ```powershell
 $models = 'C:/local/snapshot'
-$jcef = 'C:/local/jcef-rinku.jar'
-$cef = 'C:/local/windows_amd64.tar.gz'
-gradle :stage:installDist :stage:test :preview:constraintCheck "-Psnapshot=$models" "-PjcefJar=$jcef"
-./physics/assemble.ps1 -Destination ./build/motion -CefArchive $cef
+gradle :stage:installDist :stage:test :preview:constraintCheck "-Psnapshot=$models"
+./physics/assemble.ps1 -Destination ./build/motion
 node ./stage/src/smoke/test-stage.mjs ./build/motion "--models=$models" --window
 ./build/motion/Physics.cmd $models
 ```

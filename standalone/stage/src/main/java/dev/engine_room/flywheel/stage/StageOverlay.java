@@ -7,9 +7,10 @@ import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.util.function.Consumer;
+
 import org.lwjgl.BufferUtils;
 
-/** Native UI is available before the first browser paint, even with an empty offline cache. */
+/** Native loading and recovery screens require neither a page nor a working script engine. */
 final class StageOverlay {
 	private static final Color INK = new Color(0x402619);
 	private static final Color PAPER = new Color(255, 249, 225, 247);
@@ -27,13 +28,7 @@ final class StageOverlay {
 	}
 
 	static ByteBuffer loading(String phase) {
-		String task = switch (phase) {
-			case "EXTRACTING" -> "Installing interface";
-			case "VERIFYING", "CHECKING" -> "Checking local files";
-			case "DOWNLOADING" -> "Downloading interface";
-			case "WAITING" -> "Waiting for installation";
-			default -> "Opening stage";
-		};
+		String task = "LAYOUT".equals(phase) ? "Preparing interface" : "Opening stage";
 		return paint(g -> {
 			g.setColor(INK);
 			g.setFont(new Font(Font.SERIF, Font.BOLD, 42));

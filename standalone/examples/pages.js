@@ -1,7 +1,7 @@
-// Each button appears in CEF, the console and tools/list for this page.
+// Each button appears in the GUI, the console and tools/list for this page.
 // Extra tools may return a result or issue one host command. Only the active page can invoke them.
 const subtitle = t("title");
-// Page overrides only affect the CEF layer. F7 previews modes and Shift+F7 restores the script.
+// Page overrides only affect the GUI layer. F7 previews modes and Shift+F7 restores the script.
 const home = {title: subtitle, subtitle: "GOLDEN HOUR  ·  MARE-IO",
     filter: {mode: 1, strength: state.page === "story" ? 0.65 : 0.9}};
 const back = () => button("return", t(state.chapter ? "returnStory" : "back"),

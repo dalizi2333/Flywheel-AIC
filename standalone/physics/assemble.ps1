@@ -1,5 +1,5 @@
 #Requires -Version 7.4
-param([Parameter(Mandatory)][string]$Destination, [string]$CefArchive)
+param([Parameter(Mandatory)][string]$Destination)
 $ErrorActionPreference = 'Stop'
 $dist = (Resolve-Path "$PSScriptRoot/../stage/build/install/stage").Path
 $ui = (Resolve-Path "$PSScriptRoot/../examples").Path
@@ -16,10 +16,8 @@ foreach ($lang in 'zh-CN','en-US') {
     foreach ($key in $local.Keys) { $base[$key] = $local[$key] }
     $base | ConvertTo-Json | Set-Content "$out/locales/$lang.json" -Encoding utf8NoBOM
 }
-foreach ($name in 'ui.html','pages.js') {
-    $source = Get-Content "$ui/$name" -Raw
-    $source.Replace('GOLDEN HOUR  ·  MARE-IO','STAGE  /  MOTION STUDY').Replace('GOLDEN HOUR','STAGE   /   MOTION').Replace('Before Sunset','When the Wind Rises').Replace('日落前的彩排','风起时') |
-        Set-Content "$out/$name" -Encoding utf8NoBOM
-}
-if ($CefArchive) { Copy-Item -LiteralPath $CefArchive -Destination "$out/windows_amd64.tar.gz" }
+
+$source = Get-Content "$ui/pages.js" -Raw
+$source.Replace('GOLDEN HOUR  ·  MARE-IO','STAGE  /  MOTION STUDY').Replace('GOLDEN HOUR','STAGE   /   MOTION').Replace('Before Sunset','When the Wind Rises').Replace('日落前的彩排','风起时') |
+    Set-Content "$out/pages.js" -Encoding utf8NoBOM
 Copy-Item -LiteralPath "$PSScriptRoot/../PHYSICS.md" -Destination "$out/README.md"

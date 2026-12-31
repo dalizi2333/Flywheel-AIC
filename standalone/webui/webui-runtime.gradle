@@ -1,0 +1,68 @@
+// Applied by the standalone build and Stage. The host supplies LWJGL and natives.
+def ownBuild = project.name == 'flywheel-ui'
+def ui = ownBuild ? projectDir : rootProject.file('webui')
+def web = ownBuild ? sourceSets.web : sourceSets.main
+if (!ownBuild) {
+    web.java.srcDirs(new File(ui, 'src/main/java'), new File(ui, 'src/gl/java'), new File(ui, 'src/web/java'))
+    web.resources.srcDir(new File(ui, 'src/web/resources'))
+}
+
+web.resources.srcDir(new File(ui, 'layout/runtime'))
+dependencies {
+    add(web.implementationConfigurationName, 'com.github.weisj:jsvg:2.2.1')
+    add(web.runtimeOnlyConfigurationName, 'org.graalvm.polyglot:wasm-community:25.3.4.1')
+    add(web.implementationConfigurationName, 'org.graalvm.polyglot:polyglot:25.3.4.1')
+    add(web.runtimeOnlyConfigurationName, 'org.graalvm.polyglot:js-community:25.3.4.1')
+}
+
+abstract class WebPackages extends DefaultTask {
+    @Inject abstract ArchiveOperations getArchives()
+    @Inject abstract FileSystemOperations getFiles()
+    @OutputDirectory abstract DirectoryProperty getDestination()
+    @Input abstract MapProperty<String, List> getPackages()
+
+    @TaskAction void extract() {
+        def target = destination.get().asFile
+        files.delete { delete target }
+        packages.get().each { name, spec ->
+            def (version, digest, paths) = spec
+            def cache = new File(cacheDirectory.get().asFile, digest + '.tgz')
+            def valid = { byte[] data ->
+                java.security.MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString() == digest
+            }
+            if (!cache.isFile() || !valid(cache.bytes)) {
+                if (offline.get()) throw new GradleException("Missing offline package $name $version")
+                def request = new URI("https://registry.npmjs.org/$name/-/$name-${version}.tgz").toURL().openConnection()
+                request.connectTimeout = 15000
+                request.readTimeout = 30000
+                byte[] data = request.inputStream.withCloseable { it.bytes }
+                if (!valid(data)) throw new GradleException("Invalid checksum for $name $version")
+                cache.parentFile.mkdirs()
+                cache.bytes = data
+            }
+            files.copy {
+                from archives.tarTree(archives.gzip(cache))
+                include paths + ['package/LICENSE']
+                into new File(target, "dev/flywheelui/vendor/$name")
+                eachFile { it.path = it.name }
+                includeEmptyDirs = false
+            }
+        }
+    }
+
+    @Internal abstract Property<Boolean> getOffline()
+    @Internal abstract DirectoryProperty getCacheDirectory()
+}
+
+def packagesTask = tasks.register('webPackages', WebPackages) {
+    destination = layout.buildDirectory.dir('generated/web-packages')
+    cacheDirectory = new File(ui, '.gradle/web-packages')
+    offline = gradle.startParameter.offline
+    packages = [
+        linkedom: ['0.18.15', '8497b257d8d2960b38639345452c1f91ae191b236d075441941e900a93ca3c3a',
+                   ['package/worker.js']],
+        vue: ['3.5.48', '2c712a9044916d182c210200db6d548ba487c602f6ebb186ef8bc2111aaf85a0',
+              ['package/dist/vue.global.prod.js', 'package/dist/vue.runtime.global.prod.js']]
+    ]
+}
+web.resources.srcDir(packagesTask)

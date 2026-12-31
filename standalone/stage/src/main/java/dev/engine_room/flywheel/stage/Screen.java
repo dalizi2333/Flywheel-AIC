@@ -1,14 +1,84 @@
 package dev.engine_room.flywheel.stage;
 
-import static org.lwjgl.opengl.GL43C.*;
+import static org.lwjgl.opengl.GL43C.GL_BGRA;
+import static org.lwjgl.opengl.GL43C.GL_BLEND;
+import static org.lwjgl.opengl.GL43C.GL_CLAMP_TO_EDGE;
+import static org.lwjgl.opengl.GL43C.GL_COLOR;
+import static org.lwjgl.opengl.GL43C.GL_COLOR_ATTACHMENT0;
+import static org.lwjgl.opengl.GL43C.GL_COLOR_WRITEMASK;
+import static org.lwjgl.opengl.GL43C.GL_DEPTH_TEST;
+import static org.lwjgl.opengl.GL43C.GL_DRAW_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL43C.GL_DRAW_FRAMEBUFFER_BINDING;
+import static org.lwjgl.opengl.GL43C.GL_FRAMEBUFFER_COMPLETE;
+import static org.lwjgl.opengl.GL43C.GL_LINEAR;
+import static org.lwjgl.opengl.GL43C.GL_ONE;
+import static org.lwjgl.opengl.GL43C.GL_ONE_MINUS_SRC_ALPHA;
+import static org.lwjgl.opengl.GL43C.GL_PIXEL_UNPACK_BUFFER;
+import static org.lwjgl.opengl.GL43C.GL_PIXEL_UNPACK_BUFFER_BINDING;
+import static org.lwjgl.opengl.GL43C.GL_RASTERIZER_DISCARD;
+import static org.lwjgl.opengl.GL43C.GL_RGBA8;
+import static org.lwjgl.opengl.GL43C.GL_RGBA;
+import static org.lwjgl.opengl.GL43C.GL_SCISSOR_TEST;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE0;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_2D;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_BINDING_2D;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_MAG_FILTER;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_MIN_FILTER;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_WRAP_S;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_WRAP_T;
+import static org.lwjgl.opengl.GL43C.GL_TRIANGLES;
+import static org.lwjgl.opengl.GL43C.GL_UNSIGNED_BYTE;
+import static org.lwjgl.opengl.GL43C.GL_VIEWPORT;
+import static org.lwjgl.opengl.GL43C.glActiveTexture;
+import static org.lwjgl.opengl.GL43C.glBindBuffer;
+import static org.lwjgl.opengl.GL43C.glBindFramebuffer;
+import static org.lwjgl.opengl.GL43C.glBindTexture;
+import static org.lwjgl.opengl.GL43C.glBindVertexArray;
+import static org.lwjgl.opengl.GL43C.glBlendFunc;
+import static org.lwjgl.opengl.GL43C.glCheckFramebufferStatus;
+import static org.lwjgl.opengl.GL43C.glClearBufferfv;
+import static org.lwjgl.opengl.GL43C.glColorMaski;
+import static org.lwjgl.opengl.GL43C.glDeleteFramebuffers;
+import static org.lwjgl.opengl.GL43C.glDeleteProgram;
+import static org.lwjgl.opengl.GL43C.glDeleteTextures;
+import static org.lwjgl.opengl.GL43C.glDeleteVertexArrays;
+import static org.lwjgl.opengl.GL43C.glDisable;
+import static org.lwjgl.opengl.GL43C.glDisablei;
+import static org.lwjgl.opengl.GL43C.glDrawArrays;
+import static org.lwjgl.opengl.GL43C.glEnable;
+import static org.lwjgl.opengl.GL43C.glEnablei;
+import static org.lwjgl.opengl.GL43C.glFramebufferTexture2D;
+import static org.lwjgl.opengl.GL43C.glGenFramebuffers;
+import static org.lwjgl.opengl.GL43C.glGenTextures;
+import static org.lwjgl.opengl.GL43C.glGenVertexArrays;
+import static org.lwjgl.opengl.GL43C.glGetBooleani_v;
+import static org.lwjgl.opengl.GL43C.glGetFloati_v;
+import static org.lwjgl.opengl.GL43C.glGetInteger;
+import static org.lwjgl.opengl.GL43C.glIsEnabled;
+import static org.lwjgl.opengl.GL43C.glIsEnabledi;
+import static org.lwjgl.opengl.GL43C.glTexImage2D;
+import static org.lwjgl.opengl.GL43C.glTexParameteri;
+import static org.lwjgl.opengl.GL43C.glTexSubImage2D;
+import static org.lwjgl.opengl.GL43C.glUniform1f;
+import static org.lwjgl.opengl.GL43C.glUniform1i;
+import static org.lwjgl.opengl.GL43C.glUseProgram;
+import static org.lwjgl.opengl.GL43C.glViewportIndexedf;
 
 import java.nio.ByteBuffer;
 
-/** One background pass and a premultiplied BGRA overlay. The browser never calls GL. */
+import org.lwjgl.system.MemoryStack;
+
+import dev.flywheelui.web.WebPage;
+
+/** One background pass and a premultiplied overlay. Only the Stage thread touches GL. */
 final class Screen implements AutoCloseable {
+	private static final float[] TRANSPARENT = new float[4];
 	private final int vao = glGenVertexArrays();
 	private final int program;
 	private final int texture = glGenTextures();
+	private final float[] viewport = new float[4];
+	private int target;
+	private boolean bottomUp;
 	private int width = Stage.W, height = Stage.H;
 
 	static final String VERTEX = """
@@ -28,9 +98,10 @@ final class Screen implements AutoCloseable {
 				layout(binding=0) uniform sampler2D web;
 				layout(location=0) uniform int overlay;
 				layout(location=1) uniform float clockSeconds;
+				layout(location=2) uniform bool bottomUp;
 				out vec4 color;
 				void main(){
-				    if(overlay==1){color=texture(web,uv);return;}
+				    if(overlay==1){color=texture(web,bottomUp ? vec2(uv.x,1.-uv.y) : uv);return;}
 				    vec2 p=vec2(uv.x*1.778,1.-uv.y);
 				    vec3 sky=mix(vec3(1,.97,.80),vec3(1,.76,.49),smoothstep(.3,1.,p.y));
 				    float sun=length(p-vec2(1.34,.67));
@@ -62,29 +133,77 @@ final class Screen implements AutoCloseable {
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	}
 
-	void upload(UiFrames.Patch patch) {
-		upload(patch.canvasWidth(), patch.canvasHeight(), patch.x(), patch.y(), patch.width(), patch.height(), patch.pixels());
-	}
-
+	/** Loading and native recovery images use the logical canvas, top row first. */
 	void upload(ByteBuffer pixels) {
-		upload(Stage.W, Stage.H, 0, 0, Stage.W, Stage.H, pixels);
-	}
-
-	private void upload(int canvasWidth, int canvasHeight, int x, int y, int w, int h, ByteBuffer pixels) {
-		if (w < 1 || h < 1 || x < 0 || y < 0 || canvasWidth < w || canvasHeight < h
-				|| x > canvasWidth - w || y > canvasHeight - h || (long) w * h > pixels.remaining() / 4)
-			throw new IllegalArgumentException("Invalid UI texture region");
+		if (pixels.remaining() != Stage.W * Stage.H * 4)
+			throw new IllegalArgumentException("Expected a complete native Stage overlay");
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, texture);
-		if (width != canvasWidth || height != canvasHeight) {
-			if (w != canvasWidth || h != canvasHeight)
-				throw new IllegalArgumentException("A resized surface needs a complete first paint");
-			// Keep the old contents visible until a full replacement arrives. Reuse the texture object.
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+		if (width != Stage.W || height != Stage.H) {
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, Stage.W, Stage.H, 0, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+			width = Stage.W;
+			height = Stage.H;
+		} else {
+			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+		}
+		bottomUp = false;
+	}
+
+	/** Render directly into the texture used by the final pass. No CPU copy or vertical blit. */
+	void paint(WebPage page, int w, int h) {
+		if (w <= 0 || h <= 0 || Math.round(Stage.H * (w / (float) Stage.W)) != h)
+			throw new IllegalArgumentException("Expected a scaled 16:9 UI surface");
+		int destination = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+		glGetFloati_v(GL_VIEWPORT, 0, viewport);
+		try {
+			if (w != width || h != height) resize(w, h);
+			if (target == 0) {
+				target = glGenFramebuffers();
+				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+				glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+			} else {
+				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+			}
+			if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+				throw new IllegalStateException("Incomplete Stage UI framebuffer");
+			glViewportIndexedf(0, 0, 0, width, height);
+			clearOverlay();
+			page.draw(Stage.W, Stage.H, width / (float) Stage.W);
+			bottomUp = true;
+		} finally {
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destination);
+			glViewportIndexedf(0, viewport[0], viewport[1], viewport[2], viewport[3]);
+		}
+	}
+
+	private void resize(int w, int h) {
+		int previous = glGetInteger(GL_TEXTURE_BINDING_2D);
+		int unpack = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
+		try {
+			glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+			glBindTexture(GL_TEXTURE_2D, texture);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
 			width = w;
 			height = h;
-		} else {
-			glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+		} finally {
+			glBindTexture(GL_TEXTURE_2D, previous);
+			glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
+		}
+	}
+
+	private static void clearOverlay() {
+		boolean scissor = glIsEnabledi(GL_SCISSOR_TEST, 0);
+		boolean discard = glIsEnabled(GL_RASTERIZER_DISCARD);
+		try (var stack = MemoryStack.stackPush()) {
+			var mask = stack.malloc(4);
+			glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
+			if (scissor) glDisablei(GL_SCISSOR_TEST, 0);
+			if (discard) glDisable(GL_RASTERIZER_DISCARD);
+			glColorMaski(0, true, true, true, true);
+			glClearBufferfv(GL_COLOR, 0, TRANSPARENT);
+			glColorMaski(0, mask.get(0) != 0, mask.get(1) != 0, mask.get(2) != 0, mask.get(3) != 0);
+			if (discard) glEnable(GL_RASTERIZER_DISCARD);
+			if (scissor) glEnablei(GL_SCISSOR_TEST, 0);
 		}
 	}
 
@@ -101,13 +220,14 @@ final class Screen implements AutoCloseable {
 			draw(true);
 			return;
 		}
-		shader.bind(mode, strength, seconds, width, height);
+		shader.bind(mode, strength, seconds, width, height, bottomUp);
 		submit(true);
 	}
 
 	private void draw(int pass) {
 		glUseProgram(program);
 		glUniform1i(0, pass);
+		if (pass == 1) glUniform1i(2, bottomUp ? 1 : 0);
 		submit(pass == 1);
 	}
 
@@ -126,6 +246,7 @@ final class Screen implements AutoCloseable {
 
 	@Override
 	public void close() {
+		if (target != 0) glDeleteFramebuffers(target);
 		glDeleteTextures(texture);
 		glDeleteVertexArrays(vao);
 		glDeleteProgram(program);

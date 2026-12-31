@@ -1,7 +1,84 @@
 package dev.engine_room.flywheel.stage;
 
-import static org.lwjgl.glfw.GLFW.*;
-import static org.lwjgl.opengl.GL43C.*;
+import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR;
+import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR;
+import static org.lwjgl.glfw.GLFW.GLFW_FALSE;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_0;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_1;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_9;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_A;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_DELETE;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_DOWN;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_END;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_F11;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_F5;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_F6;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_F7;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_F8;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_F9;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_HOME;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_INSERT;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_KP_0;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_KP_9;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_P;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_PAGE_DOWN;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_PAGE_UP;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_R;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_TAB;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_UP;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_Z;
+import static org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL;
+import static org.lwjgl.glfw.GLFW.GLFW_MOD_SHIFT;
+import static org.lwjgl.glfw.GLFW.GLFW_MOD_SUPER;
+import static org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT;
+import static org.lwjgl.glfw.GLFW.GLFW_OPENGL_CORE_PROFILE;
+import static org.lwjgl.glfw.GLFW.GLFW_OPENGL_PROFILE;
+import static org.lwjgl.glfw.GLFW.GLFW_PRESS;
+import static org.lwjgl.glfw.GLFW.GLFW_RELEASE;
+import static org.lwjgl.glfw.GLFW.GLFW_REPEAT;
+import static org.lwjgl.glfw.GLFW.GLFW_RESIZABLE;
+import static org.lwjgl.glfw.GLFW.GLFW_TRUE;
+import static org.lwjgl.glfw.GLFW.GLFW_VISIBLE;
+import static org.lwjgl.glfw.GLFW.glfwCreateWindow;
+import static org.lwjgl.glfw.GLFW.glfwGetCurrentContext;
+import static org.lwjgl.glfw.GLFW.glfwGetCursorPos;
+import static org.lwjgl.glfw.GLFW.glfwGetKey;
+import static org.lwjgl.glfw.GLFW.glfwGetTime;
+import static org.lwjgl.glfw.GLFW.glfwInit;
+import static org.lwjgl.glfw.GLFW.glfwMakeContextCurrent;
+import static org.lwjgl.glfw.GLFW.glfwPollEvents;
+import static org.lwjgl.glfw.GLFW.glfwSetCharCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetCursorEnterCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetCursorPosCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetKeyCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetMouseButtonCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetScrollCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetWindowFocusCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetWindowTitle;
+import static org.lwjgl.glfw.GLFW.glfwSwapBuffers;
+import static org.lwjgl.glfw.GLFW.glfwSwapInterval;
+import static org.lwjgl.glfw.GLFW.glfwTerminate;
+import static org.lwjgl.glfw.GLFW.glfwWaitEventsTimeout;
+import static org.lwjgl.glfw.GLFW.glfwWindowHint;
+import static org.lwjgl.glfw.GLFW.glfwWindowShouldClose;
+import static org.lwjgl.opengl.GL43C.GL_BGRA;
+import static org.lwjgl.opengl.GL43C.GL_COLOR_BUFFER_BIT;
+import static org.lwjgl.opengl.GL43C.GL_DEPTH_BUFFER_BIT;
+import static org.lwjgl.opengl.GL43C.GL_DEPTH_TEST;
+import static org.lwjgl.opengl.GL43C.GL_NO_ERROR;
+import static org.lwjgl.opengl.GL43C.GL_UNSIGNED_BYTE;
+import static org.lwjgl.opengl.GL43C.glClear;
+import static org.lwjgl.opengl.GL43C.glClearColor;
+import static org.lwjgl.opengl.GL43C.glEnable;
+import static org.lwjgl.opengl.GL43C.glGetError;
+import static org.lwjgl.opengl.GL43C.glReadPixels;
 
 import java.awt.Color;
 import java.awt.Font;
@@ -12,19 +89,18 @@ import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import javax.imageio.ImageIO;
 
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 
-import dev.engine_room.flywheel.cef.CefRuntime;
-import dev.engine_room.flywheel.cef.WebLayer;
-import dev.engine_room.flywheel.scene.Preset;
 import dev.engine_room.flywheel.api.render.Renderer;
 import dev.engine_room.flywheel.render.gl.ActorMesh;
+import dev.engine_room.flywheel.scene.Preset;
 
 /** Desktop sample. A native dialogue is present from frame zero, including offline first run. */
 public final class Stage {
@@ -61,8 +137,11 @@ public final class Stage {
 	public static void main(String[] args) throws Exception {
 		if (List.of(args).contains("--help")) {
 			System.out.println("stage [--console] [--debug[=port]] [--headless] game.json|story.js|scene.json|model [frame.png]");
+			System.out.println("Stage uses Flywheel UI. Supply a self-contained flywheel.html beside game.json or story.js to customize it.");
 			return;
 		}
+		if (!StageUi.ID.equals(System.getProperty("aic.ui", StageUi.ID)))
+			throw new IllegalArgumentException("Stage uses Flywheel UI. Remove -Daic.ui and port custom pages to flywheel.html.");
 		var options = Options.parse(args);
 		if (options.headless) {
 			try (var project = new StageProject(options.input, data -> new VirtualModel());
@@ -83,7 +162,8 @@ public final class Stage {
 
 		if (!glfwInit()) throw new IllegalStateException("GLFW unavailable");
 		try {
-			glfwWindowHint(GLFW_VISIBLE, options.screenshot == null && !StageBench.enabled() ? GLFW_TRUE : GLFW_FALSE);
+			boolean visible = options.screenshot == null && !StageBench.enabled() && !Boolean.getBoolean("aic.hidden");
+			glfwWindowHint(GLFW_VISIBLE, visible ? GLFW_TRUE : GLFW_FALSE);
 			glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
 			glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 			glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -105,7 +185,7 @@ public final class Stage {
 		}
 	}
 
-	/** Console-only runs still validate the cast and sample motion, but never create GL or CEF objects. */
+	/** Console-only runs still validate the cast and sample motion, without creating a window or UI page. */
 	static final class VirtualModel implements Renderer.Model, Renderer.Instance {
 		public Renderer.Instance instantiate() { return this; }
 		public void update(ByteBuffer locals, float seconds, boolean reset) {}
@@ -114,11 +194,11 @@ public final class Stage {
 		public void close() {}
 	}
 
-	private static StageProject open(Path path, long window, StageWindow desktop, Screen screen, WebLayer web, CefRuntime runtime, StageShaders shaders) throws IOException {
-		if (!StageProject.isGame(path)) return new StageProject(path, ActorMesh::new);
+	private static StageProject open(Path path, long window, StageWindow desktop, Screen screen, StageUi web, StageShaders shaders, StagePage source) throws IOException {
+		if (!StageProject.isGame(path)) return new StageProject(path, ActorMesh::new, source);
 		// Title pages have no scene. Only the GLFW thread will instantiate the renderer, on chapter entry.
 		var pending = CompletableFuture.supplyAsync(() -> {
-			try { return new StageProject(path, shaders.actors); }
+			try { return new StageProject(path, shaders.actors, source); }
 			catch (IOException e) { throw new java.io.UncheckedIOException(e); }
 		}, task -> Thread.ofPlatform().daemon().name("stage-pages").start(task));
 		String phase = null;
@@ -131,7 +211,7 @@ public final class Stage {
 			}
 			if (loadingPacer != null) loadingPacer.begin(DisplaySettings.DEFAULTS);
 			web.tick();
-			String status = runtime.progress().phase().name();
+			String status = web.phase();
 			if (!status.equals(phase)) {
 				phase = status;
 				screen.upload(StageOverlay.loading(phase));
@@ -162,33 +242,31 @@ public final class Stage {
 	private static void runWindow(long window, Options options) throws Exception {
 		Path screenshot = options.screenshot;
 		Path path = options.input.toRealPath();
-		Path cache = Path.of(System.getProperty("aic.cache", Path.of(System.getProperty("user.home"), ".flywheel-aic").toString()));
-		String bundle = System.getProperty("aic.archive");
-		var runtime = new CefRuntime(cache, bundle == null ? null : Path.of(bundle), Boolean.getBoolean("aic.offline"), List.of());
 		var desktop = new StageWindow(window);
-		var latest = new UiFrames();
 		try (var screen = new Screen()) {
 			desktop.measure().apply();
 			screen.loading(0);
 			glfwSwapBuffers(window);
 			glfwPollEvents();
 			mark("first_frame");
-			String url = StageProject.html(path);
+			var source = StagePage.read(path);
 			try (var effects = StageProject.isGame(path) ? new StageShaders(path.getParent()) : null;
-				 var web = new WebLayer(runtime, cache.resolve("stage-profile"), url, W, H, latest::offer);
-				 var project = open(path, window, desktop, screen, web, runtime, effects)) {
+				 var web = new StageUi(source.html());
+				 var project = open(path, window, desktop, screen, web, effects, source)) {
 				if (project == null) return;
 				project.window(effects, options.screenshot == null && !Boolean.getBoolean("aic.mute"));
 				try (var control = new StageControl(project, options.console, options.port);
 					 var bench = StageBench.open()) {
-					play(window, desktop, screenshot, project, control, screen, web, runtime, latest, url, effects, bench);
+					play(window, desktop, screenshot, project, control, screen, web, source.html(), effects, bench);
 				}
 			}
+		} finally {
+			StageUi.shutdown();
 		}
 	}
 
 	private static void play(long window, StageWindow desktop, Path screenshot, StageProject project, StageControl control, Screen screen,
-			WebLayer web, CefRuntime runtime, UiFrames latest, String url, StageShaders effects, StageBench bench) throws Exception {
+			StageUi web, String document, StageShaders effects, StageBench bench) throws Exception {
 		boolean smoke = screenshot != null;
 		var pacer = bench == null ? new DisplayPacer(window) : null;
 		if (smoke && bench != null) throw new IllegalArgumentException("Use either benchmark or screenshot");
@@ -217,6 +295,7 @@ public final class Stage {
 		while (!glfwWindowShouldClose(window) && !project.quitting) {
 			control.drain();
 			for (var event = web.pollAction(); event != null; event = web.pollAction()) input.event(event);
+			boolean lightChanged = false;
 			if (effects != null) {
 				if (sweepHz > 0 && project.drawing() && project.time >= nextLight) {
 					var sun = StageLight.SUN;
@@ -229,27 +308,28 @@ public final class Stage {
 				if (!current.equals(sent)) {
 					web.lighting(StageProject.JSON.toJson(project.webLight(current)));
 					sent = current;
+					lightChanged = true;
 				}
 			}
-			boolean screenChanged = desktop.update(project.windowSettings(), project.page(), web, latest);
+			boolean screenChanged = desktop.update(project.windowSettings(), web);
 			project.windowStatus = desktop.status();
 			var picture = desktop.viewport();
 			if (pacer != null) {
 				screenChanged |= pacer.begin(project.display());
 				project.displayStatus = pacer.status();
 			}
-			if (revision != project.revision() || screenChanged) {
+			boolean changed = revision != project.revision() || screenChanged;
+			if (changed) {
 				revision = project.revision();
-				if (!url.equals(project.page())) {
-					url = project.page();
-					web.replacePage(url);
+				if (!Objects.equals(document, project.page())) {
+					document = project.page();
+					web.replacePage(document);
 					input.html = false;
-					latest.clear();
 				}
 				web.present(StageProject.JSON.toJson(project.presentation()));
 				if (!input.html) {
 					loading = null;
-					if (!project.game() || web.state() == WebLayer.State.FALLBACK)
+					if (!project.game() && !web.fallback())
 						screen.upload(nativeText(project));
 				}
 			}
@@ -263,15 +343,16 @@ public final class Stage {
 				} else glfwWaitEventsTimeout(.02);
 				continue;
 			}
-			var frame = web.interactive() ? latest.poll() : null;
-			if (web.state() == WebLayer.State.FALLBACK) {
-				if (input.html || !project.view.equals("native")) screen.upload(nativeText(project));
+			if (bench != null) bench.beforePaint();
+			var frame = web.paint(screen);
+			if (bench != null) bench.afterPaint();
+			if (web.fallback()) {
+				if (changed || input.html || !project.view.equals("native")) screen.upload(nativeText(project));
 				input.html = false;
 			} else if (frame != null) {
-				screen.upload(frame);
 				input.html = true;
 			}
-			project.view = input.html ? "cef" : web.state() == WebLayer.State.FALLBACK ? "native" : "loading";
+			project.view = input.html ? StageUi.ID : web.fallback() ? "native" : "loading";
 			String title = "Flywheel-AIC Stage    /    " + project.view + (project.paused ? "    /    PAUSED" : "")
 					+ (input.html && effects != null && effects.ui.active() ? "    /    UI " + project.filter().mode() : "")
 					+ (effects != null && project.drawing() ? (project.light().pbr() ? "    /    PBR" : "    /    CEL") : "")
@@ -286,15 +367,15 @@ public final class Stage {
 			if (!smoke && project.drawing() && !project.paused) project.time += now - previous;
 			boolean processScene = effects != null && project.drawing() && !project.view.equals("loading");
 			if (bench != null) {
-				if (web.state() == WebLayer.State.FALLBACK || !project.drawing())
-					throw new IllegalStateException("Benchmark requires a story and CEF. Use -Daic.buttons=start");
-				if (input.html) bench.begin(picture.framebufferWidth(), picture.framebufferHeight(), frame == null ? 0 : frame.pixels().remaining());
+				if (web.fallback() || !project.drawing())
+					throw new IllegalStateException("Benchmark requires a story and working Web UI. Use -Daic.buttons=start");
+				if (input.html) bench.begin(picture.framebufferWidth(), picture.framebufferHeight(), frame, lightChanged);
 			}
 			if (processScene) effects.scene.begin(desktop.sceneWidth(), desktop.sceneHeight(),
 					desktop.sceneWidth() != picture.width() || desktop.sceneHeight() != picture.height());
 			glClear(GL_DEPTH_BUFFER_BIT);
 			if (project.game() && project.view.equals("loading")) {
-				String phase = runtime.progress().phase().name();
+				String phase = web.phase();
 				if (!phase.equals(loading)) {
 					loading = phase;
 					screen.upload(StageOverlay.loading(phase));
@@ -316,11 +397,11 @@ public final class Stage {
 			} else screen.draw(true);
 			if (bench != null) bench.afterUi();
 			previous = now;
-			if (smoke && (input.html || web.state() == WebLayer.State.FALLBACK)) {
+			if (smoke && (input.html || web.fallback())) {
 				capture(screenshot, picture.framebufferWidth(), picture.framebufferHeight());
 				System.out.println("STAGE_WINDOW " + project.windowStatus);
 				if (input.html == Boolean.getBoolean("aic.expectFallback")) throw new AssertionError(title + " " + web.diagnostic());
-				System.out.println(input.html ? "STAGE_CEF_PASS" : "STAGE_NATIVE_FALLBACK_PASS");
+				System.out.println(input.html ? "STAGE_FLYWHEEL_PASS" : "STAGE_NATIVE_FALLBACK_PASS");
 				return;
 			}
 			if ((smoke || bench != null && !ready) && System.nanoTime() > deadline) throw new AssertionError("Web UI timeout");
@@ -337,13 +418,13 @@ public final class Stage {
 
 	static final class Controls {
 		final StageProject project;
-		final WebLayer web;
+		final StageUi web;
 		boolean html;
 		String error;
 		final StageWindow desktop;
 		final double[] cursorX = new double[1], cursorY = new double[1];
 
-		Controls(StageProject project, WebLayer web, StageWindow desktop) {
+		Controls(StageProject project, StageUi web, StageWindow desktop) {
 			this.project = project;
 			this.web = web;
 			this.desktop = desktop;
@@ -351,9 +432,16 @@ public final class Stage {
 
 		void bind(long window) {
 			glfwSetKeyCallback(window, (w, key, scan, action, mods) -> {
-				if (action != GLFW_PRESS) return;
+				if (action != GLFW_PRESS && action != GLFW_REPEAT) return;
 				if (project.game() && project.view.equals("loading") && key != GLFW_KEY_ESCAPE && key != GLFW_KEY_F5) return;
 				try {
+					if (html) {
+						boolean shift = (mods & GLFW_MOD_SHIFT) != 0;
+						boolean ctrl = (mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER)) != 0;
+						String name = keyName(key, shift);
+						if (name != null && web.key(name, shift, ctrl)) return;
+					}
+					if (action != GLFW_PRESS) return;
 					error = null;
 					switch (key) {
 						case GLFW_KEY_ESCAPE -> project.previousPage();
@@ -396,9 +484,19 @@ public final class Stage {
 					}
 				} catch (Exception e) { fail(e); }
 			});
+			// GLFW supplies committed Unicode scalars, including IME output.
+			// Do not derive text from the layout-independent key callback.
+			glfwSetCharCallback(window, (w, codepoint) -> {
+				if (html && !Character.isISOControl(codepoint)) web.input(Character.toString(codepoint));
+			});
+			glfwSetScrollCallback(window, (w, dx, dy) -> {
+				if (!html) return;
+				glfwGetCursorPos(w,cursorX,cursorY);
+				scroll(cursorX[0],cursorY[0],dx,dy);
+			});
 			glfwSetWindowFocusCallback(window, (w, focused) -> {
 				// Cancel before GLFW sends synthetic button releases on focus loss.
-				if (!focused && html) web.mouse(-1,-1,false);
+				if (!focused && html) web.cancelPointer();
 			});
 			glfwSetCursorPosCallback(window, (w, cx, cy) -> move(cx,cy));
 			glfwSetCursorEnterCallback(window, (w, inside) -> {
@@ -409,6 +507,38 @@ public final class Stage {
 				glfwGetCursorPos(w,cursorX,cursorY);
 				mouse(cursorX[0],cursorY[0],action);
 			});
+		}
+
+		// Function keys remain host shortcuts even while editing a web control.
+		private static String keyName(int key, boolean shift) {
+			if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z)
+				return Character.toString((shift ? 'A' : 'a') + key - GLFW_KEY_A);
+			if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9) return Character.toString(key);
+			if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_9) return Character.toString('0' + key - GLFW_KEY_KP_0);
+			return switch (key) {
+				case GLFW_KEY_TAB -> "Tab";
+				case GLFW_KEY_ENTER, GLFW_KEY_KP_ENTER -> "Enter";
+				case GLFW_KEY_ESCAPE -> "Escape";
+				case GLFW_KEY_SPACE -> " ";
+				case GLFW_KEY_BACKSPACE -> "Backspace";
+				case GLFW_KEY_DELETE -> "Delete";
+				case GLFW_KEY_INSERT -> "Insert";
+				case GLFW_KEY_HOME -> "Home";
+				case GLFW_KEY_END -> "End";
+				case GLFW_KEY_PAGE_UP -> "PageUp";
+				case GLFW_KEY_PAGE_DOWN -> "PageDown";
+				case GLFW_KEY_LEFT -> "ArrowLeft";
+				case GLFW_KEY_RIGHT -> "ArrowRight";
+				case GLFW_KEY_UP -> "ArrowUp";
+				case GLFW_KEY_DOWN -> "ArrowDown";
+				default -> null;
+			};
+		}
+
+		void scroll(double cx, double cy, double dx, double dy) {
+			if (!html) return;
+			var p = desktop.map(cx,cy,true);
+			if (p.inside()) web.wheel(p.x(), p.y(), (float)(-3*dx), (float)(-3*dy));
 		}
 
 		void move(double cx, double cy) {

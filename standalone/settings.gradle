@@ -1,8 +1,8 @@
 rootProject.name = 'flywheel-aic-desktop'
 rootProject.buildFileName = 'desktop.gradle'
-include 'api', 'core', 'cef'
+include 'api', 'core'
 
-// Optional companion checkouts. Neither the renderer nor browser needs either fork.
+// Optional companion checkouts. The core renderer and GUI can be built independently.
 def ysm = file(providers.gradleProperty('ysmModelDir').getOrElse('../../YesSteveModel/model'))
 if (new File(ysm, 'build.gradle').isFile()) {
     include 'ysm-model', 'scene', 'preview', 'stage'

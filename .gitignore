@@ -75,3 +75,12 @@ docs/*.local
 .DS_Store
 mcmodsrepo
 **/src/**/generatedPackageInfos/
+# Local worktree caches and tooling
+run-test/
+run-test-compat/
+run-noflw/
+.trae/skills/
+.trae/mcp.json
+.reviewtmp/
+.codegraph/
+/.commit-msg/

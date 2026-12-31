@@ -1,15 +1,21 @@
 package dev.engine_room.flywheel.stage;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.List;
 
-import dev.engine_room.flywheel.scene.Scene;
 import org.graalvm.polyglot.PolyglotException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-/** End-to-end guest execution without a GL window, CEF, or any model files. */
+import dev.engine_room.flywheel.scene.Scene;
+
+/** End-to-end guest execution without a GL window or model files. */
 @Timeout(45)
 final class StoryScriptTest {
 	private static StoryScript story(String source) {

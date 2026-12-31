@@ -1,0 +1,15 @@
+# Preserve the bytes used by desktop, Stage and NeoForge and their SHA-256 reports.
+src/desktop/*.cmd text eol=lf
+src/desktop/*.txt text eol=lf
+src/desktop/*.html text eol=lf
+src/web/resources/**/*.html text eol=lf
+src/web/resources/**/*.js text eol=lf
+components/src/*.vue text eol=lf
+components/src/*.ts text eol=lf
+components/src/*.css text eol=lf
+components/LICENSE-headlessui.txt text eol=lf
+bench/results/*.csv text eol=lf
+bench/results/*.jsonl text eol=lf
+licenses/*.txt text eol=lf
+licenses/DToA.java.txt -text -diff
+licenses/approved.sha256 text eol=lf

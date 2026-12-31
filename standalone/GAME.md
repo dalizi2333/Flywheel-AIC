@@ -2,16 +2,16 @@
 
 本页记录 V4 文件格式和启动数据。当前 [V5](LIBRARY.md) 已将正文、配音路径、存档和历史接入 SQLite。示例目录中的正文使用 V5 的 `line()`，启动时自动迁移 V4 玩家记录。
 
-解压到可写目录。Windows x64 样例内含离线 CEF 安装包和 GraalJS 依赖，需要本机 Java 25。启动器依次查找 GRAALVM_HOME、JAVA_HOME 和 PATH。窗口要求 OpenGL 4.3。只打开可信项目。
+解压到可写目录。Windows x64 样例内含Flywheel GUI和 GraalJS 依赖，需要本机 Java 25。启动器依次查找 GRAALVM_HOME、JAVA_HOME 和 PATH。窗口要求 OpenGL 4.3。只打开可信项目。
 
 | 启动器 | 用途 |
 |---|---|
 | `Play.bat` | 游戏窗口。默认关闭调试服务 |
 | `Debug.bat` | 窗口、控制台和本机 Streamable HTTP MCP |
-| `Console.bat` | 无窗口调试，跳过 OpenGL 和 CEF |
+| `Console.bat` | 无窗口调试，跳过 OpenGL 和 GUI |
 | `Console.bat --debug=8765` | 无窗口调试并提供固定端口的 MCP |
 
-窗口打开后立即绘制原生加载画面。背景的短条表示正在工作，文字随 CEF 安装阶段改变。菜单脚本与 CEF 并行准备。启动页只读清单、界面、文案和存档摘要。首次进入章节再读模型、准备 GPU 资源和执行剧情。CEF 安装失败时会继续提供原生菜单，按 R 可重试安装。
+窗口打开后立即绘制原生加载画面。页面由后台线程准备。首次进入章节再读模型、准备 GPU 资源和执行剧情。页面出错时使用原生菜单。
 
 菜单用鼠标或数字键 1–5 选择，Enter 触发第一项。剧情中点击对话框、按空格或 Enter 继续，1–4 选分支，Backspace 回到上一句，P 暂停动画。F5 重新读项目。剧情页右上角可存档或修改设置。Esc 在标题页退出，在剧情中返回标题并丢弃未保存进度。要保留进度请先手动存档。
 
@@ -19,7 +19,7 @@
 
 - [game.json](examples/game.json) 定义项目 ID、支持的语言和章节 ID 到相对路径的映射。标题项目以 `game.json` 作为入口，沿用 V3 的单个 `.js` 文件作入口则直接进入剧情。
 - [pages.js](examples/pages.js) 运行在宿主的 GraalJS 上。每次构建页面时调用，返回 title 和 subtitle，并注册本页操作。它和剧情脚本使用各自的 JS 上下文。
-- [ui.html](examples/ui.html) 是在 CEF 中执行的本地单页应用。实现 `window.aicRender(state)`，通过 `window.aicSend("action:" + name)` 触发当前可见的按钮，剧情推进另用 `next` 和 `choice:0`。网页只收到显示需要的字段，无宿主对象和磁盘权限。无窗口时同一套页面脚本仍可驱动游戏。
+- [内置 Vue 页面](webui/src/web/resources/dev/flywheelui/web/stage.html) 是在 Flywheel GUI 中执行的本地单页应用。实现 `window.aicRender(state)`，通过 `window.aicSend("action:" + name)` 触发当前可见的按钮，剧情推进另用 `next` 和 `choice:0`。网页只收到显示需要的字段，无宿主对象和磁盘权限。无窗口时同一套页面脚本仍可驱动游戏。
 - [rehearsal.js](examples/rehearsal.js) 和 [sunset.js](examples/sunset.js) 是两章正文。用 `actor(id)` 操作角色，`yield say(speaker,text)` 等待推进，`yield choose(speaker,text,choices)` 返回从 0 开始的索引。角色见 [cast.json](examples/cast.json) 和[表情与装备](scene/README.md)。
 - [简体中文](examples/locales/zh-CN.json)和[英文](examples/locales/en-US.json)是扁平 UTF-8 词典。菜单和正文用 `t("key")`，缺项回退至清单中的第一种语言，再缺项就显示键名。以 ui 开头的键还会送到页面的 `state.strings`。修改文本后可用 reload。原生加载页在游戏词典就绪前使用内置英文。
 
@@ -38,7 +38,7 @@ if (state.page === "chapters") {
 }
 ```
 
-`button` 注册一个 CEF 按钮及对应的无参工具。第四个参数是可选副标题。`tool` 只向控制台和 MCP 注册，每个参数均为必填字符串枚举，由宿主校验。回调返回一条指令。支持的指令如下表。
+`button` 注册一个 GUI 按钮及对应的无参工具。第四个参数是可选副标题。`tool` 只向控制台和 MCP 注册，每个参数均为必填字符串枚举，由宿主校验。回调返回一条指令。支持的指令如下表。
 
 | 返回值 | 行为 |
 |---|---|
@@ -79,7 +79,7 @@ slot_info {"slot":"1"}
 
 ## 启动实测
 
-同一台 Windows x64 机器、GraalVM Community 25。计时从 Java 进程创建开始，到 GLFW 创建可见窗口、首张渲染画面换帧、首张可交互 CEF 画面换帧。热启动取三次中位数，空缓存用随包归档测一次。不同版本的首次内容不同，V3 直接进入演出，V4 先显示标题页。实际耗时受显卡驱动和磁盘影响。
+以下为旧版 CEF 归档数据。使用同一台 Windows x64 机器、GraalVM Community 25。计时从 Java 进程创建开始，到 GLFW 创建可见窗口、首张渲染画面换帧、首张可交互 CEF 画面换帧。热启动取三次中位数，空缓存用随包归档测一次。不同版本的首次内容不同，V3 直接进入演出，V4 先显示标题页。实际耗时受显卡驱动和磁盘影响。
 
 | 版本 | 窗口 | 首帧 | CEF 可操作 |
 |---|---:|---:|---:|

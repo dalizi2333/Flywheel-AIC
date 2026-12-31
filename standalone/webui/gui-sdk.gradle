@@ -1,0 +1,46 @@
+// Test exactly what an independent client sees after extracting the distribution.
+def sdk = tasks.register('guiSdkZip', Zip) {
+    dependsOn 'runtimeBundle'
+    archiveFileName = 'Flywheel-AIC-GUI.zip'
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    into('lib') { from layout.buildDirectory.dir('runtime') }
+    from 'sdk', '../../LICENSE.md', 'COMPATIBILITY.md'
+    from '../../common/src/api/java/dev/engine_room/flywheel/api/gui/BundledPage.java'
+}
+
+def client = layout.buildDirectory.dir('isolated GUI client')
+def unpack = tasks.register('unpackGuiSdk', Sync) {
+    dependsOn sdk
+    from zipTree(sdk.flatMap { it.archiveFile })
+    into client
+    doLast {
+        def jars = new File(destinationDir, 'lib').listFiles()*.name
+        if (!jars.any { it.endsWith('-runtime.jar') } ||
+                jars.any { it =~ /(?i)cef|chromium|lwjgl|minecraft|neoforge/ })
+            throw new GradleException("Unexpected GUI SDK libraries: $jars")
+    }
+}
+// CI can compile and run the unchanged example against the actual NeoForge artifact.
+def modJar = providers.gradleProperty('guiHostJar').map { file(it) }
+def host = modJar.isPresent() ? files(modJar.get()) : files()
+def classesDir = layout.buildDirectory.dir('sdkClientClasses')
+def compileClient = tasks.register('compileGuiClient', JavaCompile) {
+    dependsOn unpack
+    source fileTree(client) {
+        include '*.java'
+        if (modJar.isPresent()) exclude 'BundledPage.java'
+    }
+    classpath = configurations.probeCompileClasspath + host
+    destinationDirectory = classesDir
+    javaCompiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }
+}
+tasks.register('guiSdkSmoke', JavaExec) {
+    dependsOn compileClient
+    classpath = files(classesDir, configurations.probeRuntimeClasspath, host)
+    workingDir client
+    mainClass = 'dev.engine_room.flywheel.webui.Consumer'
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    maxHeapSize = '960m'
+    timeout = Duration.ofSeconds(180)
+}
+tasks.named('webUiCheck') { dependsOn 'guiSdkSmoke' }

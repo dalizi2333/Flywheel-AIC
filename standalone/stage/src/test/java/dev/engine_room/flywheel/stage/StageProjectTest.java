@@ -1,16 +1,24 @@
 package dev.engine_room.flywheel.stage;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+
 import javax.imageio.ImageIO;
 
-import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import com.google.gson.JsonParser;
 
 final class StageProjectTest {
 	@TempDir Path root;
@@ -63,7 +71,7 @@ final class StageProjectTest {
 			assertSame(live, project.scene());
 			assertEquals("右边", project.dialogue().text());
 			Files.writeString(input, text.replace("右边", "新台词"));
-			Files.writeString(root.resolve("ui.html"), "<body>test</body>");
+			Files.writeString(root.resolve("flywheel.html"), "<body>test</body>");
 			var oldPage = project.page();
 			project.reload();
 			assertNotEquals(oldPage, project.page());
@@ -108,10 +116,70 @@ final class StageProjectTest {
 				{"title":"Home"}
 				""");
 		Files.writeString(root.resolve("pages.js"), pages);
-		Files.writeString(root.resolve("ui.html"), "<body>menu</body>");
 		return Files.writeString(root.resolve("game.json"), """
 				{"id":"test_pages","locales":["zh-CN","en-US"],"chapters":{"one":"story.js"}}
 				""");
+	}
+
+	@Test void flywheelReloadKeepsTheStoryAndUsesOnlyItsOwnPage() throws Exception {
+		create("yield say('A','line 1'); yield say('B','line 2');");
+		var input = game("button('begin_story','Start',{start:'one'}); return {title:'Demo'};");
+		try (var project = new StageProject(input, data -> new Stage.VirtualModel())) {
+			assertNull(project.page());
+			project.button("begin_story");
+			project.advance(-1);
+			var expected = project.dialogue();
+			Files.writeString(root.resolve("flywheel.html"), "<body>custom</body>");
+			Files.write(root.resolve("ui.html"), new byte[]{(byte) 0xff}); // Invalid UTF-8 must never be read.
+			project.reload();
+			assertEquals("<body>custom</body>", project.page());
+			assertEquals(expected, project.dialogue());
+			assertTrue(project.state().get("ui").getAsString().endsWith("flywheel.html"));
+			assertFalse(project.state().has("uiMigration"));
+			assertEquals(StagePage.BUNDLED, StagePage.read(root.resolve("cast.json")));
+			Files.delete(root.resolve("flywheel.html"));
+			project.reload();
+			assertNull(project.page());
+			assertEquals("builtin", project.state().get("ui").getAsString());
+			assertTrue(project.state().get("uiMigration").getAsString().contains("flywheel.html"));
+			assertEquals(expected, project.dialogue());
+		}
+	}
+
+	@Test void legacyStoryPageIsIgnoredWithoutMutatingTheProject() throws Exception {
+		var path = create("yield say('A','one');");
+		var legacy = Files.writeString(root.resolve("ui.html"), "<script>throw Error('legacy')</script>");
+		try (var project = new StageProject(path, data -> new Stage.VirtualModel())) {
+			assertNull(project.page());
+			assertEquals("one", project.dialogue().text());
+			assertTrue(project.state().get("uiMigration").getAsString().contains("ui.html"));
+			assertEquals("<script>throw Error('legacy')</script>", Files.readString(legacy));
+			assertFalse(Files.exists(root.resolve("flywheel.html")));
+			Files.delete(legacy);
+			project.reload();
+			assertFalse(project.state().has("uiMigration"));
+		}
+	}
+
+	@Test void invalidCustomPageDoesNotDisplaceTheCurrentStory() throws Exception {
+		var path = create("yield say('A','one');");
+		try (var project = new StageProject(path, data -> new Stage.VirtualModel())) {
+			var ui = Files.createDirectory(root.resolve("flywheel.html"));
+			var scene = project.scene();
+			assertThrows(IOException.class, project::reload);
+			assertSame(scene, project.scene());
+			Files.delete(ui);
+			Files.write(ui, new byte[1_048_577]);
+			assertThrows(IOException.class, project::reload);
+			assertSame(scene, project.scene());
+			assertNull(project.page());
+		}
+	}
+
+	@Test void standaloneModelsAndScenesCannotLoadAdjacentScripts() throws IOException {
+		Files.writeString(root.resolve("flywheel.html"), "<script>throw Error('unexpected')</script>");
+		for (String name : new String[]{"scene.json", "cast.json", "body.json", "model"})
+			assertSame(StagePage.BUNDLED, StagePage.read(root.resolve(name)));
 	}
 
 	@Test void videoPageAndFullscreenShortcutPreserveTheCurrentStoryAndResolution() throws Exception {

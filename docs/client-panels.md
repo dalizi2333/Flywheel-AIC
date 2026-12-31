@@ -20,22 +20,15 @@
 
 ## 构建与接入
 
-[开发主线的 GUI SDK](https://github.com/dalizi2333/Flywheel-AIC/tree/bbb0a73b326152473dd83425e7ba9d757c4c5b86/standalone/webui) 提供页面运行库和底层 `BundledPage`。本分支 `26.1.2/aic-gui-hosts` 在 GPU、资产和会话协议版本上提供相同的桥及 NeoForge 的 [BundledPanel](../neoforge/src/api/java/dev/engine_room/flywheel/api/gui/BundledPanel.java)。两份源码分开构建，游戏只放本分支的一个后端 JAR。若已取得运行库，可跳过 SDK 构建。
-
-在本分支根目录使用 JDK 25。下例将 SDK 源码放在旁边已检出上述提交的 `Flywheel-AIC-mainline`。
+主模组提供 [BundledPage](../common/src/api/java/dev/engine_room/flywheel/api/gui/BundledPage.java) 和 NeoForge [BundledPanel](../neoforge/src/api/java/dev/engine_room/flywheel/api/gui/BundledPanel.java)。在同一个检出目录中使用 JDK 25 构建模组和独立的 [GUI SDK](../standalone/webui/sdk/README.md)，再用刚生成的模组 JAR 验证 SDK。
 
 ```powershell
 ./gradlew.bat :flywheel-neoforge:jar :flywheel-neoforge:test
 $fw = (Resolve-Path ./neoforge/build/libs/flywheel-neoforge-1.0.7-mc26.1.jar).Path
-Push-Location ../Flywheel-AIC-mainline
-try {
-    ./gradlew.bat -p standalone/webui guiSdkZip guiSdkSmoke "-PguiHostJar=$fw"
-} finally {
-    Pop-Location
-}
+./gradlew.bat -p standalone/webui guiSdkZip guiSdkSmoke "-PguiHostJar=$fw"
 ```
 
-解压主线 `standalone/webui/build/distributions/Flywheel-AIC-GUI.zip`。SDK 的 Windows x64 冒烟测试使用独立 GLFW 上下文。可在 [SDK 文档](https://github.com/dalizi2333/Flywheel-AIC/blob/bbb0a73b326152473dd83425e7ba9d757c4c5b86/standalone/webui/sdk/README.md) 查看页面能力及输入约定。
+解压 `standalone/webui/build/distributions/Flywheel-AIC-GUI.zip`，保留完整的 `lib` 目录和许可文件。SDK 的 Windows x64 冒烟测试使用独立 GLFW 上下文。
 
 - 只在物理客户端引用 `BundledPanel`。在 `Screen.init()` 首次打开或重开时使用 `BundledPanel.open(this, MyScreen.class, "/my_mod/ui/page.html", 960, 540)`。资源应为自己 JAR 内的单文件页面，路径写死在代码里，放在 `assets` 和 `data` 以外。重复初始化时复用面板。
 - 通过 `present(json)` 更新状态。页面用 `window.aicRender` 接收数据，用 `window.aicSend` 发送短请求。使用 JSON 序列化器和文本节点。宿主保管模型、授权票据、私有标识、路径和持久化逻辑。页面仅使用显示所需的字段和临时索引。

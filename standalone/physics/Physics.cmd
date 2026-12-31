@@ -9,9 +9,7 @@ if not defined ROOT set "ROOT=%USERPROFILE%\Documents\Flywheel-AIC-Stage\Flywhee
 if not "%~1"=="" set "ROOT=%~f1"
 if not exist "%ROOT%\lumine\ysm.json" goto missing
 if not exist "%ROOT%\paimon\ysm.json" goto missing
-set "CEF="
-if exist windows_amd64.tar.gz set "CEF=-Daic.offline=true -Daic.archive=windows_amd64.tar.gz"
-"%VM%" --enable-native-access=ALL-UNNAMED -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Daic.cache=runtime-cache %CEF% "-Daic.modelRoot=%ROOT%" %STAGE_OPTS% -cp "lib\*" dev.engine_room.flywheel.stage.Stage game.json %2 %3
+"%VM%" --enable-native-access=ALL-UNNAMED -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 "-Daic.modelRoot=%ROOT%" %STAGE_OPTS% -cp "lib\*" dev.engine_room.flywheel.stage.Stage game.json %2 %3
 set "rc=%errorlevel%"
 popd
 exit /b %rc%

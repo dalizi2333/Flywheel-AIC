@@ -1,8 +1,50 @@
 package dev.engine_room.flywheel.stage;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.lwjgl.glfw.GLFW.*;
-import static org.lwjgl.opengl.GL43C.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR;
+import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR;
+import static org.lwjgl.glfw.GLFW.GLFW_FALSE;
+import static org.lwjgl.glfw.GLFW.GLFW_OPENGL_CORE_PROFILE;
+import static org.lwjgl.glfw.GLFW.GLFW_OPENGL_PROFILE;
+import static org.lwjgl.glfw.GLFW.GLFW_VISIBLE;
+import static org.lwjgl.glfw.GLFW.glfwCreateWindow;
+import static org.lwjgl.glfw.GLFW.glfwDefaultWindowHints;
+import static org.lwjgl.glfw.GLFW.glfwDestroyWindow;
+import static org.lwjgl.glfw.GLFW.glfwInit;
+import static org.lwjgl.glfw.GLFW.glfwMakeContextCurrent;
+import static org.lwjgl.glfw.GLFW.glfwTerminate;
+import static org.lwjgl.glfw.GLFW.glfwWindowHint;
+import static org.lwjgl.opengl.GL43C.GL_COLOR_ATTACHMENT0;
+import static org.lwjgl.opengl.GL43C.GL_COLOR_BUFFER_BIT;
+import static org.lwjgl.opengl.GL43C.GL_DITHER;
+import static org.lwjgl.opengl.GL43C.GL_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL43C.GL_FRAMEBUFFER_COMPLETE;
+import static org.lwjgl.opengl.GL43C.GL_NO_ERROR;
+import static org.lwjgl.opengl.GL43C.GL_RENDERBUFFER;
+import static org.lwjgl.opengl.GL43C.GL_RGBA8;
+import static org.lwjgl.opengl.GL43C.GL_RGBA;
+import static org.lwjgl.opengl.GL43C.GL_UNSIGNED_BYTE;
+import static org.lwjgl.opengl.GL43C.glBindFramebuffer;
+import static org.lwjgl.opengl.GL43C.glBindRenderbuffer;
+import static org.lwjgl.opengl.GL43C.glCheckFramebufferStatus;
+import static org.lwjgl.opengl.GL43C.glClear;
+import static org.lwjgl.opengl.GL43C.glClearColor;
+import static org.lwjgl.opengl.GL43C.glDeleteFramebuffers;
+import static org.lwjgl.opengl.GL43C.glDeleteRenderbuffers;
+import static org.lwjgl.opengl.GL43C.glDisable;
+import static org.lwjgl.opengl.GL43C.glFramebufferRenderbuffer;
+import static org.lwjgl.opengl.GL43C.glGenFramebuffers;
+import static org.lwjgl.opengl.GL43C.glGenRenderbuffers;
+import static org.lwjgl.opengl.GL43C.glGetError;
+import static org.lwjgl.opengl.GL43C.glReadPixels;
+import static org.lwjgl.opengl.GL43C.glRenderbufferStorage;
+import static org.lwjgl.opengl.GL43C.glViewport;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -22,7 +64,6 @@ class UiShaderTest {
 			    if (mode == 2) return vec3(uv, seconds);
 			    if (mode == 3) return sampleUi(uv - vec2(1, 0) / resolution).rgb;
 			    if (mode == 4) return sampleUi(uv - vec2(0, 1) / resolution).rgb;
-			    if (mode == 5) return vec3(resolution / 255.0, 0.0);
 			    return 1.0 - rgb;
 			}
 			""";
@@ -90,7 +131,6 @@ class UiShaderTest {
 				assertTrue(shader.active());
 
 				checkFilter(screen, shader);
-				checkResize(screen, shader);
 				original(screen, null, 1, 1);
 				original(screen, shader, 0, 1);
 				original(screen, shader, 1, 0);
@@ -109,13 +149,9 @@ class UiShaderTest {
 				assertFalse(shader.active());
 				original(screen, shader, 1, 1);
 
-				var rows = ByteBuffer.allocateDirect(8);
-				rows.put(new byte[]{0, 33, 99, -1, 61, 7, 3, -1}).flip();
-				screen.upload(new UiFrames.Patch(813, 408, 1, 2, rows));
+				assertThrows(IllegalArgumentException.class, () -> screen.upload(ByteBuffer.allocateDirect(4)));
+				assertThrows(IllegalArgumentException.class, () -> screen.upload(ByteBuffer.allocateDirect(W * H * 4 + 4)));
 				original(screen, null, 0, 1);
-				pixel(813, 408, 99, 33, 0, 255);
-				pixel(813, 409, 3, 7, 61, 255);
-				pixel(813, 410, 0, 0, 0, 0);
 			} finally {
 				glDeleteRenderbuffers(color);
 				glDeleteFramebuffers(fbo);
@@ -126,30 +162,6 @@ class UiShaderTest {
 			if (window != 0) glfwDestroyWindow(window);
 			glfwTerminate();
 		}
-	}
-
-	private static void checkResize(Screen screen, UiShader shader) {
-		// Keep the framebuffer fixed. Only the texture dimensions should reach the author shader.
-		var surface = ByteBuffer.allocateDirect(97 * 51 * 4);
-		surface.putInt(0, 0x060708ff);
-		surface.putInt(surface.capacity() - 4, 0x090a0bff);
-		int originalTexture = glGetInteger(GL_TEXTURE_BINDING_2D);
-		screen.upload(new UiFrames.Patch(0, 0, 97, 51, surface, 97, 51));
-		draw(screen, shader, 5, 1);
-		pixel(0, 0, 97, 51, 0, 255);
-		pixel(W - 1, H - 1, 97, 51, 0, 255);
-		var texel = ByteBuffer.allocateDirect(4).putInt(0, 0x112233ff);
-		screen.upload(new UiFrames.Patch(96, 50, 1, 1, texel, 97, 51));
-		draw(screen, null, 0, 1);
-		pixel(0, 0, 8, 7, 6, 255);
-		pixel(W - 1, H - 1, 51, 34, 17, 255);
-		assertThrows(IllegalArgumentException.class, () ->
-				screen.upload(new UiFrames.Patch(0, 0, 1, 1, texel, 32, 16)));
-		screen.upload(overlay()); // Native fallback always uses the logical page resolution.
-		assertEquals(originalTexture, glGetInteger(GL_TEXTURE_BINDING_2D));
-		assertEquals(W, glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH));
-		assertEquals(H, glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT));
-		checkFilter(screen, shader);
 	}
 
 	private static void checkFilter(Screen screen, UiShader shader) {
@@ -186,7 +198,7 @@ class UiShaderTest {
 
 	private static ByteBuffer overlay() {
 		ByteBuffer bgra = ByteBuffer.allocateDirect(W * H * 4);
-		// Premultiplied BGRA, first row at the top, like a CEF off-screen frame.
+		// Premultiplied BGRA with the first row on top, matching the native recovery screen.
 		bgra.put(0, new byte[]{0, 32, 96, (byte)128});
 		bgra.put(2 * 4, new byte[]{96, 64, 32, (byte)128});
 		bgra.put(3 * 4, new byte[]{0, 0, 0, (byte)255});
