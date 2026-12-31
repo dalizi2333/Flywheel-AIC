@@ -2,6 +2,10 @@
 
 Flywheel UI 从内联 HTML、CSS、JavaScript 和 Vue 3 页面生成有序的绘制指令。桌面窗口、[Stage](../stage/README.md) 和 [NeoForge 测试界面](../../neoforge/src/webUi/README.md) 复用同一套页面、输入与 OpenGL 代码。宿主保留窗口、帧缓冲和交换缓冲区的控制权。
 
+## 主线公共 API
+
+已有 Flywheel-AIC 依赖的客户端可直接使用 [BundledPage](../../common/src/api/java/dev/engine_room/flywheel/api/gui/BundledPage.java)。[接入说明](sdk/README.md) 和 [示例](sdk/Consumer.java) 演示共享运行库、隔离页面、宿主状态和操作回传。运行 `./gradlew guiSdkSmoke` 生成并从独立目录验证 `build/distributions/Flywheel-AIC-GUI.zip`。
+
 ## 试用
 
 在本目录执行。使用 Windows x64、JDK 25 和有效的桌面图形会话。建议使用 GraalVM Community 25。普通 JDK 25 也通过了离线包验收，在未启用 JVMCI 的环境中 GraalJS 会提示使用解释执行。首次构建从 Gradle、Maven Central 和 npm 下载依赖。固定版本的 LinkeDOM 和 Vue 压缩包经过 SHA-256 校验，缓存在本模块 `.gradle/web-packages` 中。运行时不需要网络、Node、Rust 或浏览器进程。
@@ -51,12 +55,12 @@ Vue.createApp({
 | 范围 | 当前行为 |
 | --- | --- |
 | DOM 与样式 | LinkeDOM 0.18.15 持有唯一 DOM。支持作者层、选择器列表、优先级、继承、嵌套变量、媒体查询、常用 CSS 数学和现代颜色。见 [CSS 范围和回归](css/README.md)。 |
-| 布局 | [Taffy Wasm](layout/README.md) 处理块、Flexbox、定位、内外边距、换行、间距和百分比。样式失效按节点与选择器依赖传播。文字重测结果相同、几何字段未变时保留布局。 |
-| 图形 | 纯色背景、描边、统一圆角、超椭圆、矩形 overflow 裁剪、二维仿射变换与常用定位层级。静态 SVG 使用 JSVG，外部资源禁用，单图物理尺寸上限 2048 × 2048。Java2D TextLayout 使用系统字体。 |
+| 布局 | [Taffy Wasm](layout/README.md) 处理块、Flexbox、Grid、定位、内外边距、换行、间距和百分比。样式失效按节点与选择器依赖传播。文字重测结果相同、几何字段未变时保留布局。 |
+| 图形 | 线性渐变、单层外阴影、内嵌 PNG/JPEG、Canvas 2D 子集、纯色背景、描边、统一圆角、超椭圆、矩形 overflow 裁剪、二维仿射变换与常用定位层级。静态 SVG 使用 JSVG，外部资源禁用，按 2048 × 2048 图集分块，超过 16384 物理像素的 SVG 边长跳过绘制。Java2D TextLayout 使用系统字体。 |
 | 输入与测量 | 逆变换命中、滚动与指针捕获、焦点、选区、组合输入和纯文本编辑。支持布局矩形、尺寸、计算样式、尺寸与交集观察器、媒体查询。见 [Web API 说明](apis/README.md)。 |
 | 时钟 | 定时器、微任务、帧回调、CSS 过渡与关键帧、常用 Web Animations 接口。见 [时钟与动画](animation/README.md)。 |
 
-[兼容性报告](COMPATIBILITY.md) 列出边界与复测入口。完整行内排版、Grid、伪元素、任意渐变、阴影、三维变换、浏览器网络环境和 WebGL Canvas 仍有缺口。透明度按子图元相乘，矩形裁剪不会沿圆角或旋转曲线切割后代。需要这些能力的 Stage 页面可继续使用 CEF。
+[兼容性报告](COMPATIBILITY.md) 列出边界与复测入口。完整行内排版、子网格、伪元素、径向渐变、内阴影、三维变换、浏览器网络环境和 WebGL Canvas 仍有缺口。透明度按子图元相乘，矩形裁剪不会沿圆角或旋转曲线切割后代。Stage 使用本运行时，旧页面需移植后以 `flywheel.html` 提供。
 
 ## 嵌入宿主
 

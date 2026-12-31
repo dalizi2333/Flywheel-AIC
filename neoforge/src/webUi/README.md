@@ -1,5 +1,7 @@
 # Flywheel Web UI · NeoForge 验证客户端
 
+正式模组已提供 [BundledPage 公共接口](../../../common/src/api/java/dev/engine_room/flywheel/api/gui/BundledPage.java)。正常客户端按[接入指南](../../../standalone/webui/sdk/README.md)使用，不需要 F8 测试模组。下文命令用于开发回归。
+
 在仓库根目录使用 JDK 25 和具有 OpenGL 3.3 核心上下文的桌面会话。运行任务先构建 `standalone/webui` 的 `runtimeBundle`。首次运行还需要 NeoForge 和 Minecraft 的客户端资源。
 
 ```powershell

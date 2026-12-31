@@ -12,6 +12,10 @@
 > 由于 `ResourceLocation` 改名为 `Identifier`，**API 与官方版二进制不兼容**（属永久性基线差异，japicmp 棘轮已确认无新增不兼容）。
 > **Alpha 状态：非官方发布版，仅供 AIC 及协作者使用。** 官方项目见 [Engine-Room/Flywheel](https://github.com/Engine-Room/Flywheel)。
 
+### Flywheel GUI
+
+NeoForge 客户端从现有 Flywheel-AIC 依赖使用 [BundledPage](common/src/api/java/dev/engine_room/flywheel/api/gui/BundledPage.java)。在 `standalone/webui` 执行 `./gradlew guiSdkSmoke` 构建并验证共享运行库。各模组提供自己的页面和操作处理器。详见[客户端接入](standalone/webui/sdk/README.md)、[已验证的 Web 能力](standalone/webui/COMPATIBILITY.md)和 [Stage 旧项目迁移](standalone/stage/README.md)。常规渲染和专用服务端无需加载 GUI 运行库。
+
 ### 桌面应用与渲染库
 
 在仓库根目录执行 `./gradlew -p standalone desktopLibraries`，可独立构建 Java 21 渲染 API 和 OpenGL 后端。通过 `./gradlew -p standalone publishToMavenLocal` 发布到本机 Maven 仓库。YSM 模型、TaCZ 部件和 Colorwheel 着色器各有独立的可选库。
