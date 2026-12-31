@@ -1,0 +1,133 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+// A reviewed input set, not a license guess based on the top-level POM.
+// The SDK never resolves the desktop-only LWJGL artifacts.
+def resources = layout.buildDirectory.dir('resources/web/dev/flywheelui')
+def embedded = fileTree(resources) {
+    include 'vendor/**', '**/*.wasm', 'layout/THIRD-PARTY-NOTICES.txt'
+}
+def resourceName = { f ->
+    'dev/flywheelui/' + resources.get().asFile.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+}
+def registerNotices = { String name, boolean desktop ->
+    def libs = desktop ? files(configurations.webRuntimeClasspath, configurations.probeRuntimeClasspath)
+                       : configurations.webRuntimeClasspath
+    def directory = layout.buildDirectory.dir("generated/$name")
+    def lock = file('licenses/approved.sha256')
+    def rootLicense = file('../../LICENSE.md')
+    def texts = fileTree('licenses') { include '*.txt' }
+    def demo = files('src/desktop/MotionLab-NOTICES.txt', 'src/desktop/MotionLab.html')
+
+    tasks.register(name) {
+        dependsOn 'processWebResources'
+        inputs.files(libs, texts, lock, rootLicense, embedded)
+        if (desktop) inputs.files(demo)
+        outputs.dir(directory)
+        doLast {
+            def desktopOnly = ['desktop.txt', 'lwjgl.txt', 'glfw.txt', 'libffi.txt']
+            def expected = [:]
+            lock.readLines('UTF-8').each { line ->
+                if (!(line ==~ /[a-f0-9]{64}  .+/)) throw new GradleException("Bad notice lock entry: $line")
+                String key = line.substring(66)
+                if (!desktop && (key.startsWith('jar/lwjgl') || key.startsWith('desktop/') ||
+                        key in desktopOnly.collect { 'licenses/' + it })) return
+                if (expected.put(key, line.take(64))) throw new GradleException("Duplicate notice key: $key")
+            }
+
+            def actual = new TreeMap<String, File>()
+            actual['LICENSE.md'] = rootLicense
+            texts.each { if (desktop || !(it.name in desktopOnly)) actual['licenses/' + it.name] = it }
+            if (desktop) demo.each { actual['desktop/' + it.name] = it }
+            embedded.each { actual['resource/' + resourceName(it)] = it }
+            libs.filter { it.name.endsWith(".jar") }.each {
+                if (actual.put('jar/' + it.name, it))
+                    throw new GradleException("Unexpected or duplicate WebGUI library: $it")
+            }
+            def missing = expected.keySet() - actual.keySet()
+            def unknown = actual.keySet() - expected.keySet()
+            if (missing || unknown)
+                throw new GradleException("WebGUI license review required. Missing: $missing. Unreviewed: $unknown")
+
+            def notices = new StringBuilder()
+            def append = { String label, String content ->
+                if (!content.trim()) throw new GradleException("Empty license: $label")
+                notices.append("\n--- $label ---\n\n").append(content).append('\n')
+            }
+            actual.each { key, f ->
+                boolean binary = key.endsWith('.jar') || key.endsWith('.wasm') || key.endsWith('DToA.java.txt')
+                byte[] bytes = binary ? f.bytes : f.getText('UTF-8').replace('\r\n', '\n').getBytes('UTF-8')
+                def sha = MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+                if (sha != expected[key])
+                    throw new GradleException("WebGUI license review required: $key SHA-256 $sha (expected ${expected[key]})")
+                if (key.startsWith('jar/') || key.startsWith('resource/'))
+                    notices.append("$sha  $key\n")
+            }
+            def overview = actual['licenses/overview.txt'].getText('UTF-8')
+            if (desktop) overview += actual['licenses/desktop.txt'].getText('UTF-8')
+            actual.each { key, f ->
+                if (key.startsWith('jar/jsvg-')) {
+                    new ZipFile(f).withCloseable { zip ->
+                        def entry = zip.getEntry('META-INF/LICENSE')
+                        if (!entry) throw new GradleException("Missing license in $key")
+                        append("$key META-INF/LICENSE", zip.getInputStream(entry).getText('UTF-8'))
+                    }
+                } else if (!(key in ['licenses/overview.txt','licenses/desktop.txt','licenses/DToA.java.txt']) &&
+                        (key == 'LICENSE.md' || key.endsWith('.txt') || key.endsWith('/LICENSE'))) {
+                    append(key, f.getText('UTF-8'))
+                }
+            }
+            def out = directory.get().asFile
+            out.mkdirs()
+            new File(out, 'THIRD-PARTY-NOTICES.txt').setText((overview + '\n' + notices).replace('\r\n','\n'), 'UTF-8')
+            new File(out, 'DToA.java.txt').bytes = actual['licenses/DToA.java.txt'].bytes
+        }
+    }
+}
+
+def runtime = registerNotices('collectGuiNotices', false)
+def desktop = registerNotices('collectDesktopNotices', true)
+tasks.named('runtimeJar') {
+    into('META-INF/flywheel-ui') { from runtime }
+}
+tasks.named('runtimeBundle') {
+    into('licenses') { from runtime }
+}
+tasks.named('desktopBundle') {
+    into('lib/licenses') { from desktop }
+}
+
+// Check actual archives too. An accidental exclude or extra jar must not go unnoticed.
+def verify = { String name, provider, String prefix, def libraries ->
+    tasks.named(name) {
+        doLast {
+            new ZipFile(archiveFile.get().asFile).withCloseable { zip ->
+                def notices = provider.get().outputs.files.singleFile
+                ['THIRD-PARTY-NOTICES.txt', 'DToA.java.txt'].each { fileName ->
+                    def f = new File(notices, fileName)
+                    def entry = zip.getEntry(prefix + f.name)
+                    if (!entry || !Arrays.equals(zip.getInputStream(entry).bytes, f.bytes))
+                        throw new GradleException("Missing or damaged notice in $name: ${f.name}")
+                }
+                if (libraries == null) {
+                    def bundled = zip.entries().findAll {
+                        !it.directory && (it.name.startsWith('dev/flywheelui/vendor/') ||
+                                it.name.endsWith('.wasm') || it.name == 'dev/flywheelui/layout/THIRD-PARTY-NOTICES.txt')
+                    }*.name.sort()
+                    def inputs = embedded.files.collect(resourceName).sort()
+                    if (bundled != inputs) throw new GradleException("Unexpected embedded WebGUI resources: $bundled")
+                } else {
+                    def jars = zip.entries().findAll { it.name.endsWith('.jar') }*.name.sort()
+                    def wanted = libraries.files.findAll { it.name.endsWith(".jar") }.collect { 'lib/' + it.name }.sort()
+                    if (jars != wanted) throw new GradleException("Unexpected WebGUI JAR set in $name: $jars")
+                }
+            }
+        }
+    }
+}
+def runtimeJar = tasks.named('runtimeJar')
+verify('runtimeJar', runtime, 'META-INF/flywheel-ui/', null)
+verify('guiSdkZip', runtime, 'lib/licenses/', files(runtimeJar, configurations.webRuntimeClasspath))
+verify('desktopZip', desktop, 'lib/licenses/', files(runtimeJar, tasks.named('desktopJar'),
+        configurations.webRuntimeClasspath, configurations.probeRuntimeClasspath))
+tasks.named('check') { dependsOn 'guiSdkZip', 'desktopZip' }

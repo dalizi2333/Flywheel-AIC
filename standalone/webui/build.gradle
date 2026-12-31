@@ -46,8 +46,8 @@ def runtimeJar = tasks.register('runtimeJar', Jar) {
 }
 assemble.dependsOn runtimeJar
 tasks.register('runtimeBundle', Sync) {
-    from runtimeJar, configurations.webRuntimeClasspath
-    include '*.jar'
+    from runtimeJar
+    from(configurations.webRuntimeClasspath) { include '*.jar' }
     into layout.buildDirectory.dir('runtime')
 }
 
@@ -149,3 +149,4 @@ tasks.register('desktopZip', Zip) {
 }
 
 apply from: 'gui-sdk.gradle'
+apply from: 'gui-licenses.gradle'

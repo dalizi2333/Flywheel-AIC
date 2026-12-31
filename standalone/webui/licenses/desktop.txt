@@ -1,0 +1,4 @@
+Desktop example only
+LWJGL 3.3.6 (LWJGL/lwjgl3 LICENSE.md), GLFW 3.4 (glfw/glfw LICENSE.md)
+and libffi (libffi/libffi v3.4.6 LICENSE). MotionLab-NOTICES.txt covers
+Headless UI, Floating UI and Tailwind CSS bundled in the demo.

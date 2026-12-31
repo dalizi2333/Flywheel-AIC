@@ -10,3 +10,6 @@ components/src/*.css text eol=lf
 components/LICENSE-headlessui.txt text eol=lf
 bench/results/*.csv text eol=lf
 bench/results/*.jsonl text eol=lf
+licenses/*.txt text eol=lf
+licenses/DToA.java.txt -text -diff
+licenses/approved.sha256 text eol=lf

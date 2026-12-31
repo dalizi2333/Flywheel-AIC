@@ -28,3 +28,21 @@ var pending = BundledPage.runtime().loadHtml(html, 480, 270, 2f);
 ## 从源码验证
 
 在 standalone/webui 使用 JDK 25 运行 `./gradlew guiSdkSmoke`。任务把 SDK 解压到含空格的目录，单独编译 Consumer，检查取消加载、重开、宿主双向消息与两倍缩放像素。加 `-PguiHostJar=<正式 Flywheel NeoForge JAR 的绝对路径>` 可改为直接编译并运行于正式制品，排除随包 Java 桥源码。测试使用 Windows x64 的 GLFW 原生库。开发用 F8 示例仅在根构建指定 `-PflywheelWebUi` 时启用。支持范围见 COMPATIBILITY.md。
+
+## 第三方声明
+
+分发时请保留整个 lib 目录，包括 lib/licenses/THIRD-PARTY-NOTICES.txt 与 lib/licenses/DToA.java.txt。后者为 GraalJS 中适用 MPL 2.0 的未修改源文件。各第三方组件继续遵循各自的许可。自行打包的页面及其依赖需另外保留对应声明。
+
+## 下游 Gradle 示例
+
+将本目录的 `flywheel-consumer.gradle` 放在下游项目的 `gradle/`，应用 Java 与 NeoForge ModDev 插件后写入以下一行。
+
+```groovy
+apply from: 'gradle/flywheel-consumer.gradle'
+```
+
+替换旧的同级仓库路径、Flywheel 的 compileOnly/runtimeOnly/testImplementation 和本地 JAR 存在检查。保留 neoforge.mods.toml 里的 flywheel_aic 必需依赖、版本范围和其他 Mod 依赖。已有 localRuntime 配置的项目可以用它替代示例的 runtimeOnly。请勿将 Flywheel 或 GUI 运行库加入 Jar-in-Jar。
+
+* 发布前可使用 `-PflywheelJar=<本机主模组 JAR>`。发布后把 `flywheelCurse=项目数字ID:文件数字ID` 写入 gradle.properties，固定具体文件。本机参数优先。CurseMaven 只负责取这个文件，不会根据 NeoForge 元数据递归安装其他模组。
+* 编译、服务端、原生界面均无需 SDK。需要 WebGUI 的 Gradle runClient 或 runProbe 可以加 `-PguiSdkZip=<可信的 SDK ZIP 路径>`，或者在声明了可信 Maven 仓库后使用 `-PguiSdkModule=group:artifact:version` 指向单独发布的 ZIP。两者任选一个，原有 guiBundle 手动路径不要同时启用。示例没有预设尚未发布的线上坐标。
+* prepareFlywheelGui 仅解压 lib 到 build/flywheel-gui，保留许可目录。IDE 直接启动时可先执行该任务，再按上文设置 JVM 参数。SDK 内是可执行代码，使用固定版本和 Gradle dependency verification 核验远端文件。
