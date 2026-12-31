@@ -1,9 +1,26 @@
 package dev.engine_room.flywheel.stage;
 
-import static org.lwjgl.glfw.GLFW.*;
-
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
+import static org.lwjgl.glfw.GLFW.GLFW_DECORATED;
+import static org.lwjgl.glfw.GLFW.GLFW_DONT_CARE;
+import static org.lwjgl.glfw.GLFW.GLFW_FALSE;
+import static org.lwjgl.glfw.GLFW.GLFW_MAXIMIZED;
+import static org.lwjgl.glfw.GLFW.GLFW_RESIZABLE;
+import static org.lwjgl.glfw.GLFW.GLFW_TRUE;
+import static org.lwjgl.glfw.GLFW.glfwGetFramebufferSize;
+import static org.lwjgl.glfw.GLFW.glfwGetMonitorPos;
+import static org.lwjgl.glfw.GLFW.glfwGetMonitorWorkarea;
+import static org.lwjgl.glfw.GLFW.glfwGetMonitors;
+import static org.lwjgl.glfw.GLFW.glfwGetVideoMode;
+import static org.lwjgl.glfw.GLFW.glfwGetWindowAttrib;
+import static org.lwjgl.glfw.GLFW.glfwGetWindowFrameSize;
+import static org.lwjgl.glfw.GLFW.glfwGetWindowPos;
+import static org.lwjgl.glfw.GLFW.glfwGetWindowSize;
+import static org.lwjgl.glfw.GLFW.glfwMaximizeWindow;
+import static org.lwjgl.glfw.GLFW.glfwRestoreWindow;
+import static org.lwjgl.glfw.GLFW.glfwSetWindowAttrib;
+import static org.lwjgl.glfw.GLFW.glfwSetWindowPos;
+import static org.lwjgl.glfw.GLFW.glfwSetWindowSize;
+import static org.lwjgl.glfw.GLFW.glfwSetWindowSizeLimits;
 
 import com.google.gson.JsonObject;
 
@@ -16,13 +33,11 @@ final class StageWindow {
 	private int savedX, savedY, savedW, savedH;
 	private boolean savedMax;
 	private String savedResolution;
-	private String page;
-	private boolean responsive;
 	private int sceneLimit;
 	private long resizeAt, verifyAt;
 	private StageViewport viewport;
 	private JsonObject status;
-	private int browserW = Stage.W, browserH = Stage.H;
+	private int uiW = Stage.W, uiH = Stage.H;
 	private int sceneW, sceneH;
 
 	StageWindow(long window) {
@@ -117,21 +132,12 @@ final class StageWindow {
 		return viewport;
 	}
 
-	boolean update(WindowSettings settings, String url, StageUi web) {
+	boolean update(WindowSettings settings, StageUi web) {
 		long now = System.nanoTime();
 		boolean changed = !settings.equals(current);
 		if (changed || settings.fullscreen() && now >= verifyAt) {
 			configure(settings);
 			verifyAt = now + 1_000_000_000L;
-		}
-		if (url != page) {
-			page = url;
-			responsive = web.backend() == StageUi.Backend.FLYWHEEL;
-			if (!responsive) {
-				String html = new String(Base64.getDecoder().decode(url.substring(url.indexOf(',')+1)),StandardCharsets.UTF_8);
-				responsive = html.contains("<meta name=\"aic-viewport\" content=\"responsive\">");
-			}
-			changed = true;
 		}
 		var previous = viewport;
 		if (measure() != previous) {
@@ -143,13 +149,13 @@ final class StageWindow {
 		sceneH = sceneW == viewport.width() ? viewport.height() : sceneW*9/16;
 		if (resizeAt == 0 || now >= resizeAt) {
 			resizeAt = 0;
-			// Keep the browser canvas exactly 16:9, even if the live window has odd dimensions.
-			int units = responsive ? Math.clamp(Math.round(viewport.width()/16f),60,240) : 60;
+			// Keep the UI canvas exactly 16:9, even if the live window has odd dimensions.
+			int units = Math.clamp(Math.round(viewport.width()/16f),60,240);
 			int nextW = units*16, nextH = units*9;
-			if (nextW != browserW || nextH != browserH) {
-				browserW = nextW;
-				browserH = nextH;
-				web.resize(browserW,browserH);
+			if (nextW != uiW || nextH != uiH) {
+				uiW = nextW;
+				uiH = nextH;
+				web.resize(uiW,uiH);
 			}
 		}
 		status = new JsonObject();
@@ -159,11 +165,8 @@ final class StageWindow {
 		status.addProperty("viewportX",viewport.left()); status.addProperty("viewportY",viewport.top());
 		status.addProperty("viewportWidth",viewport.width()); status.addProperty("viewportHeight",viewport.height());
 		status.addProperty("sceneWidth",sceneW); status.addProperty("sceneHeight",sceneH);
-		status.addProperty("uiBackend",web.backend().id);
-		status.addProperty("uiWidth",browserW); status.addProperty("uiHeight",browserH);
-		if (web.backend() == StageUi.Backend.CEF) {
-			status.addProperty("cefWidth",browserW); status.addProperty("cefHeight",browserH);
-		}
+		status.addProperty("uiBackend",StageUi.ID);
+		status.addProperty("uiWidth",uiW); status.addProperty("uiHeight",uiH);
 		return true;
 	}
 
@@ -174,6 +177,6 @@ final class StageWindow {
 
 	StageViewport.Point map(double px, double py, boolean html) {
 		if (viewport == null) return StageViewport.Point.OUT;
-		return viewport.map(px,py,html ? browserW : Stage.W,html ? browserH : Stage.H);
+		return viewport.map(px,py,html ? uiW : Stage.W,html ? uiH : Stage.H);
 	}
 }

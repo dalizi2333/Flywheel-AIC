@@ -5,9 +5,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 
 import com.google.gson.JsonObject;
+
 import dev.engine_room.flywheel.render.gl.ActorMesh;
 
-/** Three independent author programs. Only the final composite reads browser pixels. */
+/** Three independent author programs. Only the final composite samples the UI texture. */
 final class StageShaders implements AutoCloseable {
 	final ActorMesh.Material actors = new ActorMesh.Material();
 	final SceneShader scene;

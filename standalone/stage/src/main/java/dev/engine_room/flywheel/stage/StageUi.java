@@ -1,119 +1,238 @@
 package dev.engine_room.flywheel.stage;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.regex.Pattern;
 
-import dev.engine_room.flywheel.cef.CefRuntime;
-import dev.engine_room.flywheel.cef.WebLayer;
+import dev.flywheelui.web.WebPage;
 
-/** Render-thread boundary shared by the OSR mailbox and in-process WebPage. */
-interface StageUi extends AutoCloseable {
-	enum Backend {
-		CEF("cef", "ui.html"), FLYWHEEL("flywheel", "flywheel.html");
+/** Build JS and Wasm off-thread, then hand the page exclusively to the GLFW thread before drawing. */
+final class StageUi implements AutoCloseable {
+	static final String ID = "flywheel";
+	record Paint(int drawCalls, long uploadBytes) {}
 
-		final String id, filename;
+	static void shutdown() { WebPage.shutdown(); }
 
-		Backend(String id, String filename) {
-			this.id = id;
-			this.filename = filename;
-		}
+	private static final Executor WORKER = task -> Thread.ofPlatform().daemon().name("stage-web-page").start(task);
+	private static final Pattern ACTION = Pattern.compile("next|choice:(?:0|[1-9][0-9]{0,5})|action:[a-z][a-z0-9_]{0,47}");
+	private String document, presentation, lighting, sentPresentation, sentLighting;
+	private String diagnostic;
+	private CompletableFuture<WebPage> opening;
+	private String openingDocument;
+	private Snapshot initial;
+	private WebPage page;
+	private int width = Stage.W, height = Stage.H;
+	private boolean resized;
 
-		static Backend selected() {
-			return switch (System.getProperty("aic.ui", "cef")) {
-				case "cef" -> CEF;
-				case "flywheel" -> FLYWHEEL;
-				default -> throw new IllegalArgumentException("Expected -Daic.ui=cef or -Daic.ui=flywheel");
-			};
-		}
+	StageUi(String document) {
+		this.document = document;
+		prepare();
+	}
 
-		String document(Path input) throws IOException {
-			if (this == CEF) return StageProject.html(input);
-			// Never execute an adjacent script just because a model or scene was opened.
-			Path file = input.resolveSibling(filename);
-			if ((StageProject.isGame(input) || input.getFileName().toString().endsWith(".js")) && Files.exists(file))
-				return StageGame.read(input.getParent(), file);
-			return ""; // Bundled Vue page.
-		}
+	String phase() { return initial == null ? "OPENING" : "LAYOUT"; }
+	boolean fallback() { return diagnostic != null; }
+	String diagnostic() { return diagnostic == null ? "" : diagnostic; }
+	void present(String json) { presentation = json; }
+	void lighting(String json) { lighting = json; }
 
-		StageUi open(String document) {
-			if (this == FLYWHEEL) return new FlywheelStageUi(document);
-			Path cache = Path.of(System.getProperty("aic.cache", Path.of(System.getProperty("user.home"), ".flywheel-aic").toString()));
-			String bundle = System.getProperty("aic.archive");
-			var runtime = new CefRuntime(cache, bundle == null ? null : Path.of(bundle), Boolean.getBoolean("aic.offline"), List.of());
-			return new Cef(runtime, cache.resolve("stage-profile"), document);
-		}
+	private void prepare() {
+		String source = openingDocument = document;
+		initial = null;
+		opening = CompletableFuture.supplyAsync(() -> source == null ? WebPage.stage() : new WebPage(source), WORKER);
+	}
 
-		void shutdown() {
-			if (this == FLYWHEEL) dev.flywheelui.web.WebPage.shutdown();
+	/** Initial layout is expensive. This worker owns the unpublished page and immutable JSON, never GL. */
+	private record Snapshot(String presentation, String lighting, float scale) {
+		WebPage layout(WebPage page) {
+			try {
+				page.present(presentation);
+				if (lighting != null) page.lighting(lighting);
+				page.prepare(Stage.W, Stage.H, scale);
+				return page;
+			} catch (RuntimeException | Error failure) {
+				page.close();
+				throw failure;
+			}
 		}
 	}
 
-	record Paint(int cefBytes, int drawCalls, long uploadBytes) {}
-
-	Backend backend();
-	String phase();
-	boolean fallback();
-	String diagnostic();
-	void present(String json);
-	void lighting(String json);
-	void tick();
-	/** Returns null while waiting for a new surface or reusing a cached one. */
-	Paint paint(Screen screen);
-	void resize(int width, int height);
-	void replacePage(String document);
-	void retry();
-	void move(int x, int y);
-	void mouse(int x, int y, boolean down);
-	default void cancelPointer() { mouse(-1, -1, false); }
-	default void wheel(int x, int y, float dx, float dy) {}
-	default boolean key(String key, boolean shift, boolean ctrl) { return false; }
-	default void input(String text) {}
-	String pollAction();
-	@Override void close();
-
-	final class Cef implements StageUi {
-		private final CefRuntime runtime;
-		private final WebLayer web;
-		private final UiFrames frames = new UiFrames();
-
-		Cef(CefRuntime runtime, Path profile, String document) {
-			this.runtime = runtime;
-			web = new WebLayer(runtime, profile, document, Stage.W, Stage.H, frames::offer);
+	void tick() {
+		if (page != null) {
+			try {
+				page.tick();
+			} catch (RuntimeException | LinkageError failure) {
+				fail(failure);
+			}
+			return;
 		}
-
-		public Backend backend() { return Backend.CEF; }
-		public String phase() { return runtime.progress().phase().name(); }
-		public boolean fallback() { return web.state() == WebLayer.State.FALLBACK; }
-		public String diagnostic() { return web.diagnostic(); }
-		public void present(String json) { web.present(json); }
-		public void lighting(String json) { web.lighting(json); }
-		public void tick() { web.tick(); }
-		public void retry() { web.retry(); }
-		public void move(int x, int y) { web.move(x, y); }
-		public void mouse(int x, int y, boolean down) { web.mouse(x, y, down); }
-		public String pollAction() { return web.pollAction(); }
-		public void close() { web.close(); }
-
-		boolean interactive() { return web.interactive(); }
-		UiFrames.Patch poll() { return interactive() ? frames.poll() : null; }
-
-		public Paint paint(Screen screen) {
-			var patch = poll();
-			if (patch == null) return null;
-			screen.upload(patch);
-			return new Paint(patch.pixels().remaining(), 0, 0);
+		if (opening == null || !opening.isDone()) return;
+		var finished = opening;
+		if (!Objects.equals(document, openingDocument)) {
+			// Coalesce edits during startup. An unpublished page has no GL objects.
+			finished.thenAccept(WebPage::close);
+			prepare();
+			return;
 		}
-
-		public void resize(int width, int height) {
-			frames.resize(width, height);
-			web.resize(width, height);
+		if (initial == null && !finished.isCompletedExceptionally()) {
+			if (presentation == null) return;
+			initial = new Snapshot(presentation, lighting, width / (float) Stage.W);
+			opening = finished.thenApplyAsync(initial::layout, WORKER);
+			return;
 		}
+		opening = null;
+		try {
+			page = finished.join();
+			sentPresentation = initial.presentation;
+			sentLighting = initial.lighting;
+			resized = true;
+		} catch (CompletionException failed) {
+			if (failed.getCause() instanceof Error error && !(error instanceof LinkageError)) throw error;
+			fail(failed.getCause());
+		}
+	}
 
-		public void replacePage(String document) {
-			web.replacePage(document);
-			frames.clear();
+	void retry() {
+		if (!fallback()) return;
+		diagnostic = null;
+		prepare();
+	}
+
+	void replacePage(String document) {
+		releasePage();
+		this.document = document;
+		diagnostic = null;
+		if (opening == null) prepare();
+	}
+
+	void resize(int width, int height) {
+		if (this.width == width && this.height == height) return;
+		cancelPointer();
+		this.width = width;
+		this.height = height;
+		resized = true;
+	}
+
+	Paint paint(Screen screen) {
+		if (page == null || presentation == null) return null;
+		try {
+			if (!presentation.equals(sentPresentation)) {
+				// The story changed during first layout. Discard actions from the unseen state.
+				if (initial != null) {
+					while (page.pollAction() != null) { /* discard */ }
+				}
+				page.present(presentation);
+				sentPresentation = presentation;
+			}
+			if (!Objects.equals(lighting, sentLighting)) {
+				page.lighting(lighting);
+				sentLighting = lighting;
+			}
+			if (!resized && !page.dirty()) return null;
+			screen.paint(page, width, height);
+			initial = null;
+			resized = false;
+			return new Paint(page.lastDrawCalls(), page.lastUploadBytes());
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+			return null;
+		}
+	}
+
+	void move(int x, int y) {
+		if (page == null || resized) return;
+		try {
+			page.move(logicalX(x), logicalY(y));
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+		}
+	}
+
+	void mouse(int x, int y, boolean down) {
+		if (page == null || resized) return;
+		try {
+			page.mouse(logicalX(x), logicalY(y), down);
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+		}
+	}
+
+	void wheel(int x, int y, float dx, float dy) {
+		if (page == null || resized) return;
+		try {
+			page.wheel(logicalX(x), logicalY(y), dx, dy, 1);
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+		}
+	}
+
+	void cancelPointer() {
+		if (page == null || resized) return;
+		try {
+			page.cancelPointer();
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+		}
+	}
+
+	boolean key(String key, boolean shift, boolean ctrl) {
+		if (page == null || resized) return true;
+		try {
+			return page.handleKey(key, shift, ctrl);
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+			return true;
+		}
+	}
+
+	void input(String text) {
+		if (page == null || resized) return;
+		try {
+			page.input(text);
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+		}
+	}
+
+	private float logicalX(int x) { return x < 0 ? -1 : x * (float) Stage.W / width; }
+	private float logicalY(int y) { return y < 0 ? -1 : y * (float) Stage.H / height; }
+
+	String pollAction() {
+		if (page == null || initial != null) return null;
+		try {
+			String action;
+			while ((action = page.pollAction()) != null) {
+				if (ACTION.matcher(action).matches()) return action;
+			}
+		} catch (RuntimeException | LinkageError failure) {
+			fail(failure);
+		}
+		return null;
+	}
+
+	private void fail(Throwable failure) {
+		diagnostic = "Flywheel UI: " + failure;
+		initial = null;
+		releasePage();
+	}
+
+	@Override public void close() {
+		if (opening != null) {
+			// Do not cancel the future and lose the handle to an in-flight JS context.
+			opening.thenAccept(WebPage::close);
+			opening = null;
+		}
+		releasePage();
+	}
+
+	private void releasePage() {
+		if (page == null) return;
+		try {
+			page.close();
+		} finally {
+			page = null;
+			sentPresentation = sentLighting = null;
 		}
 	}
 }

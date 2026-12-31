@@ -37,7 +37,7 @@ $html = [IO.File]::ReadAllText($Page)
 if (!$html.Contains('</body>')) { throw "Expected a complete MotionLab document in $Page" }
 [IO.File]::WriteAllText((Join-Path $game 'flywheel.html'),$html.Replace('</body>',$bridge + '</body>'))
 $common = @('--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8',
-    '-Daic.mute=true', '-Daic.offline=true', '-Daic.ui=flywheel', "-Daic.saves=$Output/saves")
+    '-Daic.mute=true', "-Daic.saves=$Output/saves")
 & $java @common -cp $lib dev.engine_room.flywheel.stage.Stage "$game/game.json" "$Output/studio.png"
 if ($LASTEXITCODE -ne 0) { throw 'Stage could not capture MotionLab.' }
 & $javac -encoding UTF-8 -cp $lib -d $classes (Join-Path $PSScriptRoot 'WindowCheck.java')

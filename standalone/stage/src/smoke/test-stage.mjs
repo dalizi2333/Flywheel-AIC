@@ -1,5 +1,5 @@
-// node standalone/stage/src/smoke/test-stage.mjs <V3 to V9 project directory> [--window|--hidden] [--flywheel]
-// Only the private copy is edited. The default browser uses the bundled offline CEF archive.
+// node standalone/stage/src/smoke/test-stage.mjs <V3 to V9 project directory> [--window|--hidden]
+// Run against an unpacked Stage distribution. Only the private project copy is edited.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
@@ -18,8 +18,7 @@ const lights = fs.existsSync(path.join(project, 'shaders', 'light', 'labpbr.glsl
 const filters = fs.existsSync(path.join(project, 'shaders', 'ui.glsl'));
 const hidden = process.argv.includes('--hidden');
 const windowed = hidden || process.argv.includes('--window');
-const backend = process.argv.includes('--flywheel') ? 'flywheel' : 'cef';
-const page = backend === 'flywheel' ? 'flywheel.html' : 'ui.html';
+const page = 'flywheel.html';
 const target = process.env.STAGE_HOME ?? fileURLToPath(new URL('../../build/install/stage/', import.meta.url));
 const javaHome = process.env.GRAALVM_HOME ?? process.env.JAVA_HOME;
 const java = javaHome ? path.join(javaHome, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java';
@@ -31,9 +30,11 @@ try {
         ...(game ? ['game.json','locales','pages.js','rehearsal.js','sunset.js'] : ['story.js'])]) {
         fs.cpSync(path.join(project, file), path.join(dir, file), { recursive: true, dereference: true });
     }
+    // This document must never be parsed or executed by the Stage host.
+    fs.writeFileSync(path.join(dir, 'ui.html'), '<script>throw Error("legacy page executed")</script>');
     await testStage(false);
     if (game) await testStage(true);
-    if (backend === 'flywheel') assert.ok(!fs.existsSync(path.join(dir, 'cef')), 'Unexpected CEF initialization');
+    assert.equal(fs.readFileSync(path.join(dir, 'ui.html'), 'utf8'), '<script>throw Error("legacy page executed")</script>');
 } finally {
     fs.rmSync(dir, {recursive: true, force: true, maxRetries: 3});
 }
@@ -45,9 +46,8 @@ async function testStage(second) {
     const html = fs.existsSync(ui) ? fs.readFileSync(ui, 'utf8') : null;
     const child = spawn(java, [
         '--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8',
-        '-Daic.ui=' + backend, ...(hidden ? ['-Daic.hidden=true', '-Daic.mute=true'] : []),
-        '-Daic.offline=true', '-Daic.saves=' + path.join(dir,'saves'), '-Daic.cache=' + path.join(dir, 'cef'),
-        '-Daic.archive=' + path.join(project, 'windows_amd64.tar.gz'), '-cp', path.join(target, 'lib', '*'),
+        ...(hidden ? ['-Daic.hidden=true', '-Daic.mute=true'] : []),
+        '-Daic.saves=' + path.join(dir,'saves'), '-cp', path.join(target, 'lib', '*'),
         'dev.engine_room.flywheel.stage.Stage', '--debug', '--console', file, ...(windowed ? [] : ['--headless'])
     ], {windowsHide: true, stdio: ['pipe', 'pipe', 'inherit']});
     const exit = once(child, 'exit');
@@ -92,7 +92,7 @@ async function testStage(second) {
         assert.equal(result.isError, fail, result.content[0].text);
         return result.structuredContent;
     }
-    async function waitForView(expected = windowed ? backend : 'headless') {
+    async function waitForView(expected = windowed ? 'flywheel' : 'headless') {
         for (let i = 0; i < 450; i++) {
             if ((await call('state')).view === expected) return;
             await new Promise(resolve => setTimeout(resolve, 100));
@@ -110,19 +110,30 @@ async function testStage(second) {
         if (game) {
             assert.equal(info.capabilities.tools.listChanged, true);
             await waitForView();
-            if (windowed && backend === 'flywheel' && !second) {
+            const uiState = await call('state');
+            if (html === null) {
+                assert.equal(uiState.ui, 'builtin');
+                assert.match(uiState.uiMigration, /flywheel\.html/);
+                console.log('LEGACY_PAGE_IGNORED_PASS');
+            } else {
+                assert.equal(path.basename(uiState.ui), page);
+                assert.equal(uiState.uiMigration, undefined);
+            }
+            if (windowed && !second) {
                 // Exercise native recovery through the real project reload path.
                 fs.writeFileSync(ui, '<html><body><script>throw Error("intentional Stage UI fault")</script></body></html>');
                 await call('reload');
                 await waitForView('native');
+                assert.equal(path.basename((await call('state')).ui), page);
                 if (html === null) fs.unlinkSync(ui);
                 else fs.writeFileSync(ui, html);
                 await call('reload');
                 await waitForView();
+                assert.equal((await call('state')).ui, uiState.ui);
                 console.log('NATIVE_RECOVERY_PASS');
             }
             await testGame(call, rpc, second);
-            assert.equal((await call('state')).view, windowed ? backend : 'headless');
+            assert.equal((await call('state')).view, windowed ? 'flywheel' : 'headless');
             console.log(video ? "VN9_E2E_PASS" : display ? "VN8_E2E_PASS" : lights ? "VN7_E2E_PASS" : filters ? "VN6_E2E_PASS" : library ? "VN5_E2E_PASS" : "VN4_E2E_PASS", (await call('state')).view, second ? "restore" : "play");
             return;
         }
@@ -343,7 +354,7 @@ async function testGame(call, rpc, second) {
                 if (!windowed) return;
                 for (let i=0; i<80; ++i) {
                     const status = (await call('state')).windowStatus;
-                    if (status?.fullscreen === fullscreen && status.viewportWidth > 0 && (status.uiWidth ?? status.cefWidth) >= 960) return;
+                    if (status?.fullscreen === fullscreen && status.viewportWidth > 0 && status.uiWidth >= 960 && status.uiHeight * 16 === status.uiWidth * 9) return;
                     await new Promise(resolve => setTimeout(resolve,50));
                 }
                 assert.fail('No live viewport for fullscreen=' + fullscreen);

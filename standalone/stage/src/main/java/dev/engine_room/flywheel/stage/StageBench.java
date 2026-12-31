@@ -1,12 +1,24 @@
 package dev.engine_room.flywheel.stage;
 
-import static org.lwjgl.opengl.GL43C.*;
+import static org.lwjgl.opengl.GL43C.GL_FALSE;
+import static org.lwjgl.opengl.GL43C.GL_QUERY_COUNTER_BITS;
+import static org.lwjgl.opengl.GL43C.GL_QUERY_RESULT;
+import static org.lwjgl.opengl.GL43C.GL_QUERY_RESULT_AVAILABLE;
+import static org.lwjgl.opengl.GL43C.GL_RENDERER;
+import static org.lwjgl.opengl.GL43C.GL_TIMESTAMP;
+import static org.lwjgl.opengl.GL43C.glDeleteQueries;
+import static org.lwjgl.opengl.GL43C.glGenQueries;
+import static org.lwjgl.opengl.GL43C.glGetQueryObjecti;
+import static org.lwjgl.opengl.GL43C.glGetQueryObjectui64;
+import static org.lwjgl.opengl.GL43C.glGetQueryi;
+import static org.lwjgl.opengl.GL43C.glGetString;
+import static org.lwjgl.opengl.GL43C.glQueryCounter;
 
 import java.util.Arrays;
 
 import com.google.gson.JsonObject;
 
-/** Opt-in, render-thread timings. CEF's separate GPU context is outside the timestamp range. */
+/** Opt-in render-thread timings for the page, scene and final composite. */
 final class StageBench implements AutoCloseable {
 	private static final int RING = 64, MARKS = 7;
 	private final int frames, warmup;
@@ -14,11 +26,10 @@ final class StageBench implements AutoCloseable {
 	private final boolean[] repainted;
 	private final int[] queries;
 	private final long mask;
-	private int width, height, completed, uploads, waits, mark;
-	private long start, previous, bytes;
+	private int width, height, completed, waits, mark;
+	private long start, previous;
 	private int repaints, lightUpdates, recycled = -1;
 	private long paintStart, paintNanos, drawCalls, uploadBytes;
-	private StageUi.Backend backend;
 	private boolean active;
 
 	static boolean enabled() {
@@ -72,10 +83,9 @@ final class StageBench implements AutoCloseable {
 	}
 
 	/** Only begin a measured frame once a complete UI surface has arrived. */
-	void begin(int w, int h, StageUi.Backend backend, StageUi.Paint paint, boolean lightChanged) {
+	void begin(int w, int h, StageUi.Paint paint, boolean lightChanged) {
 		if (active || completed >= warmup + frames) throw new IllegalStateException("Unexpected frame boundary");
 		if (completed == 0) {
-			this.backend = backend;
 			width = w;
 			height = h;
 			start = previous = System.nanoTime();
@@ -89,8 +99,6 @@ final class StageBench implements AutoCloseable {
 			if (paint != null) {
 				repainted[completed - warmup] = true;
 				repaints++;
-				if (paint.cefBytes() > 0) uploads++;
-				bytes += paint.cefBytes();
 				drawCalls += paint.drawCalls();
 				uploadBytes += paint.uploadBytes();
 			}
@@ -158,15 +166,11 @@ final class StageBench implements AutoCloseable {
 		result.addProperty("frames", frames);
 		result.addProperty("elapsedMs", nanos / 1e6);
 		result.addProperty("fps", frames * 1e9 / nanos);
-		result.addProperty("fullUiUpload", Boolean.getBoolean("aic.fullUiUpload"));
-		result.addProperty("uiBackend", backend.id);
+		result.addProperty("uiBackend", StageUi.ID);
 		result.addProperty("lightUpdates", lightUpdates);
 		result.addProperty("uiRepaints", repaints);
 		result.addProperty("flywheelDrawCalls", drawCalls);
 		result.addProperty("flywheelBytes", uploadBytes);
-		result.addProperty("cefUploads", uploads);
-		result.addProperty("cefBytes", bytes);
-		result.addProperty("cefMiBps", bytes * 1e9 / nanos / 1048576);
 		result.addProperty("gpuSamples", queries == null ? 0 : frames);
 		result.addProperty("gpuRingWaits", waits);
 		result.add("cpuFrameMs", stats(cpu));

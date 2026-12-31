@@ -5,5 +5,4 @@ if "%~1"=="" (
     echo Usage: stage-flywheel.cmd game.json [frame.png]
     exit /b 2
 )
-set "STAGE_OPTS=%STAGE_OPTS% -Daic.ui=flywheel"
 "%~dp0stage.bat" %*

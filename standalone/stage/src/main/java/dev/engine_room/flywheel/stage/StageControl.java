@@ -1,9 +1,7 @@
 package dev.engine_room.flywheel.stage;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
+import static dev.engine_room.flywheel.stage.StageProject.JSON;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -15,7 +13,10 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-import static dev.engine_room.flywheel.stage.StageProject.JSON;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 /** One bounded mailbox for both debug transports. Neither runs JS or touches GL directly. */
 final class StageControl implements AutoCloseable {
@@ -49,7 +50,7 @@ final class StageControl implements AutoCloseable {
 					"radiance":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number","minimum":0,"maximum":64}},
 					"ambient":{"type":"number","minimum":0,"maximum":4},"pbr":{"type":"boolean"},"reset":{"type":"boolean"}
 					""", ""),
-			tool("ui_filter", "Inspect or preview the CEF filter. Mode 0 bypasses it. Reset restores page settings.",
+			tool("ui_filter", "Inspect or preview the Flywheel UI filter. Mode 0 bypasses it. Reset restores page settings.",
 					"""
 					"mode":{"type":"integer","minimum":0,"maximum":255},"strength":{"type":"number","minimum":0,"maximum":1},
 					"reset":{"type":"boolean"}

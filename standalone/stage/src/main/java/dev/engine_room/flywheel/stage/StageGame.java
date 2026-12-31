@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.stage;
 
+import static dev.engine_room.flywheel.stage.StageProject.JSON;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,9 +17,7 @@ import org.graalvm.polyglot.Value;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import static dev.engine_room.flywheel.stage.StageProject.JSON;
-
-/** Game projects have a page script independent of the chapter generator and the browser. */
+/** Game projects have a page script independent of the chapter generator and the UI renderer. */
 final class StageGame implements AutoCloseable {
 	private record Manifest(String id, List<String> locales, Map<String, String> chapters, Map<String, String> dialogue) {}
 	record Action(String name, String label, String detail) {}

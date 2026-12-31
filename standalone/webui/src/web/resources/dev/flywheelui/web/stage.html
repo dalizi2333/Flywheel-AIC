@@ -19,6 +19,9 @@ h2 { margin:0; font-size:18px; }
 .tools svg { width:16px; height:16px; pointer-events:none; }
 .seal svg { width:30px; height:30px; }
 .medal { position:absolute; right:18px; top:4px; width:68px; height:68px; pointer-events:none; }
+.glaze { position:absolute; right:20px; top:6px; width:64px; height:64px; border-radius:50%; pointer-events:none; }
+.shine { position:absolute; right:36px; top:22px; width:32px; height:32px; pointer-events:none; }
+.shine svg { width:32px; height:32px; }
 .tools button:hover { background:#fff9e8; color:#a74525; }
 .dialogue { position:absolute; left:42px; bottom:26px; width:876px; height:126px; padding:38px 42px 12px; }
 .who { display:flex; position:absolute; left:30px; top:-20px; height:44px; min-width:164px;
@@ -65,9 +68,24 @@ createApp({
         const size = computed(() => Math.min(22 * (s.value.scale || 1),
             Math.max(13, Math.floor(1200 / Math.max(1, line.value.length)))));
         const canNext = computed(() => s.value.step && !s.value.choices.length);
+        // Keep the two SVGs immutable in the atlas. The moving reflection follows
+        // the light/view half-vector on a convex face. Screen Y points down.
+        const enamel = computed(() => {
+            const {direction:[x,y,z] = [0,0,1], radiance = [1,1,1], ambient = 0.45} = light.value;
+            const length = Math.max(1, Math.hypot(x, y, 1 + z));
+            const exposure = Math.min(1, Math.max(0,z) * Math.max(...radiance) / 2);
+            const tint = radiance.map(c => {
+                const v = Math.max(0,z) * c + ambient;
+                return Math.round(255 * Math.pow(v / (1 + v), 1/2.2));
+            });
+            return {
+                glaze: {backgroundColor: 'rgba(' + tint.join(',') + ',0.14)'},
+                shine: {transform: 'translate(' + 16*x/length + 'px,' + -16*y/length + 'px)', opacity: exposure}
+            };
+        });
         const send = action => window.aicSend(action);
         const num = n => String(n).padStart(2,'0');
-        return {s, ui, en, line, size, canNext, send, num, light};
+        return {s, ui, en, line, size, canNext, send, num, light, enamel};
     },
     template: `
     <main v-if="s">
@@ -113,6 +131,19 @@ createApp({
               fill="none" stroke="#ffdc83" stroke-width="2"/>
             <path d="M32 24l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#ffda7b"/>
           </svg>
+          <template v-if="light?.pbr">
+            <div class="glaze" :style="enamel.glaze" aria-hidden="true"></div>
+            <div class="shine" :style="enamel.shine" aria-hidden="true">
+              <svg viewBox="0 0 32 32">
+                <defs><radialGradient id="glint">
+                  <stop stop-color="#fff8d8" stop-opacity=".85"/>
+                  <stop offset=".28" stop-color="#fff4d3" stop-opacity=".4"/>
+                  <stop offset="1" stop-color="#ffecbc" stop-opacity="0"/>
+                </radialGradient></defs>
+                <circle cx="16" cy="16" r="16" fill="url(#glint)"/>
+              </svg>
+            </div>
+          </template>
           <div class="next" v-if="canNext">{{s.ended ? (ui.uiRestart || '重新开始') : (ui.uiNext || '继续')}}   ▶</div>
         </div>
       </div>

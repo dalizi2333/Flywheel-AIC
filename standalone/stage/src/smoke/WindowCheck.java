@@ -1,15 +1,44 @@
 package dev.engine_room.flywheel.stage;
 
-import static org.lwjgl.glfw.GLFW.*;
+import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR;
+import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR;
+import static org.lwjgl.glfw.GLFW.GLFW_FALSE;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_A;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_DELETE;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_END;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_F11;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_HOME;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_TAB;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_X;
+import static org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL;
+import static org.lwjgl.glfw.GLFW.GLFW_MOD_SHIFT;
+import static org.lwjgl.glfw.GLFW.GLFW_OPENGL_CORE_PROFILE;
+import static org.lwjgl.glfw.GLFW.GLFW_OPENGL_PROFILE;
+import static org.lwjgl.glfw.GLFW.GLFW_PRESS;
+import static org.lwjgl.glfw.GLFW.GLFW_RELEASE;
+import static org.lwjgl.glfw.GLFW.GLFW_REPEAT;
+import static org.lwjgl.glfw.GLFW.GLFW_VISIBLE;
+import static org.lwjgl.glfw.GLFW.glfwCreateWindow;
+import static org.lwjgl.glfw.GLFW.glfwInit;
+import static org.lwjgl.glfw.GLFW.glfwMakeContextCurrent;
+import static org.lwjgl.glfw.GLFW.glfwPollEvents;
+import static org.lwjgl.glfw.GLFW.glfwSetCharCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetKeyCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetScrollCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetWindowFocusCallback;
+import static org.lwjgl.glfw.GLFW.glfwSetWindowSize;
+import static org.lwjgl.glfw.GLFW.glfwTerminate;
+import static org.lwjgl.glfw.GLFW.glfwWindowHint;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import org.lwjgl.opengl.GL;
-
-import dev.engine_room.flywheel.cef.CefRuntime;
 
 /** Route window coordinates through the exact Stage pointer path and the selected page. */
 public final class WindowCheck {
@@ -37,7 +66,7 @@ public final class WindowCheck {
 		long timeout = end + TimeUnit.SECONDS.toNanos(30);
 		do {
 			glfwPollEvents();
-			if (window.update(project.windowSettings(),project.page(),web) || revision != project.revision()) {
+			if (window.update(project.windowSettings(),web) || revision != project.revision()) {
 				revision = project.revision();
 				project.windowStatus = window.status();
 				web.present(StageProject.JSON.toJson(project.presentation()));
@@ -46,14 +75,7 @@ public final class WindowCheck {
 			web.tick();
 			if (web.fallback() || System.nanoTime() > timeout)
 				throw new AssertionError("Page unavailable: " + web.diagnostic() + " " + window.status());
-			if (web instanceof StageUi.Cef cef) {
-				var paint = cef.poll();
-				if (paint != null) {
-					surfaceW = paint.canvasWidth(); surfaceH = paint.canvasHeight();
-					controls.html = true;
-					project.view = "cef";
-				}
-			} else if (web.paint(screen) != null) {
+			if (web.paint(screen) != null) {
 				paints++;
 				if (paints == 1)
 					System.out.println("WINDOW_FIRST_PAINT_MS " + (System.nanoTime() - started) / 1e6);
@@ -63,7 +85,7 @@ public final class WindowCheck {
 				project.view = "flywheel";
 			}
 			Thread.sleep(5);
-		} while (System.nanoTime() < end || (web instanceof StageUi.Cef cef && !cef.interactive()) || !controls.html
+		} while (System.nanoTime() < end || !controls.html
 				|| surfaceW != window.status().get("uiWidth").getAsInt()
 				|| surfaceH != window.status().get("uiHeight").getAsInt());
 	}
@@ -142,7 +164,28 @@ public final class WindowCheck {
 		click(p.windowWidth()*650.0/960, p.windowHeight()*332.0/540, "choice:1");
 		if (project.dialogue().step()!=4) throw new AssertionError("Missed branch");
 		System.out.println("WINDOW_POINTER_PASS");
-		if (web.backend() == StageUi.Backend.FLYWHEEL) exerciseInput();
+		exerciseInput();
+		exerciseNative();
+	}
+
+	private void exerciseNative() throws Exception {
+		web.replacePage("<html><body><script>throw Error('native recovery probe')</script></body></html>");
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+		while (!web.fallback()) {
+			web.tick();
+			if (System.nanoTime() > deadline) throw new AssertionError("No native recovery");
+			Thread.sleep(4);
+		}
+		if (!web.diagnostic().contains("native recovery probe")) throw new AssertionError(web.diagnostic());
+		controls.html = false;
+		project.view = "native";
+		int step = project.dialogue().step();
+		press(480,445);
+		if (project.dialogue().step() != step + 1) throw new AssertionError("Native dialogue click was lost");
+		web.replacePage(project.page());
+		pump(50);
+		if (!controls.html || !project.view.equals("flywheel")) throw new AssertionError("Recovery failed");
+		System.out.println("WINDOW_NATIVE_RECOVERY_PASS");
 	}
 
 	private void awaitAction(String expected) throws Exception {
@@ -273,36 +316,27 @@ public final class WindowCheck {
 
 	public static void main(String[] args) throws Exception {
 		Path root = Path.of(args[0]).toRealPath();
-		Path cache = Path.of(System.getProperty("aic.cache", root.resolve("runtime-cache").toString()));
 		if (System.getProperty("aic.saves") == null)
 			System.setProperty("aic.saves",Files.createTempDirectory("stage-display-").toString());
-		var backend = StageUi.Backend.selected();
-		boolean gpu = backend == StageUi.Backend.FLYWHEEL;
 		if (!glfwInit()) throw new AssertionError("GLFW");
 		try {
 			glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-			if (gpu) {
-				glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-				glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-				glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-			} else glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+			glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+			glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+			glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 			long handle = glfwCreateWindow(960,540,"Stage pointer check",0,0);
 			if (handle==0) throw new AssertionError("GLFW window");
-			if (gpu) {
-				glfwMakeContextCurrent(handle);
-				GL.createCapabilities();
-			}
-			try (var project = new StageProject(root.resolve("game.json"), data -> new Stage.VirtualModel(), backend);
-				 var screen = gpu ? new Screen() : null;
-				 StageUi web = gpu ? backend.open(project.page()) :
-						 new StageUi.Cef(new CefRuntime(cache, root.resolve("windows_amd64.tar.gz"), true, List.of()),
-								 cache.resolve("window-test"), project.page())) {
+			glfwMakeContextCurrent(handle);
+			GL.createCapabilities();
+			try (var project = new StageProject(root.resolve("game.json"), data -> new Stage.VirtualModel());
+				 var screen = new Screen();
+				 var web = new StageUi(project.page())) {
 				var check = new WindowCheck(handle,project,web,screen);
 				if (args.length > 1 && args[1].equals("--motion")) check.exerciseMotion();
 				else check.exercise();
 			} finally { org.lwjgl.glfw.Callbacks.glfwFreeCallbacks(handle); }
 		} finally {
-			try { backend.shutdown(); }
+			try { StageUi.shutdown(); }
 			finally { glfwTerminate(); }
 		}
 	}

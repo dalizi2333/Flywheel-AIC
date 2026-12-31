@@ -1,18 +1,16 @@
 package dev.engine_room.flywheel.stage;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonElement;
-import dev.engine_room.flywheel.api.render.Renderer;
-import dev.engine_room.flywheel.scene.Scene;
-
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import dev.engine_room.flywheel.api.render.Renderer;
+import dev.engine_room.flywheel.scene.Scene;
 
 /** All mutations happen on the host thread, including console and MCP requests. */
 final class StageProject implements AutoCloseable {
@@ -22,12 +20,11 @@ final class StageProject implements AutoCloseable {
 	private final Renderer renderer;
 	private final List<Integer> answers = new ArrayList<>();
 	private final Path cast;
-	private final Path ui;
-	private final StageUi.Backend backend;
+	private final boolean scripted;
 	private StoryScript script;
 	private StoryScript.Turn turn;
 	private Scene scene;
-	private String page;
+	private StagePage page;
 	private boolean broken;
 	private int revision;
 	double time = Double.parseDouble(System.getProperty("aic.time","0"));
@@ -179,40 +176,26 @@ final class StageProject implements AutoCloseable {
 	static boolean isGame(Path path) { return path.getFileName().toString().equals("game.json"); }
 
 	StageProject(Path file, Renderer renderer) throws IOException {
-		this(file, renderer, StageUi.Backend.CEF);
+		this(file, renderer, null);
 	}
 
-	StageProject(Path file, Renderer renderer, StageUi.Backend backend) throws IOException {
+	StageProject(Path file, Renderer renderer, StagePage initial) throws IOException {
 		input = file.toRealPath();
 		this.renderer = renderer;
-		this.backend = backend;
-		boolean scripted = input.getFileName().toString().endsWith(".js") || isGame(input);
+		scripted = StagePage.scripted(input);
 		cast = scripted ? input.resolveSibling("cast.json") : input;
-		ui = scripted ? input.resolveSibling(backend.filename) : null;
-		reload();
+		refresh(null, List.of(), initial == null ? StagePage.read(input) : initial);
 	}
 
-	boolean story() { return ui != null && !menu(); }
+	boolean story() { return scripted && !menu(); }
 	boolean menu() { return menu != null && !"story".equals(menu.name()); }
 	boolean game() { return game != null; }
 	boolean drawing() { return scene != null && !menu(); }
 	Scene scene() { return scene; }
-	String page() { return page; }
+	String page() { return page.html(); }
 	int revision() { return revision; }
 	List<StageGame.Action> actions() { return menu == null ? List.of() : menu.layout().actions(); }
 	List<DebugMcp.Tool> tools() { return menu == null ? List.of() : menu.tools(); }
-
-	static String html(Path file) throws IOException {
-		String html;
-		Path ui = file.resolveSibling("ui.html");
-		if (isGame(file) || file.getFileName().toString().endsWith(".js") && Files.exists(ui))
-			html = StageGame.read(file.getParent(), ui);
-		else try (var stream = StageProject.class.getResourceAsStream("/stage/ui.html")) {
-			if (stream == null) throw new IOException("Missing default Stage page");
-			html = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-		}
-		return "data:text/html;base64," + Base64.getEncoder().encodeToString(html.getBytes(StandardCharsets.UTF_8));
-	}
 
 	// Validate the whole turn before changing a single actor.
 	private static StoryScript.Turn step(Scene scene, StoryScript script, int input, StageGame game, String chapter, boolean resolve) {
@@ -237,7 +220,7 @@ final class StageProject implements AutoCloseable {
 		StoryScript vm = null;
 		StoryScript.Turn cursor = null;
 		try {
-			if (active && ui != null) {
+			if (active && scripted) {
 				Path file = next == null ? input : next.chapter(id);
 				vm = new StoryScript(StageGame.read(input.getParent(), file), file.getFileName().toString(),
 						next == null ? "{}" : next.messages);
@@ -274,7 +257,10 @@ final class StageProject implements AutoCloseable {
 	void back() throws IOException { refresh(null, answers.subList(0, Math.max(0, answers.size() - 1))); }
 
 	private void refresh(StageStorage.Settings settings, List<Integer> history) throws IOException {
-		String html = backend.document(input);
+		refresh(settings, history, StagePage.read(input));
+	}
+
+	private void refresh(StageStorage.Settings settings, List<Integer> history, StagePage document) throws IOException {
 		var replacement = isGame(input) ? new StageGame(input, settings) : null;
 		StageGame.Page layout;
 		try {
@@ -287,7 +273,9 @@ final class StageProject implements AutoCloseable {
 		}
 		if (game != null) game.close();
 		game = replacement;
-		page = html;
+		if (document.migration() != null && (page == null || page.migration() == null))
+			System.err.println("Stage: " + document.migration());
+		page = document;
 		show(layout);
 		presentLine(false);
 	}
@@ -445,7 +433,8 @@ final class StageProject implements AutoCloseable {
 		if (windowStatus != null) state.add("windowStatus", windowStatus.deepCopy());
 		if (displayStatus != null) state.add("displayStatus", displayStatus.deepCopy());
 		state.addProperty("cast", cast.toString());
-		if (ui != null) state.addProperty("ui", ui.toString());
+		state.addProperty("ui", page.file() == null ? "builtin" : page.file().toString());
+		if (page.migration() != null) state.addProperty("uiMigration", page.migration());
 		if (game != null) {
 			state.add("lighting", JSON.toJsonTree(light()));
 			state.addProperty("lightPreview", lightPreview != null);

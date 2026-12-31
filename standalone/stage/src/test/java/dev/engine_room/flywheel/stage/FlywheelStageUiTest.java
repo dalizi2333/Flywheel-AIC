@@ -43,6 +43,7 @@ final class FlywheelStageUiTest {
 	private static final String FILTER = """
 			vec3 filterUi(vec3 rgb, vec2 uv) {
 			    if (mode == 1) return sampleUi(uv - vec2(0, 25.0/540.0)).rgb;
+			    if (mode == 3) return vec3(resolution / 2048.0, 0.0);
 			    return 1.0 - rgb;
 			}
 			""";
@@ -62,7 +63,7 @@ final class FlywheelStageUiTest {
 			GL.createCapabilities();
 			int fbo = GL43C.glGenFramebuffers();
 			int color = GL43C.glGenRenderbuffers();
-			try (var screen = new Screen(); var ui = StageUi.Backend.FLYWHEEL.open(DOC); var shader = new UiShader(root)) {
+			try (var screen = new Screen(); var ui = new StageUi(DOC); var shader = new UiShader(root)) {
 				GL43C.glBindFramebuffer(GL43C.GL_FRAMEBUFFER, fbo);
 				GL43C.glBindRenderbuffer(GL43C.GL_RENDERBUFFER, color);
 				GL43C.glRenderbufferStorage(GL43C.GL_RENDERBUFFER, GL43C.GL_RGBA8, W, H);
@@ -111,12 +112,16 @@ final class FlywheelStageUiTest {
 				assertNull(ui.pollAction(), "resize must cancel the old press");
 				click(ui, 120, 45, "next");
 				checkOverlay(screen, shader);
+				GL43C.glClear(GL43C.GL_COLOR_BUFFER_BIT);
+				screen.drawUi(shader, 3, 1, 0);
+				pixel(80, 75, 179, 101, 0, 255); // Shader resolution is the new 1440 × 810 UI surface.
 				ui.lighting("{\"color\":\"lime\"}");
 				paint(ui, screen);
 				GL43C.glClear(GL43C.GL_COLOR_BUFFER_BIT);
 				screen.draw(true);
 				pixel(80, 75, 0, 255, 0, 255);
 				checkRecovery(ui, screen);
+				checkHandlerFailure(ui, screen);
 				checkBundledPage(ui, screen);
 			} finally {
 				GL43C.glDeleteFramebuffers(fbo);
@@ -124,7 +129,7 @@ final class FlywheelStageUiTest {
 			}
 			assertEquals(GL43C.GL_NO_ERROR, GL43C.glGetError());
 		} finally {
-			StageUi.Backend.FLYWHEEL.shutdown();
+			StageUi.shutdown();
 			GL.setCapabilities(null);
 			if (window != 0) GLFW.glfwDestroyWindow(window);
 			GLFW.glfwTerminate();
@@ -202,8 +207,21 @@ final class FlywheelStageUiTest {
 		pixel(80, 75, 0, 255, 0, 255);
 	}
 
+	private static void checkHandlerFailure(StageUi ui, Screen screen) throws InterruptedException {
+		ui.replacePage("<html><body><script>window.aicRender = () => {}; "
+				+ "window.aicLight = () => { throw Error('bad light handler'); };</script></body></html>");
+		assertNull(awaitPaint(ui, screen));
+		assertTrue(ui.fallback());
+		assertTrue(ui.diagnostic().contains("bad light handler"), ui.diagnostic());
+		assertNull(ui.pollAction());
+		ui.replacePage("<html><body>missing render function</body></html>");
+		assertNull(awaitPaint(ui, screen));
+		assertTrue(ui.fallback());
+		assertTrue(ui.diagnostic().contains("aicRender"), ui.diagnostic());
+	}
+
 	private static void checkBundledPage(StageUi ui, Screen screen) throws InterruptedException {
-		ui.replacePage("");
+		ui.replacePage(null);
 		ui.resize(W, H);
 		ui.lighting(StageProject.JSON.toJson(StageLight.SUN));
 		ui.present("""
@@ -249,7 +267,6 @@ final class FlywheelStageUiTest {
 	private static void paint(StageUi ui, Screen screen) throws InterruptedException {
 		var paint = awaitPaint(ui, screen);
 		assertNotNull(paint, ui.diagnostic());
-		assertEquals(0, paint.cefBytes());
 		assertTrue(paint.drawCalls() > 0);
 		assertTrue(paint.uploadBytes() > 0);
 	}

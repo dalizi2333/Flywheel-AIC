@@ -17,8 +17,6 @@ subprojects {
     }
 }
 
-project(':cef') { apply from: rootProject.file('cef.gradle') }
-
 if (findProject(':scene')) project(':scene') {
     dependencies {
         api project(':api')
@@ -43,6 +41,34 @@ if (findProject(':scene')) project(':scene') {
 if (findProject(':stage')) project(':stage') {
     apply plugin: 'application'
     apply from: rootProject.file('webui/webui-runtime.gradle')
+
+    // Inspect the actual installed application, including transitive dependencies.
+    def install = tasks.named('installDist', Sync)
+    def verifyGui = tasks.register('verifyGuiDistribution') {
+        group = 'verification'
+        dependsOn install
+        def installed = install.map { it.destinationDir }
+        inputs.dir installed
+        doLast {
+            def root = installed.get()
+            def required = ['dev/flywheelui/web/WebPage.class', 'dev/flywheelui/web/stage.html',
+                            'dev/flywheelui/layout/taffy.wasm'] as Set
+            def forbidden = ~/(?i)(^|\/)(cef[-.\/]|jcef|libcef|chrome[-_.]|chromium|windows_amd64\.tar|org\/cef\/|dev\/engine_room\/flywheel\/cef\/)/
+            root.eachFileRecurse(groovy.io.FileType.FILES) { file ->
+                if (file.name =~ forbidden) throw new GradleException("Browser component: $file")
+                if (file.name.endsWith('.jar')) {
+                    new java.util.zip.ZipFile(file).withCloseable { jar ->
+                        jar.entries().each { entry ->
+                            if (entry.name =~ forbidden) throw new GradleException("Browser component: $file!${entry.name}")
+                            required.remove(entry.name)
+                        }
+                    }
+                }
+            }
+            if (required) throw new GradleException("Missing GUI resources: $required")
+        }
+    }
+    tasks.named('check') { dependsOn verifyGui }
     application {
         mainClass = 'dev.engine_room.flywheel.stage.Stage'
         applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8']
@@ -67,7 +93,6 @@ if (findProject(':stage')) project(':stage') {
         testImplementation platform('org.junit:junit-bom:6.1.1')
         testImplementation 'org.junit.jupiter:junit-jupiter'
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-        implementation project(':cef')
         implementation project(':scene')
         implementation project(':core')
         implementation 'org.lwjgl:lwjgl-glfw:3.4.1'
