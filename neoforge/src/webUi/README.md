@@ -22,7 +22,7 @@ $page = (Resolve-Path -LiteralPath '.\standalone\webui\src\desktop\MotionLab.htm
 - 页面使用 960 × 540 逻辑像素。目标按窗口物理像素等比缩放并居中，文字按目标分辨率栅格化。鼠标坐标从 Minecraft 向上取整的 GUI 尺寸换算回页面坐标。滚轮以行作为增量单位。除按钮操作外，界面还转发字符、方向键、Home、End、PageUp、PageDown、Delete、退格、Ctrl+A 和 Shift 选区操作。
 - 读取文件、创建页面、执行脚本、布局与准备文字图块由同一个后台线程串行完成。加载中按 Esc 可立即返回，正在初始化的页面会在完成后释放。自定义页面出错时会显示原因，修正文件后按 Enter 重试，Esc 退出。
 - 首次布局完成后，渲染线程才创建页面纹理。后台线程接收输入、执行回调并发布绘制指令。渲染线程每帧接收可用的指令，等待期间继续显示上一帧。调整窗口大小时先用现有指令适配新的像素密度，再接收后台更新的布局。耗时脚本仍会推迟页面响应。
-- 可选的 `-PflywheelWebUiPreheat=32` 在启动时给后台线程安排一次预热，取值为 0 到 512，默认 0 关闭。预热使用隔离的 Shape Studio 示例，模拟指定次数的点击，不加载用户页面，也不产生用户动作。页面加载排在该任务后，较大的数值可能延长首次等待。
+- 可选的 `-PflywheelWebUiPreheat=32` 在启动时给后台线程安排一次预热，取值为 0 到 512，默认 0 关闭。预热使用隔离的 Shape Studio 示例，模拟指定次数的点击，不加载用户页面，也不产生用户动作。页面加载排在该任务后。预热未结束时，加载请求会等待该任务完成。
 
 ## 自动验收
 
@@ -52,22 +52,22 @@ Shape Studio 在功能验收后，先交替悬停 Bevel 与 Round，再连续点
 | `input_ns` | 测试直接调用 Minecraft Screen 的输入方法之前的单调时刻，鼠标按下与松开连续发送 |
 | `first_draw_start_ns`、`first_draw_end_ns` | 新页面指令第一次送入渲染线程 draw 的开始与返回时刻，含 GL 提交 |
 | `first_composite_ns` | 第一次更新纹理后在同帧 `RenderFrameEvent.Post` 入口的时刻 |
-| `stable_composite_ns` | 所有已入队输入、布局和绘制都完成的 Post 时刻。按下和松开可能分别更新纹理 |
+| `stable_composite_ns` | 所有已入队输入、布局和绘制都完成的 Post 时刻。按下与松开分两批处理时分别更新纹理 |
 | `draws`、`frames` | 页面重绘次数和等待期间经过的 Post 次数 |
 | `first_gl_draw_calls`、`first_upload_bytes` 及 `last_`、`total_` 对应字段 | 首次、最后一次和累计的页面 GL draw 调用次数和资源上传字节数。在 Post 打点后读取已有计数，不查询 GPU，也不含宿主 GUI 合成 |
-| `first_`、`last_` 开头的其余字段 | 首次与最后一次重绘的 `AsyncPage.Timing`、`PageTrace.Sample`。其中 `input/start/ready/received` 是入队、后台开始、后台完成、渲染线程收到的绝对时刻，其余 `_ns` 字段为可能互相包含的阶段耗时，不宜直接相加 |
+| `first_`、`last_` 开头的其余字段 | 首次与最后一次重绘的 `AsyncPage.Timing`、`PageTrace.Sample`。其中 `input/start/ready/received` 是入队、后台开始、后台完成、渲染线程收到的绝对时刻，其余 `_ns` 字段记录阶段耗时，部分阶段互相包含，不宜直接相加 |
 
 时间戳来自同一 JVM 的 `System.nanoTime()`。减去 `input_ns` 可得起点到各阶段的延时。它包含宿主帧调度和分析计数开销，未测量硬件输入、GPU 完成、交换缓冲或显示器扫描。另存的 `-early.csv` 记录功能验收中的头两次点击、Enter 和重开后的一次点击。`phase=functional` 按交互顺序编号，Enter 的坐标为 -1。起止打点同上，等待稳定帧后才读回像素。首次加载、Esc、`CPU draw us` 和 `input to settled frame ms` 来自功能验收，不纳入预热后统计。
 
-比较启动预热时，请先保存每轮文件。下面的命令把两轮输出分开放到新目录，再用 [game.mjs](../../../standalone/webui/bench/game.mjs) 生成 `game-timings.csv`。运行前需准备 Node.js，并尽量保持相同窗口大小、帧率限制和系统负载。
+比较启动预热时，请先保存每轮文件。下面的命令把三种设置的输出分开放到新目录，再用 [game.mjs](../../../standalone/webui/bench/game.mjs) 生成 `game-timings.csv`。运行前需准备 Node.js，并尽量保持相同窗口大小、帧率限制和系统负载。
 
 ```powershell
 $reports = '.\neoforge\build\reports\webui'
 $series = Join-Path $reports (Get-Date -Format 'yyyyMMdd-HHmmss')
-foreach ($count in 0, 32) {
+foreach ($count in 0, 32, 256) {
     .\gradlew.bat -PflywheelWebUi "-PflywheelWebUiPreheat=$count" :neoforge:runWebUiTest :neoforge:runWebUiTestCompat
     if ($LASTEXITCODE) { throw "Web UI verification failed at $count" }
-    $label = if ($count) { 'preheat32' } else { 'default' }
+    $label = if ($count) { "preheat$count" } else { 'default' }
     $output = New-Item -ItemType Directory -Path (Join-Path $series $label)
     Get-ChildItem -LiteralPath $reports -File -Filter 'webUiTest*' | Copy-Item -Destination $output.FullName
 }
@@ -86,10 +86,12 @@ Windows x64、GeForce RTX 3060 Laptop、驱动 621.47、OpenGL 3.3，Minecraft 2
 | Sodium + Iris | 0 | 29.98 / 131.61 | 16.61 / 17.79 | 16.66 / 17.89 | 118 / 120 |
 | 原生 | 32 | 25.83 / 94.83 | 16.61 / 18.15 | 16.68 / 18.44 | 117 / 120 |
 | Sodium + Iris | 32 | 29.33 / 80.53 | 16.60 / 17.78 | 16.66 / 17.74 | 118 / 120 |
+| 原生 | 256 | 29.10 / 78.57 | 16.57 / 18.08 | 16.72 / 18.98 | 117 / 120 |
+| Sodium + Iris | 256 | 28.60 / 81.32 | 16.67 / 17.50 | 16.72 / 17.77 | 119 / 120 |
 
-- 在这组记录中，预热后首次点击较早稳定。连续点击的中位数接近一帧。预热会占用启动资源，首次交互样本量不足以推断普遍收益，默认仍关闭。
+- 在这组记录中，预热后首次点击较早稳定。连续点击的中位数接近一帧。预热会占用启动资源，首次交互样本量不足以推断普遍收益，默认仍关闭。各次首次绘制前的等待见[启动时序](../../../standalone/webui/bench/results/game-startup.csv)，包含并行的游戏初始化。
 - 预热 32 次的兼容客户端首次测量与另外两个游戏进程启动重叠。该轮连续点击 p50 / p95 为 16.81 / 33.36 毫秒，保留在 `preheat32-mixed`。表中采用其他客户端退出后单独补跑的一轮。
-- 在 997 × 561 的页面纹理上，四组悬停和点击的页面 GL 调用中位数、p95 均为一次，悬停上传字节数的中位数和 p95 均为 1,768，点击两项均为 1,716。少数分两次绘制的点击上传 3,432 字节。两种窗口尺寸下原生与兼容截图的面板内部差异均为零，检查区域分别包含 489,922 与 387,549 个像素，未比较动画全景背景。
+- 在 997 × 561 的页面纹理上，六组悬停和点击的页面 GL 调用中位数、p95 均为一次，悬停上传字节数的中位数和 p95 均为 1,768，点击两项均为 1,716。少数分两次绘制的点击上传 3,432 字节。两种窗口尺寸下原生与兼容截图的面板内部差异均为零，检查区域分别包含 489,922 与 387,549 个像素，未比较动画全景背景。
 
 本次 Motion Lab 页面的 SHA-256 前缀为 `505AD49230DA4DA6`，两端均记录到 49 次重绘、10 个滑块位置和 35 个标记位置。曲线最大纵向偏差分别为 0.119 和 0.130 个逻辑像素。打开、展开菜单、开启循环和播放结束四个状态的两端截图，在 1120 × 630 页面区域中逐像素一致。播放中的截图取样时刻不同，所以按标记轨迹核对动画。
 

@@ -49,7 +49,7 @@ function read(path) {
         return row
     })
 }
-for (const config of ['default','preheat32','preheat32-mixed']) {
+for (const config of ['default','preheat32','preheat256','preheat32-mixed']) {
     const path = join(folder,config)
     if (!existsSync(path)) continue
     for (const [host,prefix] of [['native','webUiTest'], ['sodium-iris','webUiTestCompat']]) {
@@ -67,6 +67,6 @@ for (const config of ['default','preheat32','preheat32-mixed']) {
         }
     }
 }
-if (out.length === 1) throw Error('Expected default/ or preheat32/ under ' + folder)
+if (out.length === 1) throw Error('Expected default/, preheat32/ or preheat256/ under ' + folder)
 writeFileSync(join(folder,'game-timings.csv'),out.join('\n')+'\n')
 console.log(out.filter(row => /^config|,(cold|reopen|click|hover),\d+,(firstComposite|stableComposite),/.test(row)).join('\n'))

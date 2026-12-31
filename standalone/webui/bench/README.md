@@ -51,6 +51,30 @@ foreach ($round in 1..3) {
 node bench/summarize.mjs build/reports/latency/templates
 ~~~
 
+### 引擎模式与预热次数
+
+下列两批复测分别只改一个参数。每次传入的 `$classPath` 均指向同一份桌面包。附加开关仅传给当前基准 JVM，不设置系统环境变量。使用独立目录防止把两批同名开页的样本合并。
+
+~~~powershell
+$java = Join-Path $env:JAVA_HOME 'bin/java.exe'
+$classPath = 'build/classes/java/probe;build/desktop/lib/*'
+foreach ($series in 'modes','preheat-scale') {
+    $order = if ($series -eq 'modes') { @('default','latency','throughput') } else { @('warm0','warm32','warm256') }
+    foreach ($round in 1..3) {
+        foreach ($variant in $order) {
+            $options = @('-Xmx960m','--enable-native-access=ALL-UNNAMED')
+            $clicks = 0
+            if ($series -eq 'modes') { $options += "-Dpolyglot.engine.Mode=$variant" }
+            else { $clicks = [int]$variant.Substring(4) }
+            & $java @options -cp $classPath LatencyBench cpu "$series/$variant-$round.csv" 120 $clicks
+            if ($LASTEXITCODE) { throw 'Probe failed' }
+        }
+        $order = @($order[1],$order[2],$order[0])
+    }
+    node bench/summarize.mjs "build/reports/latency/$series"
+}
+~~~
+
 ## 采样边界
 
 | 记录 | 起点和终点 | 额外检查 |
@@ -65,7 +89,7 @@ node bench/summarize.mjs build/reports/latency/templates
 
 两个开页序列各自先做 20 次点击再做 120 次点击，随后对悬停重复同样的次数。记录开页后的第一击及整个预热序列。首击样本只在稳态统计中排除，不会把预热后的第一击当作冷首击。启用 `preheat` 时，另有一个独立页面先运行指定次数，后台执行用时、工作线程累计分配和预热前后 JVM 堆使用量均单列。累计分配不等于常驻内存，堆读数含未回收对象并受 GC 时机影响。
 
-游戏运行后可把两种配置的 `webUiTest*.csv` 分别保存在 `neoforge/build/reports/webui/default` 和 `preheat32`。在本模块运行 `node bench/game.mjs`，结果写入同一父目录的 `game-timings.csv`。默认和预热两种配置各用全新的游戏进程。首次点击与重开只各采一个功能样本，不能从这里得出稳定的分位数。Post 标记观察的是客户端合成进度。当前测试没有采集缓冲交换、GPU 完成、操作系统合成和显示器扫描的总延迟。
+游戏运行后可把三种配置的 `webUiTest*.csv` 分别保存在 `neoforge/build/reports/webui/default`、`preheat32` 和 `preheat256`。在本模块运行 `node bench/game.mjs`，结果写入同一父目录的 `game-timings.csv`。默认配置和两种预热配置各用全新的游戏进程。首次点击与重开只各采一个功能样本，不能从这里得出稳定的分位数。Post 标记观察的是客户端合成进度。当前测试没有采集缓冲交换、GPU 完成、操作系统合成和显示器扫描的总延迟。
 
 ## 如何读阶段表
 
