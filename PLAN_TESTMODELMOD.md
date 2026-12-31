@@ -1,7 +1,6 @@
 # testModelMod：runClient 渲染验证测试 Mod（存档计划）
 
-> 状态：已规划，待执行。本文件为 2026-08-02 规划会议的存档文档，源计划见
-> `~/.config/Qoder/SharedClientCache/cache/plans/testModelMod-render-verification_89c2ac6d.md`。
+> 这是 2026-08-02 的测试计划存档，记录当时的方案与验证目标。
 
 ## 概述
 

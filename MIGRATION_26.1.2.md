@@ -42,7 +42,7 @@
 
 按顺序执行（每步独立提交，避免"一炸全炸"）：
 
-1. **明确迁移目标**（本提交，含 Repo Wiki 配置 `.qoder/repowiki/wiki_plan.yaml`）
+1. **明确迁移目标**
 2. **切换开发工具链**：Loom → ModDev（`net.neoforged.moddev`），Gradle 版本升级，Java 25，删除 buildSrc 中 Loom 专属逻辑（JarTaskSet/PlatformExtension 等）
 3. **依赖配置**：minecraft/neoforge 版本 26.1.2；sodium/iris 以完整仓库源码形式接入（composite build 或本地路径），gradle.properties 版本项更新；group 坐标确认（`dev.engine-room.flywheel`，注意 AIC 侧依赖声明需同步）
 4. **接口迁移**（核心，按模块分批）：
@@ -63,12 +63,7 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 - **实体跳过渲染**（`renderEntity` 已删）需在 `extractVisibleEntities` 阶段重新设计拦截
 - **MC 26.1.2 已内置**、无需重复实现：PoseStack Pose 复用、LightCoordsUtil、samplerCache、DynamicUniforms、GraphicsResourceAllocator
 
-## 六、Repo Wiki
-
-- 迁移目标已写入 `.qoder/repowiki/wiki_plan.yaml`，重新运行 Repo Wiki 构建即可生成文档
-- 知识卡片已记录迁移目标与审查发现（跨会话可用）
-
-## 七、全量落地路径清单（原始规划）
+## 六、全量落地路径清单（原始规划）
 
 > 性质：迁移规划阶段的原始全量清单（2026-07-31 产出），覆盖 api/ 58 接口 + lib/ 107 类的全部链路。
 > 执行状态：A 组硬阻断已随提交 `2c4ad40b`（工程全量编译通过）与 `18cb8aeb`（审查修复）落地；
@@ -152,7 +147,7 @@ GLM5.2/Qwen3.8 迁移的审查发现（详见知识卡片"Flywheel 26.1.2 迁移
 
 这四张表覆盖了 api/ 58 接口 + lib/ 107 类的全部链路，无遗漏。
 
-## 八、API 兼容性检查（japicmp）基线已知差异
+## 七、API 兼容性检查（japicmp）基线已知差异
 
 `:common:japicmpApi` 相对官方 1.21.1 正式版基线（`api_baseline_*` = 1.0.6-42）比对 api sourceSet，以下差异为**预期且被棘轮机制容忍**，不属新增不兼容：
 

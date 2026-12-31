@@ -11,7 +11,7 @@ Flywheel 是 Minecraft NeoForge 渲染引擎 mod（GPU instancing 渲染 API）�
   - 仅 NeoForge：fabric 目录无源码，不做 Fabric 兼容
   - Vanillin 不保留；Embeddium 不兼容
   - Sodium + Iris **必须兼容**（编译期 API + 运行时验证）
-  - INDIRECT 后端已移除（官方实验性设计 + 26.1.2 framegraph 下非功能性）：`flywheel:indirect` 注册保留作 API 兼容别名，实际指向 INSTANCING；本非官方分支不迁移 INDIRECT，真需要等官方决策
+  - 本分支的早期迁移实现保留 `flywheel:indirect` 兼容别名，实际使用 INSTANCING。官方 26.1.2/dev（0c70236）与 26.1.2/aic-gui-hosts 已有完整的 IndirectDrawManager，判定时核对当前分支的 Backends.java。
 
 ## 模块结构
 
