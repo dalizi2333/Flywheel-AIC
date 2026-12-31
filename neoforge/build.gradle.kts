@@ -94,6 +94,10 @@ transitiveSourceSets {
         implementation(api)
     }
 
+    webUi?.let { ui ->
+        ui.compileClasspath += api.output
+    }
+
     createCompileConfigurations()
 }
 

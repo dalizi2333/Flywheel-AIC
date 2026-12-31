@@ -1,4 +1,4 @@
-package dev.engine_room.flywheel.webui;
+package dev.engine_room.flywheel.api.gui;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -26,23 +26,44 @@ import java.util.concurrent.TimeUnit;
  * The child loads the standalone UI and Graal languages. Its parent supplies Minecraft's
  * LWJGL classes and the current capabilities. No JS engine goes on the mod discovery path.
  */
-final class BundledPage implements AutoCloseable {
+public final class BundledPage implements AutoCloseable {
+	private static Bundle shared;
+
+	/** One runtime per client, shared by all mods. Only open a trusted JVM-configured bundle. */
+	public static synchronized Bundle runtime() {
+		if (shared == null) {
+			String directory = System.getProperty("flywheel.webui.bundle");
+			if (directory == null || directory.isBlank())
+				throw new IllegalStateException("Set -Dflywheel.webui.bundle to the trusted Flywheel GUI lib directory");
+			shared = new Bundle(Path.of(directory), System.getProperty("flywheel.webui.page"));
+		}
+		return shared;
+	}
+
+	/** Client host only. Close individual pages first. */
+	public static synchronized void shutdown() {
+		if (shared != null) {
+			shared.close();
+			shared = null;
+		}
+	}
+
 	private final URLClassLoader loader;
 	private final Object page;
 	private final String sourceSha256;
 	private final Method prepare, draw, dirty, settled, mouse, move, key, input, pollAction, drawCalls, uploadBytes, close;
-	private final Method pause, resume, cancelPointer, wheel, timing;
+	private final Method present, composition, pause, resume, cancelPointer, wheel, timing;
 
 	/** Truffle's native library must stay with one loader across screen lifetimes. */
-	static final class Bundle implements AutoCloseable {
+	public static final class Bundle {
 		private final URLClassLoader loader;
 		private final ThreadPoolExecutor worker;
-		private final String path = System.getProperty("flywheel.webui.page");
+		private final String path;
 		private final CompletableFuture<?> warmed;
 		private volatile boolean retired;
 
-		Bundle() {
-			Path directory = Path.of(System.getProperty("flywheel.webui.bundle"));
+		private Bundle(Path directory, String defaultPage) {
+			path = defaultPage;
 			try (var entries = Files.list(directory)) {
 				var urls = new ArrayList<URL>();
 				for (Path path : entries.filter(p -> p.toString().endsWith(".jar")).sorted().toList()) {
@@ -88,20 +109,26 @@ final class BundledPage implements AutoCloseable {
 					: (CompletableFuture<?>) invokeWithLoader(loader, null, warm, worker, count);
 		}
 
-		boolean custom() {
+		public boolean custom() {
 			return path != null;
 		}
 
-		Load load(int width, int height, float scale) {
-			var load = new Load(this, width, height, scale);
-			worker.execute(load);
+		public Load load(int width, int height, float scale) {
+			return loadHtml(null, width, height, scale);
+		}
+
+		/** Trusted inline HTML. Dimensions are CSS pixels, scale is pixels per CSS pixel. */
+		public Load loadHtml(String html, int width, int height, float scale) {
+			var load = new Load(this, html, width, height, scale);
+			worker.execute(load.task);
 			return load;
 		}
 
-		private BundledPage open() {
+		private BundledPage open(String html) {
 			// The optional warm-up precedes this load on the same FIFO worker.
 			warmed.join();
 			try {
+				if (html != null) return new BundledPage(loader, html, worker);
 				return new BundledPage(loader, path == null ? null : Files.readString(Path.of(path)), worker);
 			} catch (IOException error) {
 				throw new UncheckedIOException("Could not read Web UI page " + path, error);
@@ -110,8 +137,7 @@ final class BundledPage implements AutoCloseable {
 			}
 		}
 
-		@Override
-		public void close() {
+		private void close() {
 			worker.shutdown();
 			// ClientStoppedEvent is immediately followed by JVM shutdown.
 			try {
@@ -129,29 +155,32 @@ final class BundledPage implements AutoCloseable {
 	 * completion publishes it to the render thread, which either takes it or discards it.
 	 * Never interrupt the shared interpreter during initialization.
 	 */
-	static final class Load implements Runnable {
+	public static final class Load {
+		private final Runnable task = this::run;
+		private boolean consumed;
 		private final CompletableFuture<BundledPage> ready = new CompletableFuture<>();
 		private final Bundle bundle;
+		private final String html;
 		private final int width, height;
 		private volatile float scale;
 
-		private Load(Bundle bundle, int width, int height, float scale) {
+		private Load(Bundle bundle, String html, int width, int height, float scale) {
 			this.bundle = bundle;
+			this.html = html;
 			this.width = width;
 			this.height = height;
 			this.scale = scale;
 		}
 
-		void resize(float scale) {
+		public void resize(float scale) {
 			this.scale = scale;
 		}
 
-		@Override
-		public void run() {
+		private void run() {
 			if (ready.isCancelled()) return;
 			BundledPage page = null;
 			try {
-				page = bundle.open();
+				page = bundle.open(html);
 				float requested;
 				do {
 					if (ready.isCancelled()) return;
@@ -167,12 +196,18 @@ final class BundledPage implements AutoCloseable {
 			}
 		}
 
-		BundledPage poll() {
-			return ready.getNow(null);
+		/** Returns null while loading. Take ownership once, or abandon before taking. */
+		public BundledPage poll() {
+			if (consumed) throw new IllegalStateException("Page already taken or abandoned");
+			var result = ready.getNow(null);
+			if (result != null) consumed = true;
+			return result;
 		}
 
-		void abandon() {
-			bundle.worker.remove(this);
+		public void abandon() {
+			if (consumed) return;
+			consumed = true;
+			bundle.worker.remove(task);
 			if (!ready.cancel(false) && !ready.isCompletedExceptionally()) {
 				// Completion won the race with Esc, but no draw consumed this page.
 				bundle.worker.execute(ready.getNow(null)::close);
@@ -192,6 +227,8 @@ final class BundledPage implements AutoCloseable {
 		this.move = type.getMethod("move", float.class, float.class);
 		this.key = type.getMethod("key", String.class, boolean.class, boolean.class);
 		this.wheel = type.getMethod("wheel", float.class, float.class, float.class, float.class, int.class);
+		this.present = type.getMethod("present", String.class);
+		this.composition = type.getMethod("composition", String.class, String.class);
 		this.pause = type.getMethod("pause");
 		this.resume = type.getMethod("resume");
 		this.cancelPointer = type.getMethod("cancelPointer");
@@ -215,7 +252,7 @@ final class BundledPage implements AutoCloseable {
 		}
 	}
 
-	String sourceSha256() {
+	public String sourceSha256() {
 		return sourceSha256;
 	}
 
@@ -223,56 +260,64 @@ final class BundledPage implements AutoCloseable {
 		invoke(page, prepare, width, height, scale);
 	}
 
-	void draw(int width, int height, float scale) {
+	public void draw(int width, int height, float scale) {
 		invoke(page, draw, width, height, scale);
 	}
 
-	boolean dirty() {
+	public boolean dirty() {
 		return (boolean) invoke(page, dirty);
 	}
 
-	boolean settled() {
+	public boolean settled() {
 		return (boolean) invoke(page, settled);
 	}
 
-	void mouse(float x, float y, boolean down) {
+	public void mouse(float x, float y, boolean down) {
 		invoke(page, mouse, x, y, down);
 	}
 
-	void move(float x, float y) {
+	public void move(float x, float y) {
 		invoke(page, move, x, y);
 	}
 
-	void key(String value, boolean shift, boolean control) {
+	public void key(String value, boolean shift, boolean control) {
 		invoke(page, key, value, shift, control);
 	}
 
-	void wheel(float x, float y, float dx, float dy) {
+	public void wheel(float x, float y, float dx, float dy) {
 		invoke(page, wheel, x, y, dx, dy, 1);
 	}
 
-	void paused(boolean paused) {
+	public void paused(boolean paused) {
 		if (paused) invoke(page, cancelPointer);
 		invoke(page, paused ? pause : resume);
 	}
 
-	Object timing() {
+	public Object timing() {
 		return invoke(page, timing);
 	}
 
-	void input(String value) {
+	public void present(String json) {
+		invoke(page, present, json);
+	}
+
+	public void composition(String type, String value) {
+		invoke(page, composition, type, value);
+	}
+
+	public void input(String value) {
 		invoke(page, input, value);
 	}
 
-	String pollAction() {
+	public String pollAction() {
 		return (String) invoke(page, pollAction);
 	}
 
-	int drawCalls() {
+	public int drawCalls() {
 		return (int) invoke(page, drawCalls);
 	}
 
-	long uploadBytes() {
+	public long uploadBytes() {
 		return (long) invoke(page, uploadBytes);
 	}
 

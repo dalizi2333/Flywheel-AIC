@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.webui;
 
+import dev.engine_room.flywheel.api.gui.BundledPage;
+
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.IOException;

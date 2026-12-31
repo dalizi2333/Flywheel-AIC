@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.webui;
 
+import dev.engine_room.flywheel.api.gui.BundledPage;
+
 import java.util.OptionalInt;
 import java.util.function.Consumer;
 

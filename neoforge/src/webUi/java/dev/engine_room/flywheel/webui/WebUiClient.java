@@ -1,5 +1,7 @@
 package dev.engine_room.flywheel.webui;
 
+import dev.engine_room.flywheel.api.gui.BundledPage;
+
 import org.lwjgl.glfw.GLFW;
 
 import net.minecraft.client.Minecraft;
@@ -14,14 +16,13 @@ import net.neoforged.neoforge.common.NeoForge;
 /** Entry point only for the opt-in Web UI development client. */
 @Mod(value = "flywheel_webui", dist = Dist.CLIENT)
 public final class WebUiClient {
-	private final BundledPage.Bundle bundle = new BundledPage.Bundle();
+	private final BundledPage.Bundle bundle = BundledPage.runtime();
 	private boolean opened;
 	private WebUiProbe probe;
 
 	public WebUiClient() {
 		var bus = NeoForge.EVENT_BUS;
 		bus.addListener((ClientStoppedEvent event) -> {
-			bundle.close();
 			if (probe != null) probe.stopped();
 		});
 		bus.addListener((ClientTickEvent.Post event) -> {
