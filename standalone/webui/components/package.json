@@ -1,0 +1,28 @@
+{
+  "name": "flywheel-ui-components",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "export": "pnpm run build && node export.mjs",
+    "build": "vue-tsc --noEmit && vite build",
+    "check": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@floating-ui/core": "1.8.1",
+    "@floating-ui/dom": "1.8.1",
+    "@floating-ui/utils": "0.2.13",
+    "@headlessui/vue": "1.7.23",
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@vitejs/plugin-vue": "6.1.2",
+    "@vue/compiler-sfc": "3.5.48",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "vue-tsc": "3.4.5"
+  }
+}

@@ -6,48 +6,57 @@ import org.lwjgl.opengl.GL43C;
 
 import dev.flywheelui.web.WebPage;
 
-/** A minimal host. Design pixels stay fixed as the window moves between different DPI monitors. */
+/** A fixed design or responsive document, with host-driven timers and no idle polling. */
 public final class DesktopDemo {
 	private final WebPage page;
 	private final long window;
+	private final boolean responsive;
 	private final int[] windowW = new int[1], windowH = new int[1];
 	private final int[] fbW = new int[1], fbH = new int[1];
 	private final double[] mouseX = new double[1], mouseY = new double[1];
 	private int width, height, left, bottom;
 	private float scale;
-	private boolean repaint = true;
+	private boolean repaint = true, minimized, painted;
 
-	private DesktopDemo(WebPage page, long window) {
+	private DesktopDemo(WebPage page, long window, boolean responsive) {
+		this.responsive = responsive;
 		this.page = page;
 		this.window = window;
 	}
 
 	public static void main(String[] args) throws Exception {
-		if (args.length > 1) throw new IllegalArgumentException("Expected an optional self-contained HTML file");
+		boolean responsive = args.length == 2 && args[0].equals("--responsive");
+		if (!responsive && (args.length > 1 || args.length == 1 && args[0].equals("--responsive")))
+			throw new IllegalArgumentException("Expected [--responsive] <page.html>, --smoke or no arguments");
 		boolean test = args.length == 1 && args[0].equals("--smoke");
 		if (!test) System.out.println("Loading Vue and WebAssembly…");
 		try (var window = new ProbeWindow(false);
-				var page = args.length == 0 || test ? WebPage.demo() : new WebPage(Files.readString(Path.of(args[0])))) {
+				var page = args.length == 0 || test ? WebPage.demo() : new WebPage(Files.readString(Path.of(args[args.length - 1])))) {
 			if (test) {
 				smoke(window.handle, page);
 				System.out.println("PASS desktop distribution");
 				return;
 			}
-			var demo = new DesktopDemo(page, window.handle);
+			var demo = new DesktopDemo(page, window.handle, responsive);
+			if (responsive) GLFW.glfwSetWindowTitle(window.handle, "Flywheel UI   /   " + page.evaluate("document.title"));
 			demo.bind();
 			GLFW.glfwSwapInterval(1);
 			demo.paint();
 			GLFW.glfwShowWindow(window.handle);
 			while (!GLFW.glfwWindowShouldClose(window.handle)) {
 				demo.paint();
-				if (page.dirty() && demo.scale > 0) GLFW.glfwPollEvents();
+				double delay = demo.delay();
+				if (delay <= 0) GLFW.glfwPollEvents();
+				else if (Double.isFinite(delay)) GLFW.glfwWaitEventsTimeout(delay);
 				else GLFW.glfwWaitEvents();
 			}
+		} finally {
+			WebPage.shutdown();
 		}
 	}
 
 	static void smoke(long window, WebPage page) {
-		var demo = new DesktopDemo(page, window);
+		var demo = new DesktopDemo(page, window, false);
 		demo.paint();
 		if (demo.paint()) throw new AssertionError("Static desktop repainted");
 		// Window coordinates and framebuffer pixels can have different scales.
@@ -56,13 +65,49 @@ public final class DesktopDemo {
 		demo.pointer(x, y, GLFW.GLFW_PRESS);
 		demo.pointer(x, y, GLFW.GLFW_RELEASE);
 		if (!"count:1".equals(page.pollAction()) || !demo.paint()) throw new AssertionError("Desktop input");
+		if (!Double.isInfinite(demo.delay())) throw new AssertionError("Idle desktop must sleep");
+		page.evaluate("requestAnimationFrame(() => { document.body.style.backgroundColor = 'black' })");
+		if (demo.delay() > 0 || !demo.paint() || !Double.isInfinite(demo.delay()))
+			throw new AssertionError("Wake on frame and return to idle");
+		var flexible = new DesktopDemo(page, window, true);
+		flexible.bind();
+		GLFW.glfwSetWindowSize(window, 640, 480);
+		GLFW.glfwPollEvents();
+		if (!flexible.paint() || !"640x480".equals(page.evaluate("innerWidth + 'x' + innerHeight")))
+			throw new AssertionError("Responsive viewport");
+		flexible.iconify(true);
+		if (flexible.paint() || !Double.isInfinite(flexible.delay()) || !"hidden".equals(page.evaluate("document.visibilityState")))
+			throw new AssertionError("Minimized desktop");
+		flexible.iconify(false);
+		if (!flexible.paint() || !"visible".equals(page.evaluate("document.visibilityState")))
+			throw new AssertionError("Restored desktop");
+	}
+
+	private double delay() {
+		if (minimized || scale <= 0) return Double.POSITIVE_INFINITY;
+		if (page.dirty()) return 0;
+		double remaining = page.waitSeconds();
+		// A visible swap is paced by vsync. rAF callbacks without drawing should
+		// still yield to the OS rather than polling at unbounded speed.
+		return remaining <= 0 && !painted ? 1. / 60 : remaining;
+	}
+
+	private void iconify(boolean hidden) {
+		if (hidden == minimized) return;
+		minimized = hidden;
+		if (hidden) page.pause();
+		else {
+			page.resume();
+			repaint = true;
+		}
 	}
 
 	private void bind() {
+		GLFW.glfwSetWindowIconifyCallback(window, (w, hidden) -> iconify(hidden));
 		GLFW.glfwSetWindowRefreshCallback(window, w -> repaint = true);
 		GLFW.glfwSetFramebufferSizeCallback(window, (w, width, height) -> repaint = true);
 		GLFW.glfwSetWindowFocusCallback(window, (w, focused) -> {
-			if (!focused) page.mouse(-1, -1, false);
+			if (!focused) page.cancelPointer();
 		});
 		GLFW.glfwSetCursorEnterCallback(window, (w, inside) -> {
 			if (!inside) page.move(-1, -1);
@@ -73,43 +118,67 @@ public final class DesktopDemo {
 			GLFW.glfwGetCursorPos(w, mouseX, mouseY);
 			pointer(mouseX[0], mouseY[0], action);
 		});
+		GLFW.glfwSetScrollCallback(window, (w, dx, dy) -> {
+			if (scale <= 0 || windowW[0] <= 0 || windowH[0] <= 0) return;
+			GLFW.glfwGetCursorPos(w, mouseX, mouseY);
+			page.wheel(cssX(mouseX[0]), cssY(mouseY[0]), (float) -dx * 3, (float) -dy * 3, 1);
+		});
 		GLFW.glfwSetCharCallback(window, (w, codepoint) -> page.input(Character.toString(codepoint)));
 		GLFW.glfwSetKeyCallback(window, (w, key, scan, action, mods) -> {
 			if (action == GLFW.GLFW_RELEASE) return;
-			switch (key) {
-				case GLFW.GLFW_KEY_ESCAPE -> GLFW.glfwSetWindowShouldClose(w, true);
-				case GLFW.GLFW_KEY_TAB -> page.key("Tab");
-				case GLFW.GLFW_KEY_SPACE -> page.key(" ");
-				case GLFW.GLFW_KEY_ENTER -> page.key("Enter");
-				case GLFW.GLFW_KEY_BACKSPACE -> page.key("Backspace");
-			}
+			boolean shift = (mods & GLFW.GLFW_MOD_SHIFT) != 0, ctrl = (mods & GLFW.GLFW_MOD_CONTROL) != 0;
+			String code = switch (key) {
+				case GLFW.GLFW_KEY_ESCAPE -> "Escape";
+				case GLFW.GLFW_KEY_TAB -> "Tab";
+				case GLFW.GLFW_KEY_SPACE -> " ";
+				case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER -> "Enter";
+				case GLFW.GLFW_KEY_BACKSPACE -> "Backspace";
+				case GLFW.GLFW_KEY_DELETE -> "Delete";
+				case GLFW.GLFW_KEY_LEFT -> "ArrowLeft";
+				case GLFW.GLFW_KEY_RIGHT -> "ArrowRight";
+				case GLFW.GLFW_KEY_UP -> "ArrowUp";
+				case GLFW.GLFW_KEY_DOWN -> "ArrowDown";
+				case GLFW.GLFW_KEY_HOME -> "Home";
+				case GLFW.GLFW_KEY_END -> "End";
+				default -> GLFW.glfwGetKeyName(key, scan);
+			};
+			if (code != null && !page.handleKey(code, shift, ctrl) && key == GLFW.GLFW_KEY_ESCAPE)
+				GLFW.glfwSetWindowShouldClose(w, true);
 		});
 	}
 
+	private float cssX(double x) { return (float) ((x * fbW[0] / windowW[0] - left) / scale); }
+	private float cssY(double y) { return (float) ((y * fbH[0] / windowH[0] - (fbH[0] - bottom - height)) / scale); }
+
 	private void pointer(double x, double y, int action) {
 		if (windowW[0] <= 0 || windowH[0] <= 0 || scale <= 0) return;
-		float px = (float) ((x * fbW[0] / windowW[0] - left) / scale);
-		float py = (float) ((y * fbH[0] / windowH[0] - (fbH[0] - bottom - height)) / scale);
+		float px = cssX(x), py = cssY(y);
 		if (action == -1) page.move(px, py);
 		else page.mouse(px, py, action == GLFW.GLFW_PRESS);
 	}
 
 	private boolean paint() {
+		painted = false;
+		if (minimized) return false;
+		page.tick();
 		String action;
 		while ((action = page.pollAction()) != null) System.out.println(action);
 		if (!repaint && !page.dirty()) return false;
 		GLFW.glfwGetWindowSize(window, windowW, windowH);
 		GLFW.glfwGetFramebufferSize(window, fbW, fbH);
-		scale = Math.min(fbW[0] / 960f, fbH[0] / 540f);
+		int logicalWidth = responsive ? windowW[0] : 960, logicalHeight = responsive ? windowH[0] : 540;
+		scale = logicalWidth <= 0 || logicalHeight <= 0 ? 0 :
+				Math.min((float) fbW[0] / logicalWidth, (float) fbH[0] / logicalHeight);
 		if (scale <= 0) return false;
-		width = Math.round(960 * scale);
-		height = Math.round(540 * scale);
+		width = Math.round(logicalWidth * scale);
+		height = Math.round(logicalHeight * scale);
 		left = (fbW[0] - width) / 2;
 		bottom = (fbH[0] - height) / 2;
 		GL43C.glViewport(left, bottom, width, height);
 		GL43C.glClearColor(.83f, .87f, .87f, 1);
 		GL43C.glClear(GL43C.GL_COLOR_BUFFER_BIT);
-		page.draw(960, 540, scale);
+		page.draw(logicalWidth, logicalHeight, scale);
+		painted = true;
 		GLFW.glfwSwapBuffers(window);
 		repaint = false;
 		return true;
