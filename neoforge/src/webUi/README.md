@@ -74,7 +74,11 @@ foreach ($count in 0, 32, 256) {
 node .\standalone\webui\bench\game.mjs $series
 ```
 
-## 本机复测
+## 最终复测
+
+游戏端和桌面使用同一份运行时，SHA-256 前缀为 `544F89BFE07BEC7B`。组件页面前缀为 `29EA5C624070C0DF`。三组预热配置各自运行原生与 Sodium + Iris 两个客户端，轮换顺序。最新的首次变化帧、稳定帧、重新开页、交互分位数与启动代价见[最终对照](../../../standalone/webui/bench/FINAL.md)。本节之后的旧数据单独保留以便复算。
+
+## 首轮对照 · 219ca31
 
 Windows x64、GeForce RTX 3060 Laptop、驱动 621.47、OpenGL 3.3，Minecraft 26.1.2 与 NeoForge 26.1.2.53-beta。兼容路径使用 Sodium 0.9.1 和 Iris 1.11.2 快照，未开启光影包。四组使用相同的运行时 JAR，SHA-256 前缀为 `26B47642FCB7BDB7`。更多采样说明见[延迟复测](../../../standalone/webui/bench/README.md)。
 

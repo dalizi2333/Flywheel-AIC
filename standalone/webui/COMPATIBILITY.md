@@ -7,7 +7,7 @@
 | 页面 | 覆盖场景 | 证据和运行入口 |
 | --- | --- | --- |
 | Shape Studio | 原始 Vue 模板、形状与颜色、Tab 和 Enter、按下与取消、文字、图集、离屏纹理和窗口缩放 | [桌面与离屏回归](src/probe/java/PageProbe.java) · [游戏双客户端](../../neoforge/src/webUi/README.md) |
-| Motion Lab | Vue 3.5.48 单文件组件、TypeScript、Vite、Tailwind CSS、Headless UI 开关、Floating UI 菜单、媒体查询、尺寸观察、过渡和帧回调 | [源码与离线 HTML](components/README.md) · [坐标和像素断言](src/probe/java/ComponentProbe.java) |
+| Motion Lab | Vue 3.5.48 单文件组件、TypeScript、Vite、Tailwind CSS、Headless UI 开关、Floating UI 菜单、方向键和 Tab 导航、连续点击、媒体查询、尺寸观察、过渡和帧回调 | [源码与离线 HTML](components/README.md) · [坐标和像素断言](src/probe/java/ComponentProbe.java) |
 | React 与 Svelte 计数器 | React DOM 19.3.1 和 Svelte 5.63.1 的挂载、事件委托、跨尺寸测量、外部状态、卸载与重挂 | [可选探针](frameworks/README.md)。这两个框架只进入各自的测试文件 |
 | V9 剧情 | Stage 页面接口、存档、选择、滤镜、灯光和回退，使用相同 WebPage 与 GL 绘制 | [Stage 运行和复测](../stage/README.md) |
 
@@ -21,7 +21,7 @@
 | 变量和动态值 | 已验证 | 大小写敏感的自定义属性、嵌套回退与循环、媒体查询、常用视口单位、`calc/min/max/clamp`。混合百分比按包含块求值，Taffy 迭代至多四遍 |
 | 颜色与盒子 | 部分 | sRGB、HSL、HWB、OKLab、OKLCH、部分 `color-mix()`，最终裁剪为 8 位 sRGB。支持实色、统一圆角、超椭圆与实线边框。未覆盖任意渐变、阴影及宽色域输出 |
 | 布局 | 部分 | 逻辑像素、块、Flexbox、绝对与固定定位，Java2D 测量文字。横排为主。没有完整行内格式化、浮动、Grid、印刷布局或伪元素生成内容 |
-| 浮层和裁剪 | 部分 | 显式整数 `z-index`、常用定位与变换形成的层级、绘制逆序命中、`pointer-events`。没有显式层级的页面沿用 DOM 顺序。后代按矩形边界裁剪，祖先旋转时采用外接矩形。未实现完整浏览器堆叠、顶层弹窗和独立透明度合成 |
+| 浮层和裁剪 | 部分 | 显式整数 `z-index`、常用定位与变换形成的层级、绘制逆序命中、`pointer-events`。`inert` 子树排除指针命中和常规焦点遍历，未实现完整的无障碍树。没有显式层级的页面沿用 DOM 顺序。后代按矩形边界裁剪，祖先旋转时采用外接矩形。未实现完整浏览器堆叠、顶层弹窗和独立透明度合成 |
 | 几何与查询 | 已验证 | 从同一批 Taffy 几何与绘制矩阵提供 `getBoundingClientRect`、`client*`、`offset*`、`scroll*`、`getComputedStyle`、`elementFromPoint` 与 `elementsFromPoint`。计算样式仅涵盖实现的属性 |
 | 观察器 | 部分 | MutationObserver、ResizeObserver、IntersectionObserver、matchMedia 和滚动事件。以宿主视口与绘制边界为准，交集不做像素遮挡分析 |
 | 事件与滚动 | 部分 | 捕获、冒泡、取消、键盘焦点、滚轮嵌套滚动、单鼠标指针捕获与失焦取消。未覆盖多点触控、浏览器手势、惯性滚动和原生滚动条外观 |
@@ -39,7 +39,7 @@
 | [CssProbe](src/probe/java/CssProbe.java) | 74 项 | 29 份视觉文档，54 个目标矩形。核对几何和完全被覆盖的内侧像素，RGB 每通道允许 1 级误差 |
 | [ApiProbe](src/probe/java/ApiProbe.java) | 119 项 | 27 份脚本测试文件，148 项用例，含 75 项 CSS 选择器、层与变量检查 |
 | [TimelineProbe](src/probe/java/TimelineProbe.java) | 97 项 | 70 份脚本测试文件，361 项用例，覆盖计时器、微任务、rAF、消息、取消和动画 |
-| [RuntimeProbe](src/probe/java/RuntimeProbe.java) | 101 项 | 检查增量与强制重建的整帧像素一致性、浮层和变换命中、空闲、实例隔离、失败释放与退役 |
+| [RuntimeProbe](src/probe/java/RuntimeProbe.java) | 114 项 | 检查增量与强制重建的整帧像素一致性、浮层和变换命中、连续输入、`inert` 子树、空闲、实例隔离、失败释放与退役 |
 
 上游文件来自 [Web Platform Tests 固定提交 7044bdb](https://github.com/web-platform-tests/wpt/tree/7044bdbb5896c941344bb8807916d4037c2c562e)。脚本部分使用项目的精简执行器，保留上游测试断言。合计 509 项脚本用例，另有 29 份视觉文档。统计不包含完整浏览器测试器或整页参考图比较，不能换算成网站兼容率。探索时另外试过依赖 iframe、Worker 或 BroadcastChannel 的文件，这些能力尚未接入。
 
@@ -47,11 +47,11 @@
 
 | 宿主 | 本轮验证结果 |
 | --- | --- |
-| 独立桌面 | 3.3 和 4.3 core 各产生 15 张基础页面与 14 张组件截图，跨版本逐字节一致。960 × 540、740 × 510、540 × 540 三种逻辑窗口检查浮层定位，另在独立的 640 × 480 窗口检查尺寸变化、休眠、最小化与恢复 |
-| Stage | Flywheel 通过故事、读档、回退、窗口映射、编辑、滚轮与焦点检查。默认 CEF 通过窗口与指针检查。Motion Lab 用 Stage 适配脚本映射消息，选择 400 ms 后播放并停止重绘。固定剧情图与旧版逐字节一致。81 项测试中 80 项通过，Windows 缺少符号链接权限跳过 1 项 |
-| NeoForge | 原生与 Sodium + Iris 两端都通过了 Shape Studio 和 Motion Lab。各自 49 次绘制、10 个滑块位置、35 个曲线标记位置。标记相对预期轨迹的最大纵向偏差分别为 0.119 和 0.130 逻辑像素。初始、菜单、开关、终点四组静态视口各 705,600 像素相同。播放时截图时刻不同，差异 288 像素。未启用指定光影包 |
+| 独立桌面 | 3.3 和 4.3 core 各产生 15 张基础页面与 14 张组件截图，跨版本逐字节一致。960 × 540、740 × 510、540 × 540 三种逻辑窗口检查浮层定位，另在独立的 640 × 480 窗口检查尺寸变化、休眠、最小化与恢复。时长菜单连续三次点击之间不插入渲染或几何读取，另测方向键、Home、End、Tab、Shift+Tab、Esc 与 Enter |
+| Stage | Flywheel 通过故事、读档、回退、窗口映射、编辑、滚轮与焦点检查。默认 CEF 通过窗口与指针检查。Motion Lab 用 Stage 适配脚本映射消息，选择 400 ms 后播放，实测重绘 14 次，结束后 120 ms 无新重绘和消息。固定剧情图与旧版逐字节一致。81 项测试中 80 项通过，Windows 缺少符号链接权限跳过 1 项 |
+| NeoForge | 原生与 Sodium + Iris 两端都通过了 Shape Studio 和 Motion Lab。原生与兼容端分别记录 50 和 46 次绘制，均有 11 个滑块位置，曲线标记位置分别有 35 和 31 个。相对预期轨迹的最大纵向偏差为 0.157 和 0.134 逻辑像素。初始、菜单、开关、终点四组静态视口各 705,600 像素相同。播放时截图时刻不同，差异 631 像素。未启用指定光影包 |
 
-两端游戏都正常关闭页面并释放类加载器。桌面与游戏复用同一个运行时 JAR。Stage 由相同的页面源码构建。测试使用已提交 Unicode 字符与直接注入的组合事件，没有接入操作系统输入法候选窗。兼容性结论只适用于上述组件与宿主配置。
+两端游戏都正常关闭页面并释放类加载器。桌面与游戏复用同一个运行时 JAR。Stage 由相同的页面源码构建。Motion Lab 的 HTML 输入指纹以 `29EA5C62` 开头，Stage 另在装载时注入测试消息适配。首击与稳定帧数据见[最终复测](bench/FINAL.md)。测试使用已提交 Unicode 字符与直接注入的组合事件，没有接入操作系统输入法候选窗。兼容性结论只适用于上述组件与宿主配置。
 
 ## 复测
 

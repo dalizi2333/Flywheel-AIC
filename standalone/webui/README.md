@@ -18,7 +18,9 @@ Flywheel UI 从内联 HTML、CSS、JavaScript 和 Vue 3 页面生成有序的绘
 
 [Motion Lab](components/README.md) 使用 Vite、Vue 单文件组件、TypeScript、Tailwind CSS、Headless UI Switch 和 Floating UI。直接运行 `MotionLab.cmd`，或用 `Flywheel-UI.cmd --responsive 文件路径` 将逻辑视口绑定到窗口。切换播放、开关和弹出菜单时可以拖动窗口观察重排。缩到任务栏会暂停页面时钟。
 
-桌面启动器可以在第一个参数传入 `--preheat=256`，也可使用 `Flywheel-UI.cmd --preheat=256 --responsive MotionLab.html`。范围为 0–512，默认 0。独立工作线程只对内置 Shape Studio 执行预热。主线程读取自定义 HTML，等预热完成后才创建业务页面。控制台单独输出这段等待时间。该选项增加初次等待和分配量，实测见[启动成本](bench/RESULTS.md)。
+桌面启动器可以在第一个参数传入 `--preheat=256`，也可使用 `Flywheel-UI.cmd --preheat=256 --responsive MotionLab.html`。范围为 0–512，默认 0。独立工作线程只对内置 Shape Studio 执行预热。主线程读取自定义 HTML，等预热完成后才创建业务页面。控制台单独输出这段等待时间。该选项增加初次等待和分配量，实测见[启动成本](bench/FINAL.md)。
+
+在 GraalVM Community 25 上可选 `Flywheel-UI-Quick.cmd` 或 `Flywheel-UI-Quick.cmd --responsive MotionLab.html`。这个入口只为当前桌面进程设置 960 MiB Java 堆上限和编译参数，不修改全局变量、Stage 或游戏设置。快速入口默认也不预热。持续运行的页面请同时参考长序列的 p95 和 p99。
 
 ## 编写页面
 
@@ -83,4 +85,4 @@ Vue.createApp({
 - `pageProbe` 和 `pageProbe33` 经过完整 Vue、CSS、Wasm 和着色器路径，覆盖桌面与 2 倍离屏 FBO、文字及 SVG、图集写满后的分批绘制、键鼠、中文输入、已有样式修改和 Stage 选项。异步测试还会暂停工作队列，检查旧帧复用、连续点击和键盘输入的顺序、缩放、关闭和异常回传。截图在 `build/reports/pages` 和 `build/reports/pages33`。
 - `layoutProbe` 测量内存批传和 Rust 布局。`interactionBench` 在同一进程打开两次示例，分别统计初始化、首绘和 Vue 点击到 CPU 提交的耗时，不包括 GPU 完成和显示器呈现。
 - `runtimeProbe` 与 `runtimeProbe33` 逐像素比较增量更新和整页重建，检查点击、层级、失焦、独立页面、预热与关闭。`componentProbe` 与 `componentProbe33` 运行已打包的 Motion Lab。三套 CSS、Web API、时钟探针可分别加载固定版本的 WPT 子集。
-- [本机数据](bench/RESULTS.md)列出实测差距和启动成本。[性能复测](bench/README.md) 说明如何记录新 JVM、重开、预热、连续动画及异步快照，区分 CPU 提交、游戏帧合成和稳定帧。
+- [最终复测](bench/FINAL.md)列出启动成本与实测差距，[首轮结果](bench/RESULTS.md)保留基线对照。[性能复测](bench/README.md) 说明如何记录新 JVM、重开、预热、连续动画及异步快照，区分 CPU 提交、游戏帧合成和稳定帧。

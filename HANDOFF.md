@@ -6,11 +6,31 @@
 
 这是独立 WebUI 后端的开发与验收分支。生产模组保持原有依赖边界。运行时可以嵌入桌面、Stage 和 NeoForge 开发客户端。在 `e31ae16` 基础上增加了按节点失效、异步输入唤醒、可选预热、CSS 层叠与动态值、布局查询、观察器、输入、二维动画与宿主时钟。
 
-- [兼容性报告](standalone/webui/COMPATIBILITY.md) 按实际页面说明哪些能力已验证、部分支持或未实现。CSS、Web API 和动画分别有 74、119、97 项本地断言，运行时另有 101 项。选取的上游测试包含 509 项脚本用例及 29 份视觉文档的 54 个目标区域。
+- [兼容性报告](standalone/webui/COMPATIBILITY.md) 按实际页面说明哪些能力已验证、部分支持或未实现。CSS、Web API 和动画分别有 74、119、97 项本地断言，运行时另有 114 项。选取的上游测试包含 509 项脚本用例及 29 份视觉文档的 54 个目标区域。
 - [Motion Lab](standalone/webui/components/README.md) 使用 Vue SFC、TypeScript、Vite、Tailwind、Headless UI 和 Floating UI。同一份 HTML 用于三个宿主。另有 [React 与 Svelte 独立测试](standalone/webui/frameworks/README.md)。
-- [延迟结果](standalone/webui/bench/RESULTS.md) 和 [复测说明](standalone/webui/bench/README.md) 分开列出输入、Vue 与微任务、样式、布局、文字与图标、快照、CPU 提交和游戏合成。自动测量不包含显示器扫描时间。
+- [最终测量](standalone/webui/bench/FINAL.md)、[首轮对照](standalone/webui/bench/RESULTS.md) 和 [复测说明](standalone/webui/bench/README.md) 分开列出输入、Vue 与微任务、样式、布局、文字与图标、快照、CPU 提交和游戏合成。自动测量不包含显示器扫描时间。
 
-### 本轮实测
+### 最终复测
+
+桌面和游戏运行时的 SHA-256 以 `544F89BFE07BEC7B` 开头，Motion Lab 页面以 `29EA5C624070C0DF` 开头。Stage 从相同 JS 构建。三宿主都通过了现有组件场景。菜单预先测量，关闭时排除指针与键盘命中。连续点击之间无需插入一帧，也能正确处理按下后几何变化的情况。
+
+| 场景 | 最终结果 |
+| --- | --- |
+| 桌面 CPU | 五种配置各五个新 JVM。普通入口就绪 5.55 秒，首击 134.14 ms，重开首击 40.56 ms。快速入口就绪 3.59 秒，首击 51.74 ms，重开第一击 17.91 ms。两种未预热入口的首开热态点击 p50 为 9.86 和 7.15 ms，悬停 p50 为 0.70 和 0.52 ms |
+| 可选预热 | 快速入口加 256 次预热，总就绪 5.80 秒，首击 17.73 ms，重开第一击 14.89 ms，热态点击 p50 为 5.98 和 5.04 ms。首开五轮中的三轮仍超过 6 ms。预热线程累计分配 402.7 MiB，不代表常驻占用 |
+| 组件 | 16 个进程在同一版运行时对照新旧 Vue 单文件组件。普通入口第一次展开时长菜单从 847.04 降至 87.79 ms，快速入口从 338.34 降至 50.98 ms。提前定位增加开页成本。两种入口的开页加第一击合计分别增加约 153 和 393 ms |
+| 桌面 GL | 快速入口未预热，第一批热态点击 n = 360，p50 / p95 / p99 为 7.51 / 14.07 / 17.62 ms。真实组件连续动画为 4.76 / 7.06 / 8.44 ms。另有长序列、独立组件开页及异步快照测试。只计到 CPU 提交 |
+| 游戏 | 原生与 Sodium + Iris 三轮，默认首击首次合成中位数为 42.86 和 44.17 ms，稳定帧为 143.24 和 145.65 ms。重开首击为 69.57 和 54.25 ms，默认仍超出 50 ms。预热 256 次后，两端首击首次合成为 27.79 和 28.30 ms，重开为 35.47 和 38.25 ms |
+| Stage | 30 Hz 同页重绘 n = 152，CPU 重绘 p50 / p95 / p99 为 1.92 / 4.86 / 7.02 ms，每次上传 468 B。静止 6,144 帧无页面重绘和上传。V9 固定剧情截图与基线一致。80 项通过，1 项因 Windows 符号链接权限跳过 |
+
+- 34 个离线任务全部重新执行，本地四组共 404 项检查。GL 3.3 与 4.3 的 15 对基础页面、14 对组件图逐字节一致。基础页面相对 `e31ae16` 的 30 张图中 26 张相同，另 4 张各新增 21 个光标像素。
+- 桌面与 Stage 分发包在带空格的路径分别校验 30 和 44 个文件。普通 JDK 25 的桌面自检、GraalVM 快速入口的无预热与预热自检通过。React 与 Svelte 的 CPU 和 GL 计数器探针通过。
+- 最终数据覆盖 61 个桌面计时进程、18 个 Shape Studio 游戏客户端和两个 Motion Lab 游戏客户端。游戏使用原生与 Sodium + Iris 两种环境，未指定光影包。首击计时从发送输入前开始。桌面开页和预热列在各自的启动字段中，游戏另报首次变化与动作稳定时的客户端 Post。
+- 源码内[每轮数据](standalone/webui/bench/results/)的最新文件以 `final-` 开头。独立交付在工作树 `out` 下。解压 `Flywheel-UI-final-evidence.zip` 后执行 `node bench/verify-evidence.mjs .` 即可核对清单与原始记录，复算摘要和阶段表。早期证据按版本单独保留。
+
+### 首轮实测 · 219ca31
+
+本节数据、文件数和页面指纹属于首轮归档。此后更新了连续输入逻辑、菜单和桌面启动器。
 
 | 路径 | 结果 |
 | --- | --- |
@@ -34,6 +54,8 @@ Set-Location standalone/webui
 .\gradlew.bat desktopDemo --args="--responsive src/desktop/MotionLab.html"
 .\gradlew.bat --offline --max-workers=2 build webUiCheck runtimeBundle desktopZip
 .\build\desktop\MotionLab.cmd
+# GraalVM Community 25 的可选快速入口
+.\build\desktop\Flywheel-UI-Quick.cmd --responsive .\build\desktop\MotionLab.html
 # 内置 Shape Studio，可选预热后开窗
 .\build\desktop\Flywheel-UI.cmd --preheat=256
 # 需要本地 WPT 缓存，首次准备方式见兼容性报告

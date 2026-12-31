@@ -1,4 +1,6 @@
-# Flywheel UI 交互延迟实测
+# Flywheel UI 首轮延迟对照 · 219ca31
+
+下文保留 `219ca31` 的初次测量和对应基线。“当前”均指这个检查点。后续修复了连续输入间的命中刷新，更新了组件菜单，并提供独立的桌面快速入口。新运行时、新旧菜单和两个游戏端的对照见[最终复测](FINAL.md)。
 
 2026-12-31，Windows x64，Ryzen 7 5800H，16 GiB RAM，GeForce RTX 3060 Laptop，驱动 621.47，GraalVM Community 25。方法和复现命令见[采样说明](README.md)。同一版本的 WebUI 运行时 JAR 的 SHA-256 为 `26B47642FCB7BDB752E432D91533F24A85D25B1ECC952AE28522618366BA3078`。
 
