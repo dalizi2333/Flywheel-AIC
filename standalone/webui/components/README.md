@@ -29,6 +29,7 @@ Set-Location ..
 ~~~powershell
 pnpm install --offline --frozen-lockfile --ignore-scripts
 pnpm run export
+pnpm run verify
 git diff -- ../src/desktop/MotionLab.html ../src/desktop/MotionLab-NOTICES.txt
 ~~~
 

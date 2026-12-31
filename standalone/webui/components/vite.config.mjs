@@ -21,6 +21,12 @@ export default defineConfig({
 <style>${style}</style></head><body><div id="app"></div>
 <script>${script}</script></body></html>\n` })
             const notices = ['@headlessui/vue', '@floating-ui/dom', '@floating-ui/core', '@floating-ui/utils', 'tailwindcss']
+            for (const [id, info] of Object.entries(chunks[0].modules)) {
+                if (!info.renderedLength || !id.includes('/node_modules/')) continue
+                const path = id.split('/node_modules/').at(-1)
+                if (!notices.some(pkg => path.startsWith(pkg + '/')))
+                    throw new Error('Review license for bundled dependency ' + path)
+            }
             const entries = notices.map(pkg => pkg + '\n\n' +
                 readFileSync(new URL(pkg === '@headlessui/vue' ? './LICENSE-headlessui.txt' :
                     './node_modules/' + pkg + '/LICENSE', import.meta.url), 'utf8'))

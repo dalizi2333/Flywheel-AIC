@@ -6,6 +6,7 @@
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "export": "pnpm run build && node export.mjs",
+    "verify": "pnpm run build && node export.mjs --check",
     "build": "vue-tsc --noEmit && vite build",
     "check": "vue-tsc --noEmit"
   },
