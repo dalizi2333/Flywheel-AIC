@@ -24,6 +24,9 @@ function Test-Entries([IO.Compression.ZipArchive]$Zip, [string]$Path, [int]$Dept
     if ($Depth -gt 12) { throw "Unexpected nesting at $Path" }
     foreach ($entry in $Zip.Entries) {
         $name = $entry.FullName
+        if ($name -match '(^|/)(org/graalvm/polyglot/Engine|com/oracle/truffle/api/Truffle|dev/flywheelui/web/(AsyncPage|WebPage))\.class$') {
+            throw "Optional GUI runtime bundled under mods at $Path!$name"
+        }
         if ($name -match '\.jar$') {
             if ($entry.Name -match '^flywheel([.-]|_aic)') { throw "Embedded Flywheel at $Path!$name" }
             $stream = $entry.Open()
@@ -46,6 +49,13 @@ function Test-Entries([IO.Compression.ZipArchive]$Zip, [string]$Path, [int]$Dept
     }
 }
 
+$panels = @{
+    dokimobs_aic = 'dokimobs/ui/catalog.html'
+    slashblade_aic = 'slashblade/ui/inspect.html'
+    tacz_aic = 'tacz_aic/ui/finishes.html'
+    touhou_little_maid_aic = 'touhou_little_maid_aic/ui/wardrobe.html'
+    ysm_aic = 'ysm_aic/ui/wardrobe.html'
+}
 $seenIds = @{}
 foreach ($file in @($Backend) + $Downstream) {
     $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $file).Path)
@@ -57,10 +67,18 @@ foreach ($file in @($Backend) + $Downstream) {
         foreach ($id in $ids) {
             if ($seenIds.ContainsKey($id)) { throw "Duplicate ID $id" }
             $seenIds[$id] = $file
+            if ($panels.ContainsKey($id)) {
+                $page = $zip.GetEntry($panels[$id])
+                if (!$page -or $page.Length -eq 0) { throw "Missing GUI for $id in $file" }
+                $html = Read-JarText $page
+                if ($html -notmatch 'aicRender' -or $html -notmatch 'aicSend') { throw "Missing GUI bindings for $id in $file" }
+            }
         }
         if ($isBackend) {
             if (($ids -join ',') -ne 'flywheel,flywheel_aic' -or
-                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.5"' -or
+                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.6"' -or
+                    !$zip.GetEntry('dev/engine_room/flywheel/api/gui/BundledPage.class') -or
+                    !$zip.GetEntry('dev/engine_room/flywheel/api/gui/BundledPanel.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/backend/actor/ActorRenderer.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/api/skin/AppearanceMenu.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/impl/SkinTransport.class')) {
@@ -82,9 +100,8 @@ foreach ($file in @($Backend) + $Downstream) {
                     ($ids -contains 'ysm_aic' -and $ids.Count -ne 1)) { throw "Incorrect host IDs in $file" }
             $side = if ($ids -contains 'vanillin') { 'CLIENT' } else { 'BOTH' }
             $range = if ($ids -contains 'vanillin') { '[1.0.7,1.1)' }
-                elseif ($ids -contains 'tacz_aic') { '[1.0.7.4,1.1)' }
-                elseif ($ids -contains 'slashblade_aic' -or $ids -contains 'touhou_little_maid_aic' -or
-                        $ids -contains 'dokimobs_aic' -or $ids -contains 'ysm_aic') { '[1.0.7.5,1.1)' }
+                elseif ($ids -contains 'tacz_aic' -or $ids -contains 'slashblade_aic' -or $ids -contains 'touhou_little_maid_aic' -or
+                        $ids -contains 'dokimobs_aic' -or $ids -contains 'ysm_aic') { '[1.0.7.6,1.1)' }
                 else { '[1.0.7.1,1.1)' }
             $required = @($toml -split '(?m)^\s*\[\[' | Where-Object {
                 $_ -match '^dependencies\."?([^"\]]+)"?\]\]' -and $Matches[1] -in $ids -and

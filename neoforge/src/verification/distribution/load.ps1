@@ -22,14 +22,14 @@ if ($PreviousBackendJar) {
     try {
         $reader = [IO.StreamReader]::new($old.GetEntry('META-INF/neoforge.mods.toml').Open())
         try { $oldToml = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        if ($oldToml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"(1\.0\.7\.[34])"') {
-            throw 'Expected a previously packaged Flywheel-AIC 1.0.7.3 or 1.0.7.4 backend'
+        if ($oldToml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"(1\.0\.7\.[345])"') {
+            throw 'Expected a previously packaged Flywheel-AIC 1.0.7.3, 1.0.7.4 or 1.0.7.5 backend'
         }
         $previous = $Matches[1]
     } finally { $old.Dispose() }
     if (!$PSBoundParameters.ContainsKey('Cases')) { $Cases += 'previous_aic' }
 } elseif ('previous_aic' -in $Cases) {
-    throw 'The previous_aic case requires a 1.0.7.3 or 1.0.7.4 backend via -PreviousBackendJar'
+    throw 'The previous_aic case requires a 1.0.7.3, 1.0.7.4 or 1.0.7.5 backend via -PreviousBackendJar'
 }
 $GradleArgs += ':flywheel-neoforge:jar'
 . "$PSScriptRoot/../s2c/prepare.ps1"
@@ -141,10 +141,10 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
             } else {
                 if ($accepted) { throw "Incorrectly loaded $Role-$Case" }
                 $failed = if ($Case -eq 'previous_aic') {
-                    $newHosts = @($requiredIds | Where-Object { $_ -in 'ysm_aic','slashblade_aic','touhou_little_maid_aic','dokimobs' })
-                    $body -match 'flywheel_aic' -and $body -match [regex]::Escape($previous) -and $body -match '1\.0\.7\.5' -and
+                    $newHosts = @($requiredIds | Where-Object { $_ -in 'ysm_aic','tacz','slashblade_aic','touhou_little_maid_aic','dokimobs' })
+                    $body -match 'flywheel_aic' -and $body -match [regex]::Escape($previous) -and $body -match '1\.0\.7\.6' -and
                         !($newHosts | Where-Object { $body -notmatch ("\b" + [regex]::Escape($_) + "\b") }) -and
-                        ($previous -eq '1.0.7.4' -or ($body -match '\btacz\b' -and $body -match '\btacz_aic\b' -and $body -match '1\.0\.7\.4')) -and
+                        $body -match '\btacz_aic\b' -and
                         $body -match '(?i)missing or unsupported|requires .+flywheel_aic'
                 } elseif ($Case -in 'missing','official','old_extension') {
                     $body -match 'flywheel_aic' -and !($requiredIds | Where-Object { $body -notmatch ("\b" + [regex]::Escape($_) + "\b") }) -and
