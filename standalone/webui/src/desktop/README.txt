@@ -19,4 +19,7 @@ demo.html 是可修改的 Vue 模板。编辑后用以下命令预览文件。
 表单输入、滚动、二维变换和动画。缩到任务栏时暂停页面时钟。
 MotionLab-NOTICES.txt 列出组件示例依赖的许可。
 不提供完整浏览器环境。仅打开信任的页面，脚本运行在当前进程内。
+可选预热在打开页面前运行内置样例。范围 0–512，默认 0。预热会延长启动并增加内存分配。
+    .\Flywheel-UI.cmd --preheat=256
+    .\Flywheel-UI.cmd --preheat=256 --responsive .\MotionLab.html
 自检命令为 .\Flywheel-UI.cmd --smoke。

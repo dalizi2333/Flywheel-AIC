@@ -1,5 +1,9 @@
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.concurrent.Executors;
 
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL43C;
@@ -25,13 +29,19 @@ public final class DesktopDemo {
 	}
 
 	public static void main(String[] args) throws Exception {
+		int clicks = 0;
+		if (args.length > 0 && args[0].startsWith("--preheat=")) {
+			clicks = Integer.parseInt(args[0].substring("--preheat=".length()));
+			if (clicks < 0 || clicks > 512) throw new IllegalArgumentException("Expected --preheat=0..512");
+			args = Arrays.copyOfRange(args, 1, args.length);
+		}
 		boolean responsive = args.length == 2 && args[0].equals("--responsive");
-		if (!responsive && (args.length > 1 || args.length == 1 && args[0].equals("--responsive")))
-			throw new IllegalArgumentException("Expected [--responsive] <page.html>, --smoke or no arguments");
+		if (!responsive && (args.length > 1 || args.length == 1 && args[0].startsWith("--") && !args[0].equals("--smoke")))
+			throw new IllegalArgumentException("Expected [--preheat=N] followed by [--responsive] <page.html>, --smoke or no arguments");
 		boolean test = args.length == 1 && args[0].equals("--smoke");
 		if (!test) System.out.println("Loading Vue and WebAssembly…");
-		try (var window = new ProbeWindow(false);
-				var page = args.length == 0 || test ? WebPage.demo() : new WebPage(Files.readString(Path.of(args[args.length - 1])))) {
+		Path path = args.length == 0 || test ? null : Path.of(args[args.length - 1]);
+		try (var window = new ProbeWindow(false); var page = open(path, clicks)) {
 			if (test) {
 				smoke(window.handle, page).smokeResize();
 				System.out.println("PASS desktop distribution");
@@ -53,6 +63,23 @@ public final class DesktopDemo {
 		} finally {
 			WebPage.shutdown();
 		}
+	}
+
+	private static WebPage open(Path path, int clicks) throws IOException {
+		if (clicks == 0) return path == null ? WebPage.demo() : new WebPage(Files.readString(path));
+		// Only the built-in demo runs on the loader. Application code executes once,
+		// on the GL owner, after the isolated context and worker have been closed.
+		long start = System.nanoTime();
+		System.out.printf(Locale.ROOT, "Preheating the isolated sample with %d clicks…%n", clicks);
+		String html;
+		try (var worker = Executors.newSingleThreadExecutor()) {
+			var preheat = WebPage.warmUpAsync(worker, clicks);
+			html = path == null ? null : Files.readString(path);
+			preheat.join();
+		}
+		System.out.printf(Locale.ROOT, "Preheat and file read took %.1f ms before opening the page%n",
+				(System.nanoTime() - start) * 1e-6);
+		return html == null ? WebPage.demo() : new WebPage(html);
 	}
 
 	// PageProbe reuses the unchanged 960 × 540 window after exercising pointer input.
