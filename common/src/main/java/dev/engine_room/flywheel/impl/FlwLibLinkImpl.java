@@ -4,6 +4,7 @@ import java.util.Map;
 
 import org.slf4j.Logger;
 
+import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
@@ -99,6 +100,11 @@ public class FlwLibLinkImpl implements FlwLibLink {
 	@Override
 	public boolean isIrisHandPass(boolean solidOnly) {
 		return IrisCompat.isHandPass(solidOnly);
+	}
+
+	@Override
+	public void onIrisAlbedo(GpuTextureView texture) {
+		IrisCompat.onAlbedo(texture);
 	}
 
 	@Override

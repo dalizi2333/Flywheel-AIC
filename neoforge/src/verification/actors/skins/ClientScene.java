@@ -100,6 +100,7 @@ public final class ClientScene {
 	public void logout(ClientPlayerNetworkEvent.LoggingOut event) {
 		if (!seen || event.getConnection() == null) return;
 		nothing();
+		MaterialWitness.released();
 		LOG.info("ACTOR_SESSION_EMPTY viewer={} stage={} logout={}", ROLE, stage, ++logouts);
 	}
 
@@ -255,7 +256,9 @@ public final class ClientScene {
 		if (++stable < 12 || System.nanoTime() - began < 850_000_000L) return false;
 		if (INDIRECT && !granted) {
 			check(bell.residency.uploads() == bell.residency.releases(), "Retained session geometry");
+			MaterialWitness.released();
 		}
+		if (A && !MaterialWitness.ready(stage)) return false;
 		boolean checkMaid = Boolean.getBoolean("actor.ysmMaid")
 				&& (stage == 0 || stage == 1 || stage == 9 || stage == 10 || stage == 11 || stage == 12 || stage == 13);
 		boolean local = !granted || mismatch;

@@ -4,6 +4,7 @@ import java.util.Map;
 
 import org.slf4j.Logger;
 
+import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
@@ -39,5 +40,6 @@ public interface FlwLibLink {
 	boolean isRenderingShadowPass();
 	boolean drawOutsideIris(Runnable draw);
 	boolean isIrisHandPass(boolean solidOnly);
+	void onIrisAlbedo(GpuTextureView texture);
 	Map<String, RenderSetup.TextureAndSampler> irisPbrTextures(AbstractTexture atlas);
 }

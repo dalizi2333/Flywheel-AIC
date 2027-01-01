@@ -23,6 +23,7 @@ param(
     [switch] $ProtectedActors,
     [switch] $SessionIndirect,
     [switch] $SessionSolve,
+    [switch] $SessionPbr,
     [string] $PgBin,
     [switch] $ExactReturn,
     [switch] $LegacyActors,
@@ -49,6 +50,15 @@ if ($ActorAuto) {
 }
 if ($ActorStudy -or $ActorSolve) { $ActorPalette = $true }
 if ($ActorPalette) { $WorldActors = $true }
+if ($SessionPbr) {
+    if (!$ShaderPack -or $LegacyActors -or $ExpectedBackend -ne 'colorwheel:indirect' -or $PackOptions) {
+        throw 'Use -SessionPbr with Photon v1.4, Colorwheel, FWS2 and no custom pack options'
+    }
+    $PackOptions = @('NORMAL_MAPPING=true','SPECULAR_MAPPING=true','TEXTURE_FORMAT=TEXTURE_FORMAT_LAB',
+        'HARDCODED_SSS=false','SSS_INTENSITY=1.00','ENTITY_SHADOWS=true')
+    $Sources += "$PSScriptRoot/session-pbr"
+    $SessionIndirect = $true
+}
 if ($SessionSolve) { $SessionIndirect = $true }
 if ($SessionIndirect -and !$ProtectedActors) { throw 'Use -SessionIndirect with the private two-viewer scene' }
 if ($SessionIndirect -and $Mode -ne 'flywheel') { throw 'Session indirect verification needs the Flywheel world path' }
@@ -160,6 +170,7 @@ if ($ProtectedActors) {
     $null = New-Item "$base/protected-actors" -ItemType File
     $formatArgs = @()
     if ($LegacyActors) { $formatArgs += '--legacy' }
+    if ($SessionPbr) { $formatArgs += '--lab-steps' }
     & node "$PSScriptRoot/../../../../tools/skin-service/make-actors.mjs" "$base/Server/test-input" @formatArgs
     if ($LASTEXITCODE) { throw 'Cannot generate server-only actor fixtures' }
     @('[[mixins]]', 'config="actor.traffic.mixins.json"') | Add-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
@@ -171,6 +182,7 @@ if ($ProtectedActors) {
         client = @(
             'SkinTrafficMixin'
             if ($SessionSolve) { 'MixedPaletteMixin' }
+            if ($SessionPbr) { 'SessionDrawMixin' }
         )
         injectors = @{ defaultRequire = 1 }
     } | ConvertTo-Json | Set-Content "$classes/actor.traffic.mixins.json" -Encoding ascii
@@ -203,6 +215,7 @@ foreach ($role in $actorRoles) {
     }
     if ($SessionSolve) { $launch.args = @('-Dactor.sessionSolve=true') + $launch.args }
     if ($ProtectedActors -and $role -ne 'Server') {
+        if ($SessionPbr) { $launch.args = @('-Dactor.sessionPbr=true') + $launch.args }
         if ($SessionIndirect) {
             $launch.args = @('-Dactor.sessionIndirect=true') + $launch.args
             if ($SessionSolve) { $launch.args = @('-Dflywheel.actor.compute=true') + $launch.args }
@@ -368,6 +381,12 @@ try {
             }
             if ($SessionSolve -and !(Select-String -LiteralPath $clientLog -SimpleMatch "ACTOR_MIXED_PASS viewer=$viewer ")) {
                 throw "Missing mixed palette verification in $client"
+            }
+            if ($SessionPbr) {
+                $steps = @(Select-String -LiteralPath $clientLog -Pattern 'ACTOR_MAPS_PASS stage=(\d+) ' |
+                    ForEach-Object { $_.Matches[0].Groups[1].Value })
+                $expected = if ($viewer -eq 'ViewerA') { '1,7,8,10,11,13' } else { '' }
+                if (($steps -join ',') -ne $expected) { throw "Unexpected session map checks in $client" }
             }
         }
         $java = (Get-Content "$base/ViewerA/launch.json" -Raw | ConvertFrom-Json).java

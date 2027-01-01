@@ -5,10 +5,11 @@ import java.util.Map;
 import org.joml.Matrix4fc;
 
 import com.mojang.blaze3d.opengl.GlTexture;
+import com.mojang.blaze3d.textures.GpuTextureView;
 
 import dev.engine_room.flywheel.impl.FlwImpl;
-import net.irisshaders.iris.api.v0.IrisApi;
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.api.v0.IrisApi;
 import net.irisshaders.iris.pathways.HandRenderer;
 import net.irisshaders.iris.pbr.texture.PBRTextureManager;
 import net.irisshaders.iris.shaderpack.materialmap.NamespacedId;
@@ -53,6 +54,10 @@ public final class IrisCompat {
 
 	public static boolean isHandPass(boolean solidOnly) {
 		return ACTIVE && Internals.isHandPass(solidOnly);
+	}
+
+	public static void onAlbedo(GpuTextureView texture) {
+		if (ACTIVE) Internals.onAlbedo(texture);
 	}
 
 	public static Map<String, RenderSetup.TextureAndSampler> pbrTextures(AbstractTexture atlas) {
@@ -121,6 +126,11 @@ public final class IrisCompat {
 			}
 			var hand = HandRenderer.INSTANCE;
 			return hand.isActive() && (!solidOnly || hand.isRenderingSolid());
+		}
+
+		static void onAlbedo(GpuTextureView texture) {
+			var pipeline = Iris.getPipelineManager().getPipelineNullable();
+			if (pipeline != null) pipeline.onSetAlbedoTex(texture);
 		}
 
 		static Map<String, RenderSetup.TextureAndSampler> pbrTextures(AbstractTexture atlas) {

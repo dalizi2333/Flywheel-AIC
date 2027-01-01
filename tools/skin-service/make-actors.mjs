@@ -8,7 +8,9 @@ import * as zlib from 'node:zlib';
 const out = process.argv[2];
 const source = process.argv[3] === '--source';
 const legacy = process.argv[3] === '--legacy';
-assert(out && process.argv.length === (source || legacy ? 4 : 3), 'Supply an output directory and optionally --source or --legacy');
+const steps = process.argv[3] === '--lab-steps';
+assert(out && process.argv.length === (source || legacy || steps ? 4 : 3),
+    'Supply an output directory and optionally --source, --legacy or --lab-steps');
 mkdirSync(out, {recursive: true});
 const ink = 0, trim = 1, shell = 2, glow = 3, glass = 4, white = 5;
 const colors = [0x111934, 0xeab654, 0x18799b, 0x71ffef, 0x233668, 0xfff2d5];
@@ -103,7 +105,11 @@ function save(name) {
     }
     // A shallow embossed rim with a distinct normal and roughness per palette column.
     if (!legacy) map((i, y) => 0xff0000ff | ((121+i*2)<<16) | ((y===1 ? 112 : y===14 ? 144 : 128)<<8));
-    if (!legacy) map(i => i===trim ? 0xffd5e700 : i===glow ? 0xb1911100 : 0xff001000 | ((61+i*4)<<16));
+    // Mark three visible surfaces on the same mesh without changing the base image or geometry.
+    // The disk inspector also needs a distinctive row. Vary only the unused swatches 6 and 7.
+    if (steps && name === 'bell') map(i => i > white ? (0xff180b00 | (i << 16))
+        : 0xff3d0a00 | (i === trim ? 255 : i === glass ? 160 : 0));
+    else if (!legacy) map(i => i===trim ? 0xffd5e700 : i===glow ? 0xb1911100 : 0xff001000 | ((61+i*4)<<16));
     writeFileSync(join(out, name+'.fwskin'), buf.subarray(0,pos), {flag:'wx'});
     if (source) authorFiles(name, buf.subarray(0,pos));
     console.log(name, parts.size, 'groups', pos, 'bytes');
@@ -170,7 +176,9 @@ for (const part of ['blade','blade_damaged','blade_fragment','item_blade','item_
     sword(trim,end-8,0,0,16,8,5);
     box(part+'_luminous',glow,((start+end)/2+shift)*k,1*k,0,(start-end-6)*k,4*k,7*k,icon ? -.7854 : 0,160);
 }
-box('sheath',ink,-166,0,0,258,24,13,0,160);
+// Under full LabPBR the thin luminous stripe can tone-map almost white.
+// Also give the PBR fixture an opaque jade face so the display check has a diffuse witness.
+box('sheath',steps ? shell : ink,-166,0,0,258,24,13,0,160);
 for (const x of [-49,-69,-275,-289]) box('sheath',trim,x,0,0,9,28,15,0,160);
 box('sheath_luminous',glow,-174,0,0,165,5,14,0,160);
 save('jade');

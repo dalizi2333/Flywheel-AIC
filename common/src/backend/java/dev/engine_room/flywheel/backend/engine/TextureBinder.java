@@ -16,6 +16,8 @@ import com.mojang.blaze3d.textures.GpuTextureView;
 
 import dev.engine_room.flywheel.backend.Samplers;
 import dev.engine_room.flywheel.backend.gl.GlUtil;
+import dev.engine_room.flywheel.lib.internal.FlwLibLink;
+import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 
@@ -46,6 +48,12 @@ public class TextureBinder {
 			GL33C.glBindSampler(unit, ((GlSampler) sampler).getId());
 			GlStateManager._texParameter(i, GL33C.GL_TEXTURE_BASE_LEVEL, textureView.baseMipLevel());
 			GlStateManager._texParameter(i, GL33C.GL_TEXTURE_MAX_LEVEL, textureView.baseMipLevel() + textureView.mipLevels() - 1);
+		}
+
+		// A material draw can select a new Iris program while keeping the previous
+		// albedo. Refresh the pair after every diffuse bind, including cache hits.
+		if (unit == Samplers.DIFFUSE.number && i == GlConst.GL_TEXTURE_2D && ShadersModHelper.IS_IRIS_LOADED) {
+			FlwLibLink.INSTANCE.onIrisAlbedo(textureView);
 		}
 	}
 
