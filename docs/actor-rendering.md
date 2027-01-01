@@ -1,6 +1,6 @@
 # 生物和装备的分部件绘制
 
-Flywheel-AIC 的 NeoForge 扩展从 `flywheel_aic 1.0.7.2` 起提供 `dev.engine_room.flywheel.backend.actor`。当前实现适用于由宿主计算骨骼矩阵、一个顶点只随一个部件变换的四边形模型。客户端在有效的世界渲染阶段提交。专服只加载资产服务和下游的游戏逻辑。桌面模块不依赖这套接口。
+Flywheel-AIC 的 NeoForge 扩展从 `flywheel_aic 1.0.7.2` 起提供 `dev.engine_room.flywheel.backend.actor`。以下直接绘制接口适用于由宿主计算骨骼矩阵、一个顶点只随一个部件变换的四边形模型。1.0.7.7 新增的[世界实例接口](world-actors.md)允许改由计算着色器合成变换。客户端在有效的世界渲染阶段提交。专服只加载资产服务和下游的游戏逻辑。桌面模块不依赖这套接口。
 
 ## 接口与生命周期
 
@@ -9,7 +9,9 @@ Flywheel-AIC 的 NeoForge 扩展从 `flywheel_aic 1.0.7.2` 起提供 `dev.engine
 3. 在同一个渲染流中给 `draw` 传入当帧编号、原管线和原纹理。渲染器当场复制当前调色板，可以在下一次提交时复用姿态暂存。每页最多 128 个部件，含页头占 14,368 字节。各页共享一个顶点缓冲区，用不同的顶点偏移绘制，整页不可见时不提交。每页是独立的 draw。没有跨实体合批或 GPU 骨骼求解的假设。
 4. 持有者要在资源重载、退服、上下文重建及关闭时释放旧网格和渲染流。缓存键必须对应网格内容与版本。宿主继续管理原有材质和纹理。
 
-## DokiMobs 对照
+## DokiMobs 直接绘制基线
+
+本节记录直接路径及其原始对照。配套的 DokiMobs AIC 新版优先在支持的光影环境下使用 [Colorwheel Indirect](world-actors.md)，旧版的着色包结论只适用于宿主回退。
 
 [开发分支](https://github.com/dalizi2333/dokimobs/tree/codex/26.1.2-flywheel)基于 [TT432/dokimobs 68a5474](https://github.com/TT432/dokimobs/tree/68a5474052bb548c933b5566e93dc3e6f9e3d02a)。测试使用 Minecraft 26.1.2、NeoForge 26.1.2.126、Java 25，以及从[未修改的 Eyelib 上游源码](https://github.com/TT432/eyelib/tree/b163842902b6336b0be1004474a5db90f882dc92)本机构建的 21.1.42。无需修改或 Fork Eyelib。32 个公开可见类型和 120 个成员的同版本签名检查通过。上游 `molangCheck` 报告 688 条表达式、0 个错误。
 

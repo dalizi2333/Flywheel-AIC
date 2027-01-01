@@ -1,6 +1,6 @@
 # 按观察者下发生物外观与拔刀剑
 
-Minecraft 26.1.2，NeoForge 26.1.2.126，Java 25。专服和客户端各安装一份 `flywheel_aic [1.0.7.6,1.1)` 的 Flywheel-AIC，另装实际需要的下游。DokiMobs 仍依赖原版 Eyelib。服务端不装 Iris、Sodium 或 Colorwheel。
+Minecraft 26.1.2，NeoForge 26.1.2.126，Java 25。专服和客户端各安装一份 Flywheel-AIC。使用新版 DokiMobs 时需要 `flywheel_aic [1.0.7.7,1.1)`，仅使用女仆或刀剑时最低为 `1.0.7.6`，另装实际需要的下游。DokiMobs 仍依赖原版 Eyelib。服务端不装 Iris、Sodium 或 Colorwheel。
 
 这三条路由都支持替换几何和材质。目标决定哪一个实体或物品换装，玩家 UUID 决定谁能看。玩家实际拿着物品也不会因此获权。两个观察者可以看同一把刀的不同外观。
 
@@ -44,7 +44,7 @@ $env:FW_TARGET = 'flywheel:entity/<上一步返回的实体 UUID>'
 
 服务端使用 [SkinAsset](../standalone/api/src/main/java/dev/engine_room/flywheel/api/skin/SkinAsset.java) 校验字节。FWS1 包含 16×16 色板、32×32 图标和命名四边形。FWS2 另附 16×16 法线及高光贴图。每包上限 180,224 字节、4,096 个四边形、1 到 32 个不重复分组，名字限 1 到 64 字符且匹配 `[A-Za-z0-9_.-]+`。坐标为有符号 16 位整数除以 1,024，限定在 [−2, 2]。UV 为归一化无符号 16 位整数。模型不携带脚本、AI、新骨架或任意宿主文件。
 
-分组名区分大小写。Doki 和女仆需要当前骨架包含所请求的全部分组。拔刀剑按所需主体组判断，缺少时沿用对应公开绘制。数据包格式有效也可能不适合当前宿主。宿主会保留原模型的游戏逻辑和装备，遇到不匹配时跳过不兼容的外观。光影包运行时使用宿主的实体提交路径，保留 Iris 对材质和渲染阶段的控制。
+分组名区分大小写。Doki 和女仆需要当前骨架包含所请求的全部分组。拔刀剑按所需主体组判断，缺少时沿用对应公开绘制。数据包格式有效也可能不适合当前宿主。宿主会保留原模型的游戏逻辑和装备，遇到不匹配时跳过不兼容的外观。新版 DokiMobs 在支持的光影环境下通过[世界实例](world-actors.md)提交，材质和阴影由官方 Colorwheel 与 Iris 接管。女仆、刀剑和无法实例化的场合沿用宿主提交。
 
 ## 从自己的 OBJ 制作外观
 
@@ -81,6 +81,8 @@ $shaderMods = @($iris, $sodium, $colorwheel)
 $env:JDK_JAVA_OPTIONS = '-Dtouhou_little_maid.offline=true'
 & $actors -Mods $mods -SecondViewer -ProtectedActors
 & $actors -Mods $mods -SecondViewer -ProtectedActors -ClientMods $shaderMods -ShaderPack $photon
+& $actors -Mods $mods -SecondViewer -ProtectedActors -SessionIndirect -ExactReturn -ClientMods $shaderMods -ShaderPack $photon
+& $actors -Mods $mods -SecondViewer -ProtectedActors -SessionSolve -ExactReturn -ClientMods $shaderMods -ShaderPack $photon -ViewerAHeapMiB 2048
 ```
 
 [S10 测试](../neoforge/src/verification/actors/skins)给 B 写入相同的目标绑定，但不给摘要授权。计数点在客户端连接收包入口，会检查捆绑包里的模型及引用。A 和 B 都未预装测试文件。日志只输出计数，屏幕颜色在内存中统计，受保护模型不生成截图。测试结束检查连接、纹理、网格和目标引用的释放，扫描客户端文件、归档、解码图像及 JFR 记录。测试只证明这些检查范围内未发现落盘。
@@ -98,7 +100,13 @@ $env:JDK_JAVA_OPTIONS = '-Dtouhou_little_maid.offline=true'
 | 11 | A 退回标题后重连，重新收到 3 个模型和 1 个引用 | 全程在线，未收模型或引用 |
 | 12、13 | 给两个身体通道发刀剑组，给刀剑发绵羊组。三方回退，再换回正确模型，恢复绘制 | 无新增数据 |
 
-普通模式和 Photon 开启官方 Colorwheel 的两个客户端都完成这 14 个阶段。普通模式下两端各扫描 1,301 个文件，Photon 各 1,312 个。每端均核对了 14 个写入对照点。测试加载前已知的模组 JAR 仅在文件哈希保持不变时跳过展开。无光影时 Doki、女仆和刀剑分别走共享网格，闪光等特殊层仍由宿主补画。Photon 下三方进入宿主光影提交，常规世界后端为 `colorwheel:indirect`。
+在原始对照中，普通模式和 Photon 开启官方 Colorwheel 的两个客户端都完成这 14 个阶段。普通模式下两端各扫描 1,301 个文件，Photon 各 1,312 个。每端均核对了 14 个写入对照点。测试加载前已知的模组 JAR 仅在文件哈希保持不变时跳过展开。无光影时 Doki、女仆和刀剑分别走共享网格，闪光等特殊层仍由宿主补画。Photon 下三方进入宿主光影提交，常规世界后端为 `colorwheel:indirect`。
+
+加入 `-SessionIndirect -ExactReturn` 后另跑了原生和 Photon。A 在 Photon 的 14 阶段中对 Doki 会话模型各提交 965 次主画面和阴影，原生间接路径提交 1,009 次主画面。旧路径均为零。B 在两轮的受保护模型、引用、字节和绘制计数均为零。两端登出后无残留绑定或网格，每端各通过 14 个写入对照，Photon 各扫描 1,313 个文件，原生各扫描 1,302 个文件。计数为该次实测，随帧率变化。
+
+`-SessionSolve` 在两只会话羊之外保留一只无绑定的公开角色。同一姿态缓冲同时容纳公开骨骼的 GPU 计算结果和会话外观的宿主矩阵。检查真实上传边界。原生间接模式观测到 A 共 572 个混合批次，Doki 会话外观 1,095 次主画面提交。Photon 下混合批次和会话提交分别为每阶段 506、979 次，主画面和阴影都满足。两种环境的 28 个观察点均与服务端对账，B 的模型、引用、字节和绘制仍为零。两个客户端的文件扫描和 JFR 写入检查均通过。计数随帧率变化。
+
+第 12、13 阶段保持同一台相机和日照，移除已验证过的附魔闪光，待时域画面稳定后分别取五次测量的中位数。Photon 下从骨架错配恢复到授权模型，两只羊、女仆和刀架的目标颜色像素数量变化分别为 +217、+292、+525 和 +275。仅记录计数，不保存会话截图。
 
 另用独立空库和配套 `local.ps1` 对三个通道逐一执行 `show / equip / show / revoke / show`，每个通道均观察到修订号 0 → 1 → 2。测试中的 B 未授权绑定和保留绑定撤权由隔离专服的测试写入器构造。
 

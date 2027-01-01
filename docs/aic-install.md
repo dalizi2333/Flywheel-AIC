@@ -14,14 +14,14 @@
 | Touhou Little Maid AIC | `touhou_little_maid_aic` | 两端，与 `touhou_little_maid` 互斥。可选 YSM-AIC 3.0.1 |
 | Vanillin AIC | `vanillin`、`vanillin_aic` | 仅客户端可选 |
 
-上游兼容 ID `flywheel` 仍为 `1.0.7`。扩展 ID `flywheel_aic` 为 `1.0.7.6`，最后一位记录 AIC 接口修订。安装多个下游时取其中最高的最低版本，各版本范围的上界均为 `1.1`（不含）。文件名只带上游版本，请核对模组列表里的扩展 ID。
+上游兼容 ID `flywheel` 仍为 `1.0.7`。扩展 ID `flywheel_aic` 为 `1.0.7.7`，最后一位记录 AIC 接口修订。安装多个下游时取其中最高的最低版本，各版本范围的上界均为 `1.1`（不含）。文件名只带上游版本，请核对模组列表里的扩展 ID。
 
 | 下游 | 最低扩展版本 | 使用的接口 |
 | --- | --- | --- |
 | Vanillin | 1.0.7 | 客户端实例化 |
 | TaCZ-AIC | 1.0.7.6 | [方块枪身逐部件光照和分页](minecraft-submission.md)，两个 ID 均要求此版本 |
 | YSM-AIC | 1.0.7.6 | [角色库与外观](appearance-selection.md)、[Iris 实体和阴影](ysm-iris.md) |
-| DokiMobs AIC | 1.0.7.6 | [生物网格与姿态](actor-rendering.md)、[按观察者下发身体](protected-actors.md) |
+| DokiMobs AIC | 1.0.7.7 | [世界实例和骨骼计算](world-actors.md)、[生物网格与姿态](actor-rendering.md)、[按观察者下发身体](protected-actors.md) |
 | SlashBlade 和 Touhou Little Maid | 1.0.7.6 | 角色绘制和动画 UV、[单把刀和女仆外观](protected-actors.md) |
 
 本表的五个资产模组是已接入 [BundledPanel](client-panels.md) 的本地版本。客户端共用一份可选的 GUI 运行库，缺少运行库时保留原生界面。专服不要装 GUI 运行库。未接入新界面的旧模组仍按各自声明的最低版本加载。
@@ -38,7 +38,7 @@
 [[dependencies.my_mod]]
 modId = "flywheel_aic"
 type = "required"
-versionRange = "[1.0.7.6,1.1)"
+versionRange = "[1.0.7.7,1.1)"
 ordering = "AFTER"
 side = "BOTH"
 ```
@@ -47,7 +47,7 @@ side = "BOTH"
 
 ### 验证
 
-在仓库根目录使用 PowerShell 7.4 及 Java 25。以下变量均为各自构建的绝对路径。`$previous` 是仍只提供 `flywheel_aic 1.0.7.5` 的上一版后端，没有此文件时省略 `-PreviousBackendJar`。`$official` 是没有 AIC 改动的同版本官方 Flywheel。测试目录位于被忽略的开发运行目录。
+在仓库根目录使用 PowerShell 7.4 及 Java 25。以下变量均为各自构建的绝对路径。`$previous` 是仍只提供 `flywheel_aic 1.0.7.6` 的上一版后端，没有此文件时省略 `-PreviousBackendJar`。`$official` 是没有 AIC 改动的同版本官方 Flywheel。测试目录位于被忽略的开发运行目录。
 
 ```powershell
 $checks = "./neoforge/src/verification/distribution"
