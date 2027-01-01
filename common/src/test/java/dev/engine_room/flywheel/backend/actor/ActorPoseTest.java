@@ -1,5 +1,6 @@
 package dev.engine_room.flywheel.backend.actor;
 
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -8,6 +9,8 @@ import java.util.Arrays;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
+
+import dev.engine_room.flywheel.api.vertex.MutableVertexList;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -120,6 +123,32 @@ class ActorPoseTest {
 		assertEquals(stream.capacity(), stream.position());
 		assertEquals(-1, stream.get(2 + 2 * ActorPose.STRIDE + 15));
 		assertEquals(5, stream.get(2 + 15));
+	}
+
+	@Test
+	void releaseDetachesTheSourceBeforeTheLastPoolRepack() {
+		var reads = new int[1];
+		var geometry = new ActorGeometry(new int[]{4, 4}, (slot, vertex) -> {
+			reads[0]++;
+			for (int i = 0; i < 4; i++) vertex.vertex(42, 0, 0, -1, 0, 0, 0, 1, 0);
+		});
+		float[] x = new float[8], alpha = new float[8];
+		var list = (MutableVertexList) Proxy.newProxyInstance(MutableVertexList.class.getClassLoader(),
+				new Class<?>[]{MutableVertexList.class}, (proxy, method, args) -> {
+					if (method.getName().equals("x")) x[(int) args[0]] = (float) args[1];
+					if (method.getName().equals("a")) alpha[(int) args[0]] = (float) args[1];
+					return null;
+				});
+		geometry.whole.write(list);
+		assertEquals(4, reads[0]);
+		assertEquals(42, x[7]);
+		assertEquals(1, alpha[7]);
+		geometry.retire();
+		geometry.whole.write(list);
+		assertEquals(4, reads[0]);
+		assertTrue(geometry.retired());
+		assertArrayEquals(new float[8], x);
+		assertArrayEquals(new float[8], alpha);
 	}
 
 	@Test

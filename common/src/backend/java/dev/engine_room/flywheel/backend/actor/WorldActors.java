@@ -26,7 +26,10 @@ import dev.engine_room.flywheel.lib.instance.InstanceTypes;
 import dev.engine_room.flywheel.lib.instance.PosedInstance;
 import dev.engine_room.flywheel.lib.material.CutoutShaders;
 import dev.engine_room.flywheel.lib.material.SimpleMaterial;
+import dev.engine_room.flywheel.lib.material.SimpleMaterialShaders;
+import dev.engine_room.flywheel.lib.material.StandardMaterialShaders;
 import dev.engine_room.flywheel.lib.model.SimpleModel;
+import dev.engine_room.flywheel.lib.util.IdentifierUtil;
 import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.Vec3i;
@@ -41,7 +44,9 @@ import net.minecraft.world.level.Level;
  */
 public final class WorldActors {
 	private static final ThreadLocal<WorldActors> CURRENT = new ThreadLocal<>();
-	private static final Set<String> ENTITY_FLAGS = Set.of("NO_CARDINAL_LIGHTING", "NO_OVERLAY");
+	private static final Set<String> ENTITY_FLAGS = Set.of("NO_CARDINAL_LIGHTING", "NO_OVERLAY", "PER_FACE_LIGHTING");
+	private static final SimpleMaterialShaders PER_FACE = new SimpleMaterialShaders(
+			StandardMaterialShaders.DEFAULT.vertexSource(), IdentifierUtil.id("material/actor_per_face.frag"));
 	private static final Map<String, String> CUTOUT = Map.of("ALPHA_CUTOUT", "0.1");
 	private static volatile boolean shaderHost;
 
@@ -102,6 +107,7 @@ public final class WorldActors {
 				&& (pipeline.getColorTargetState().equals(base.getColorTargetState())
 						|| pipeline.getColorTargetState().equals(RenderPipelines.ENTITY_TRANSLUCENT.getColorTargetState()))
 				&& pipeline.getSamplers().contains("Sampler0") && base.getSamplers().containsAll(pipeline.getSamplers())
+				&& base.getUniforms().containsAll(pipeline.getUniforms())
 				&& ENTITY_FLAGS.containsAll(defines.flags())
 				&& (defines.values().isEmpty() || defines.values().equals(CUTOUT));
 	}
@@ -132,7 +138,7 @@ public final class WorldActors {
 	 * synchronously, including per-part packed light. Return false to keep host ownership.
 	 */
 	public boolean submit(Identifier entity, ActorGeometry geometry, ActorPose pose, RenderPipeline pipeline, Identifier texture) {
-		if (CURRENT.get() != this || mainDone || !supports(pipeline) || geometry.partCount() != pose.size()) return false;
+		if (CURRENT.get() != this || mainDone || geometry.retired() || !supports(pipeline) || geometry.partCount() != pose.size()) return false;
 		boolean shadow = ShadersModHelper.isRenderingShadowPass();
 		if (shadow && shadowDone) return false;
 		prepare();
@@ -212,12 +218,16 @@ public final class WorldActors {
 			var pipeline = key.pipeline;
 			boolean translucent = pipeline.getColorTargetState().blendFunction().isPresent();
 			var flags = pipeline.getShaderDefines().flags();
+			// Native entity_cutout shades the back of a quad with -normal. Shader packs own their lighting.
+			boolean unlit = flags.contains("NO_CARDINAL_LIGHTING");
+			boolean perFace = centerLight && !unlit && flags.contains("PER_FACE_LIGHTING") && !pipeline.isCull();
 			var material = SimpleMaterial.builder()
+					.shaders(perFace ? PER_FACE : StandardMaterialShaders.DEFAULT)
 					.texture(key.texture)
 					.mipmap(false)
 					.backfaceCulling(pipeline.isCull())
 					.ambientOcclusion(false)
-					.cardinalLightingMode(flags.contains("NO_CARDINAL_LIGHTING") ? CardinalLightingMode.OFF : CardinalLightingMode.ENTITY)
+					.cardinalLightingMode(unlit || perFace ? CardinalLightingMode.OFF : CardinalLightingMode.ENTITY)
 					.useOverlay(!flags.contains("NO_OVERLAY"))
 					.cutout(pipeline.getShaderDefines().values().isEmpty() ? CutoutShaders.OFF : CutoutShaders.ONE_TENTH)
 					.transparency(translucent ? Transparency.TRANSLUCENT : Transparency.OPAQUE)
@@ -263,7 +273,7 @@ public final class WorldActors {
 		}
 
 		boolean finish(boolean shadow) {
-			if (this.shadow != shadow) used = 0;
+			if (this.shadow != shadow || key.geometry.retired()) used = 0;
 			while (actors.size() > used) actors.removeLast().delete();
 			while (slots.size() > used) {
 				for (var instance : slots.removeLast()) {

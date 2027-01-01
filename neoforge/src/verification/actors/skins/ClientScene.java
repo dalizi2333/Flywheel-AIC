@@ -25,6 +25,8 @@ public final class ClientScene {
 	private static final boolean A = "ViewerA".equals(ROLE);
 	private static final boolean LEGACY = Boolean.getBoolean("actor.legacy");
 	private static final boolean IRIS = System.getProperty("actor.expectedBackend") != null;
+	private static final boolean INDIRECT = Boolean.getBoolean("actor.sessionIndirect");
+	private long lastShadow;
 	private int stage, frames, stable;
 	private long began, lastBell, lastMaid, lastBlade;
 	private CompletableFuture<Void> reload;
@@ -33,6 +35,7 @@ public final class ClientScene {
 	private int publicLeft, publicRight, publicCenter, publicSteel;
 	private boolean reading, seen;
 	private Method read, drawn;
+	private Method indirectCount, shadowCount;
 	private long bodies, shadows, oldBellMismatch, oldMaidMismatch, oldBladeMismatch;
 	private int port, beforeRejoin, beforeReferences, logouts, firstBytes, beforeBytes;
 	private long reconnectAt;
@@ -56,19 +59,27 @@ public final class ClientScene {
 		else bodies++;
 	}
 
-	private record Stats(SessionParts.Stats residency, long gpu, long host, long incompatible) {}
+	private record Stats(SessionParts.Stats residency, long gpu, long host, long incompatible, long indirect, long shadows) {}
 
 	private Stats bell() {
 		try {
 			if (read == null) {
 				read = Class.forName("io.github.tt432.dokimobs.DokiAic").getDeclaredMethod("skinStats");
 				read.setAccessible(true);
+				try {
+					indirectCount = read.getReturnType().getMethod("indirect");
+					shadowCount = read.getReturnType().getMethod("shadows");
+				} catch (NoSuchMethodException oldDoki) {
+					if (INDIRECT) throw oldDoki;
+				}
 			}
 			var value = read.invoke(null);
 			var c = value.getClass();
 			return new Stats((SessionParts.Stats)c.getMethod("residency").invoke(value),
 					(long)c.getMethod("gpu").invoke(value), (long)c.getMethod("host").invoke(value),
-					(long)c.getMethod("incompatible").invoke(value));
+					(long)c.getMethod("incompatible").invoke(value),
+					indirectCount == null ? 0L : (long)indirectCount.invoke(value),
+					shadowCount == null ? 0L : (long)shadowCount.invoke(value));
 		} catch (ReflectiveOperationException error) {
 			throw new IllegalStateException(error);
 		}
@@ -161,12 +172,17 @@ public final class ClientScene {
 		var bell = bell();
 		var maid = MaidGeometry.skinStats();
 		var blade = BladeGeometry.skinStats();
-		long d = IRIS ? bell.host : bell.gpu;
+		long d = INDIRECT ? bell.indirect : IRIS ? bell.host : bell.gpu;
+		if (INDIRECT) {
+			if (bell.host != 0 || bell.gpu != 0) throw new AssertionError("Unexpected session fallback " + bell);
+		}
+		else check(bell.indirect == 0 && bell.shadows == 0, "Unexpected session indirect path");
 		long m = IRIS ? maid.host() : maid.gpu();
 		long b = IRIS ? blade.host() : blade.gpu();
 		if (frames++ == 0) {
 			began = System.nanoTime();
 			lastBell = d;
+			lastShadow = bell.shadows;
 			lastMaid = m;
 			lastBlade = b;
 			oldBellMismatch = bell.incompatible;
@@ -179,6 +195,7 @@ public final class ClientScene {
 					+ " blade=" + blade + " bytes=" + Traffic.bytes + " references=" + Traffic.references);
 		}
 		if (!A) {
+			check(d == 0 && bell.shadows == 0, "B drew a protected actor");
 			check(Traffic.models.get() == 0 && Traffic.references.get() == 0 && Traffic.bytes.get() == 0,
 					"B received protected data");
 			nothing();
@@ -195,10 +212,11 @@ public final class ClientScene {
 					&& bell.residency.models() == 1 && maid.residency().targets() == 1 && blade.residency().targets() == 1
 					&& (mismatch
 						? bell.incompatible > oldBellMismatch && maid.incompatible() > oldMaidMismatch && blade.unmatched() > oldBladeMismatch
-						: d > lastBell && m > lastMaid && b > lastBlade);
+						: d > lastBell && m > lastMaid && b > lastBlade && (!INDIRECT || !IRIS || bell.shadows > lastShadow));
 			if (mismatch && ready) {
-				if (stable == 0 || d != lastBell || m != lastMaid || b != lastBlade) {
+				if (stable == 0 || d != lastBell || m != lastMaid || b != lastBlade || bell.shadows != lastShadow) {
 					lastBell = d;
+					lastShadow = bell.shadows;
 					lastMaid = m;
 					lastBlade = b;
 					stable = 0;
@@ -233,6 +251,9 @@ public final class ClientScene {
 			if (stage == 0) check(Traffic.bytes.get() == 0, "Data before authorization");
 		}
 		if (++stable < 12 || System.nanoTime() - began < 850_000_000L) return false;
+		if (INDIRECT && !granted) {
+			check(bell.residency.uploads() == bell.residency.releases(), "Retained session geometry");
+		}
 		boolean checkMaid = Boolean.getBoolean("actor.ysmMaid")
 				&& (stage == 0 || stage == 1 || stage == 9 || stage == 10 || stage == 11 || stage == 12 || stage == 13);
 		boolean local = !granted || mismatch;

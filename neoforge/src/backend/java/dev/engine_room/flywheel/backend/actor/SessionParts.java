@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import org.jetbrains.annotations.Nullable;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
@@ -115,6 +116,7 @@ public final class SessionParts implements ClientSkins.Receiver {
 		private final String[] names;
 		private final ActorMesh[] groups;
 		private ActorMesh body;
+		private ActorGeometry world;
 		private int references;
 
 		private Model(SkinAsset asset, Identifier texture) {
@@ -132,13 +134,28 @@ public final class SessionParts implements ClientSkins.Receiver {
 			return -1;
 		}
 
+		/** Submit only a live binding. Keep the session geometry internal to avoid host retention. */
+		public boolean submit(WorldActors actors, Identifier entity, ActorPose pose, RenderPipeline pipeline) {
+			if (references == 0 || !WorldActors.supports(pipeline) || pipeline.getStencilTest().isPresent()) return false;
+			if (world == null) {
+				world = new ActorGeometry(counts(), (slot, out) ->
+						write(slot, (x, y, z, u, v, nx, ny, nz) -> out.vertex(x, y, z, -1, u, v, nx, ny, nz)));
+				uploads++;
+			}
+			return actors.submit(entity, world, pose, pipeline, texture);
+		}
+
+		private int[] counts() {
+			int[] counts = new int[names.length];
+			for (int i = 0; i < counts.length; i++) counts[i] = asset.part(names[i]).vertexCount();
+			return counts;
+		}
+
 		/** One paged mesh for all the bones of a rig. */
 		public ActorMesh mesh() {
 			if (references == 0) throw new IllegalStateException("Released session model");
 			if (body == null) {
-				int[] counts = new int[names.length];
-				for (int i = 0; i < counts.length; i++) counts[i] = asset.part(names[i]).vertexCount();
-				body = new ActorMesh(counts, this::upload);
+				body = new ActorMesh(counts(), this::upload);
 				uploads++;
 			}
 			return body;
@@ -171,6 +188,11 @@ public final class SessionParts implements ClientSkins.Receiver {
 		}
 
 		private void releaseMeshes() {
+			if (world != null) {
+				world.retire();
+				world = null;
+				releases++;
+			}
 			if (body != null) {
 				body.close();
 				body = null;

@@ -2,6 +2,7 @@ package dev.engine_room.flywheel.backend.actor;
 
 import org.joml.Vector4f;
 import org.joml.Vector4fc;
+import org.jspecify.annotations.Nullable;
 
 import dev.engine_room.flywheel.api.vertex.MutableVertexList;
 import dev.engine_room.flywheel.lib.model.QuadMesh;
@@ -24,20 +25,30 @@ public final class ActorGeometry {
 
 	final Part[] parts;
 	final QuadMesh whole;
-	private final Source source;
+	private volatile @Nullable Source source;
 
 	public ActorGeometry(int[] counts, Source source) {
 		var pages = ActorMesh.pages(counts);
 		this.source = source;
 		parts = new Part[counts.length];
 		for (int i = 0; i < counts.length; ++i) {
-			parts[i] = new Part(i, counts[i]);
+			parts[i] = new Part(i, counts[i], source);
 		}
 		whole = new Whole(pages[pages.length - 1]);
 	}
 
 	public int partCount() {
 		return parts.length;
+	}
+
+	// Session sources can retain the entire decoded asset. Sever this edge before
+	// the engine compacts its mesh pool, even if the world is no longer rendered.
+	void retire() {
+		source = null;
+	}
+
+	boolean retired() {
+		return source == null;
 	}
 
 	private final class Whole implements QuadMesh {
@@ -78,7 +89,7 @@ public final class ActorGeometry {
 		private final int count;
 		private final Vector4f sphere = new Vector4f();
 
-		private Part(int slot, int count) {
+		private Part(int slot, int count, Source source) {
 			this.slot = slot;
 			this.count = count;
 			var bounds = new Bounds();
@@ -126,7 +137,14 @@ public final class ActorGeometry {
 					at++;
 				}
 			};
-			source.write(slot, writer);
+			var current = source;
+			if (current != null) {
+				current.write(slot, writer);
+			} else {
+				// A pending pool repack may still see a retired mesh. Preserve offsets
+				// and overwrite its old range with invisible, degenerate primitives.
+				for (int i = 0; i < count; ++i) writer.vertex(0, 0, 0, 0, 0, 0, 0, 1, 0);
+			}
 			if (writer.at - base != count) throw new IllegalStateException("Changed actor source");
 		}
 	}

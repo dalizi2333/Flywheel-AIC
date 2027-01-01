@@ -19,6 +19,7 @@ param(
     [switch] $ActorStudy,
     [switch] $StudyFrozen,
     [switch] $ProtectedActors,
+    [switch] $SessionIndirect,
     [string] $PgBin,
     [switch] $ExactReturn,
     [switch] $LegacyActors,
@@ -44,6 +45,7 @@ if ($ActorAuto) {
 }
 if ($ActorStudy) { $ActorPalette = $true }
 if ($ActorPalette) { $WorldActors = $true }
+if ($SessionIndirect -and !$ProtectedActors) { throw 'Use -SessionIndirect with the private two-viewer scene' }
 if (Get-ChildItem Env: | Where-Object Name -match '^FW_(PG_|REALM$|ADAPTER$|TARGET$|ITEM_|AVATAR_|PLAYER_)') {
     throw 'Use a clean environment to avoid contacting a configured database'
 }
@@ -183,6 +185,12 @@ foreach ($role in $actorRoles) {
         if ($StudyFrozen) { $launch.args = @('-Dactor.study.frozen=true') + $launch.args }
     }
     if ($ProtectedActors -and $role -ne 'Server') {
+        if ($SessionIndirect) {
+            $launch.args = @('-Dactor.sessionIndirect=true') + $launch.args
+            if (!$ShaderPack) { $launch.args = @('-Dflywheel.actor.indirect=true') + $launch.args }
+        } elseif ($ShaderPack) {
+            $launch.args = @('-Dflywheel.actor.indirect=false') + $launch.args
+        }
         Copy-Item -LiteralPath "$PSScriptRoot/../protected/writes.jfc" -Destination $dir
     }
     if ($HandAtlas -and $role -ne 'Server') { $launch.args = @('-Dhand.atlas=true') + $launch.args }
