@@ -76,12 +76,15 @@ abstract class IndirectDrawMixin {
 			return;
 		}
 		if (indices <= 0 || instances <= 0) throw new AssertionError("No indirect commands for visible samples");
+		// Each wolf contributes one 5,676-index layer. Two layers on a *single*
+		// sheep can also produce max=2, so check the shared wolf geometry as well.
+		boolean wolves = largest == 2 && indices == 2 * 5676;
 		if (shadow) {
-			if (actor$shadow++ >= 4 && largest < 2) return;
-			actor$shadowShared |= largest >= 2;
+			if (actor$shadow++ >= 4 && !wolves) return;
+			actor$shadowShared |= wolves;
 		} else {
-			if (actor$normal++ >= 4 && largest < 2) return;
-			actor$normalShared |= largest >= 2;
+			if (actor$normal++ >= 4 && !wolves) return;
+			actor$normalShared |= wolves;
 		}
 		System.out.println("ACTOR_MDI backend=" + Backend.REGISTRY.getIdOrThrow(BackendManager.currentBackend())
 				+ " shadow=" + shadow + " commands=" + (end - start) + " instances=" + instances

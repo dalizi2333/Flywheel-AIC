@@ -14,6 +14,10 @@ param(
     [ValidatePattern('^[a-z]{2,3}_[a-z]{2,3}$')][string] $Language = 'en_us',
     [switch] $SecondViewer,
     [switch] $WorldActors,
+    [switch] $ActorPalette,
+    [switch] $ActorAuto,
+    [switch] $ActorStudy,
+    [switch] $StudyFrozen,
     [switch] $ProtectedActors,
     [string] $PgBin,
     [switch] $ExactReturn,
@@ -33,6 +37,13 @@ param(
     [string] $ServerConfig
 )
 $ErrorActionPreference = 'Stop'
+if ($StudyFrozen) { $ActorStudy = $true }
+if ($ActorAuto) {
+    if (!$ShaderPack -or $ActorStudy) { throw 'Use -ActorAuto for shader verification without any overrides' }
+    $ActorPalette = $true
+}
+if ($ActorStudy) { $ActorPalette = $true }
+if ($ActorPalette) { $WorldActors = $true }
 if (Get-ChildItem Env: | Where-Object Name -match '^FW_(PG_|REALM$|ADAPTER$|TARGET$|ITEM_|AVATAR_|PLAYER_)') {
     throw 'Use a clean environment to avoid contacting a configured database'
 }
@@ -72,7 +83,7 @@ if ($ShaderPack) {
 }
 if ($WorldActors) {
     if ($Mode -ne 'flywheel' -or $HostProperty -or $SecondViewer) { throw 'Use one isolated indirect scene' }
-    $Sources += "$PSScriptRoot/indirect"
+    $Sources += $(if ($ActorStudy) { "$PSScriptRoot/study" } else { "$PSScriptRoot/indirect" })
 }
 $Sources = @($Sources | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
 $Mods = @($Mods | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
@@ -112,7 +123,10 @@ if ($WorldActors) {
         minVersion = '0.8'
         package = 'dev.engine_room.flywheel.actorcheck.mixin'
         compatibilityLevel = 'JAVA_25'
-        client = @('IndirectDrawMixin','ActorPhaseMixin')
+        client = $(if ($ActorStudy) {
+            @('StudyWorldMixin','StudyPaletteMixin','StudyDirectMixin','StudyCommandsMixin',
+              'StudyEngineMixin','StudyEntityMixin','StudyFeaturesMixin','StudyGeometryMixin')
+        } else { @('IndirectDrawMixin','ActorPhaseMixin') })
         injectors = @{ defaultRequire = 1 }
     } | ConvertTo-Json | Set-Content "$classes/actor.indirect.mixins.json" -Encoding ascii
 }
@@ -162,7 +176,11 @@ foreach ($role in $actorRoles) {
     if ($YsmMaid) { $launch.args = @('-Dactor.ysmMaid=true') + $launch.args }
     if ($ExactReturn) { $launch.args = @('-Dactor.exactReturn=true') + $launch.args }
     if ($WorldActors -and $role -ne 'Server') {
-        $launch.args = @('-Dflywheel.actor.indirect=true', '-Ddoki.verifyIndirect=true') + $launch.args
+        $launch.args = @('-Ddoki.verifyIndirect=true') + $launch.args
+        if (!$ActorAuto) {
+            $launch.args = @('-Dflywheel.actor.indirect=true', "-Dflywheel.actor.palette=$([bool]$ActorPalette)") + $launch.args
+        }
+        if ($StudyFrozen) { $launch.args = @('-Dactor.study.frozen=true') + $launch.args }
     }
     if ($ProtectedActors -and $role -ne 'Server') {
         Copy-Item -LiteralPath "$PSScriptRoot/../protected/writes.jfc" -Destination $dir
@@ -175,6 +193,7 @@ foreach ($role in $actorRoles) {
         $launch.args = @("-D$HostProperty=true") + $launch.args
     }
     if ($role -ne 'Server' -and $ShaderPack) {
+        if ($Mode -eq 'host') { $launch.args = @('-Dflywheel.actor.indirect=false') + $launch.args }
         $launch.args = @("-Dactor.expectedBackend=$ExpectedBackend") + $launch.args
         if ($LocalAvatar -and ('RP_MODE=3' -in $PackOptions -or
                 ('NORMAL_MAPPING=true' -in $PackOptions -and 'SPECULAR_MAPPING=true' -in $PackOptions))) {
@@ -190,7 +209,7 @@ foreach ($role in $actorRoles) {
     }
     if ($role -ne 'Server') {
         $options = @(Get-Content -LiteralPath "$dir/options.txt" | Where-Object { $_ -notmatch '^(lang|overrideWidth|overrideHeight):' })
-        if ($HandLive) {
+        if ($HandLive -or $ActorStudy) {
             $options = @($options | Where-Object { $_ -notmatch '^(maxFps|enableVsync):' }) + @('maxFps:260','enableVsync:false')
         }
         ($options + @("lang:$Language", "overrideWidth:$Width", "overrideHeight:$Height")) |
@@ -233,7 +252,7 @@ function Wait-ActorMilestone([string] $Role, [string] $Pattern) {
         foreach ($entry in $script:launched.GetEnumerator()) {
             $log = "$base/$($entry.Key)/$($entry.Key).log"
             $body = if (Test-Path $log) { Get-Content $log -Raw }
-            if ($body -match 'ACTOR_FAIL|java\.lang\.OutOfMemoryError|Encountered an unexpected exception|Failed to load mods|ModLoadingException: Loading errors|Game crashed! Crash report saved') {
+            if ($body -match 'ACTOR_FAIL|Couldn''t connect to server|java\.lang\.OutOfMemoryError|Encountered an unexpected exception|Failed to load mods|ModLoadingException: Loading errors|Game crashed! Crash report saved') {
                 throw "See $log"
             }
             if ($entry.Key -eq $Role -and $body -match $Pattern) { return }
@@ -291,10 +310,16 @@ try {
         $lines = Get-Content "$base/$role/$role.log"
         if ($lines -match 'ACTOR_FAIL|Encountered an unexpected exception') { throw "See $role.log" }
         $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC|DOKI_WORLD|BLADE_|MAID_|HAND_TIMING_|HAND_FIXTURE_|HAND_ATLAS_|HAND_FRAME_PASS|SUBMISSION_PASS' }
-        if ($WorldActors -and $role -eq 'ViewerA') {
+        if ($ActorStudy -and $role -eq 'ViewerA') {
+            if (!($lines -match 'ACTOR_STUDY_PASS') -or @($lines -match 'ACTOR_STUDY actors=').Count -ne 12) { throw 'Incomplete study' }
+        } elseif ($WorldActors -and $role -eq 'ViewerA') {
             $expected = if ($ShaderPack) { $ExpectedBackend } else { 'flywheel:indirect' }
             if (!($lines -match "ACTOR_MDI backend=$expected shadow=false .*samples=[1-9]")) { throw 'No visible indirect actor samples' }
             if ($ShaderPack -and !($lines -match "ACTOR_MDI backend=$expected shadow=true .*samples=[1-9]")) { throw 'No indirect shadow samples' }
+            $wolves = if ($ActorPalette) { 'commands=1 instances=2' } else { 'commands=55 instances=110' }
+            $wolves += ' max=2 indices=11352 samples=[1-9]'
+            if (!($lines -match "ACTOR_MDI backend=$expected shadow=false $wolves")) { throw 'Missing shared wolves' }
+            if ($ShaderPack -and !($lines -match "ACTOR_MDI backend=$expected shadow=true $wolves")) { throw 'Missing shared wolf shadows' }
         }
     }
     if ($ProtectedActors) {
