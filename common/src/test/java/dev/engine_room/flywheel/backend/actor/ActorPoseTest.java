@@ -2,6 +2,7 @@ package dev.engine_room.flywheel.backend.actor;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.util.Arrays;
 
 import org.joml.Matrix3f;
@@ -85,6 +86,56 @@ class ActorPoseTest {
 		pose.write(data.clear(), 128);
 		assertEquals(0, data.getFloat(32 + 60));
 		assertThrows(IllegalArgumentException.class, () -> pose.reset(0, 0, 0, 0, 0, 0, 0));
+	}
+
+	@Test
+	void fullPaletteUsesAffinePaddingWithoutCorruptingTheDirectPath() {
+		var geometry = new ActorGeometry(new int[]{4, 4}, (slot, vertex) -> {
+			for (int i = 0; i < 4; ++i) {
+				vertex.vertex(slot + (i & 1) * 6, 2 + (i >> 1) * 8, -2, -1, 0, 0, 0, 0, 1);
+			}
+		});
+		assertEquals(8, geometry.whole.vertexCount());
+		pose.reset(2, 1, 1, 1, 1, 0, 0);
+		pose.set(0, new Matrix4f().translation(2, 3, 5), new Matrix3f(), 0x80A200FF);
+		pose.show(0);
+		pose.show(1);
+		var stream = FloatBuffer.allocate(2 + 4 * ActorPose.STRIDE);
+		stream.position(2);
+		pose.palette(stream, geometry, false);
+		assertEquals(3, stream.get(2 + 3));
+		assertEquals(6, stream.get(2 + 7));
+		assertEquals(-2, stream.get(2 + 11));
+		assertEquals(5, stream.get(2 + 15));
+		assertEquals(255, stream.get(2 + 19));
+		assertEquals(0x80A2, stream.get(2 + 23));
+		assertEquals(-1, stream.get(2 + ActorPose.STRIDE + 15));
+		assertTrue(pose.preparePage(0));
+		pose.write(data, 0);
+		assertEquals(0, data.getFloat(32 + 12));
+		assertEquals(1, data.getFloat(32 + 60));
+		pose.reset(2, 1, 1, 1, 1, 0, 0);
+		pose.show(0);
+		pose.palette(stream, geometry, false);
+		assertEquals(stream.capacity(), stream.position());
+		assertEquals(-1, stream.get(2 + 2 * ActorPose.STRIDE + 15));
+		assertEquals(5, stream.get(2 + 15));
+	}
+
+	@Test
+	void onlyNativeWorldLightNeedsAnExtraHalfTexel() {
+		assertEquals(0x00f80028, ActorPose.worldLight(0x00f00020, true));
+		assertEquals(0x00080008, ActorPose.worldLight(0, true));
+		assertEquals(0x00f00020, ActorPose.worldLight(0x00f00020, false));
+		assertEquals(0x00f800f8, ActorPose.worldLight(0xffffffff, true));
+	}
+
+	@Test
+	void actorGeometryValidatesItsReplaySource() {
+		assertThrows(IllegalArgumentException.class, () -> new ActorGeometry(new int[]{4}, (slot, vertex) -> {}));
+		assertThrows(IllegalArgumentException.class, () -> new ActorGeometry(new int[]{4}, (slot, vertex) -> {
+			for (int i = 0; i < 4; i++) vertex.vertex(Float.NaN, 0, 0, -1, 0, 0, 0, 1, 0);
+		}));
 	}
 
 	@Test

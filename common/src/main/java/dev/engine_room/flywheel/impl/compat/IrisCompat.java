@@ -8,6 +8,7 @@ import com.mojang.blaze3d.opengl.GlTexture;
 
 import dev.engine_room.flywheel.impl.FlwImpl;
 import net.irisshaders.iris.api.v0.IrisApi;
+import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.pathways.HandRenderer;
 import net.irisshaders.iris.pbr.texture.PBRTextureManager;
 import net.irisshaders.iris.shaderpack.materialmap.NamespacedId;
@@ -66,7 +67,19 @@ public final class IrisCompat {
 		return Internals.shadowView();
 	}
 
+	public static boolean availableActorPalette() {
+		return ACTIVE && Internals.availableActorPalette();
+	}
+
 	private static final class Internals {
+		static boolean availableActorPalette() {
+			// The official Colorwheel 1.3.2 pipeline shifts shader-pack SSBOs by ten.
+			return Iris.getCurrentPack().map(pack -> {
+				var buffers = pack.getBufferObjects();
+				return buffers == null || !buffers.containsKey(5) && !buffers.containsKey(15);
+			}).orElse(false);
+		}
+
 		static Matrix4fc shadowView() {
 			return ShadowRenderer.MODELVIEW;
 		}

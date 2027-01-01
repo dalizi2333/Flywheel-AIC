@@ -76,7 +76,9 @@ foreach ($file in @($Backend) + $Downstream) {
         }
         if ($isBackend) {
             if (($ids -join ',') -ne 'flywheel,flywheel_aic' -or
-                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.6"' -or
+                    $toml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"1\.0\.7\.7"' -or
+                    !$zip.GetEntry('dev/engine_room/flywheel/backend/actor/WorldActors.class') -or
+                    !$zip.GetEntry('assets/flywheel/flywheel/instance/actor.vert') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/api/gui/BundledPage.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/api/gui/BundledPanel.class') -or
                     !$zip.GetEntry('dev/engine_room/flywheel/backend/actor/ActorRenderer.class') -or
@@ -100,8 +102,9 @@ foreach ($file in @($Backend) + $Downstream) {
                     ($ids -contains 'ysm_aic' -and $ids.Count -ne 1)) { throw "Incorrect host IDs in $file" }
             $side = if ($ids -contains 'vanillin') { 'CLIENT' } else { 'BOTH' }
             $range = if ($ids -contains 'vanillin') { '[1.0.7,1.1)' }
+                elseif ($ids -contains 'dokimobs_aic') { '[1.0.7.7,1.1)' }
                 elseif ($ids -contains 'tacz_aic' -or $ids -contains 'slashblade_aic' -or $ids -contains 'touhou_little_maid_aic' -or
-                        $ids -contains 'dokimobs_aic' -or $ids -contains 'ysm_aic') { '[1.0.7.6,1.1)' }
+                        $ids -contains 'ysm_aic') { '[1.0.7.6,1.1)' }
                 else { '[1.0.7.1,1.1)' }
             $required = @($toml -split '(?m)^\s*\[\[' | Where-Object {
                 $_ -match '^dependencies\."?([^"\]]+)"?\]\]' -and $Matches[1] -in $ids -and

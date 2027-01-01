@@ -268,7 +268,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
 
 		lateInit().framePlan.execute(taskExecutor, context);
 		var actors = lateInit().actors;
-		if (actors != null) actors.actors.begin(context);
+		if (actors != null) actors.begin(context);
 	}
 
 	/**
@@ -277,8 +277,11 @@ public class VisualizationManagerImpl implements VisualizationManager {
 	private void render(RenderContext context) {
 		taskExecutor.syncUntil(frameFlag::isRaised);
 		var initialized = lateInit();
-		if (initialized.actors != null) initialized.actors.finish(initialized.engine, context);
-		initialized.engine.render(context);
+		if (initialized.actors == null) {
+			initialized.engine.render(context);
+		} else {
+			initialized.actors.render(initialized.engine, context);
+		}
 	}
 
 	private void renderCrumbling(RenderContext context, Long2ObjectMap<SortedSet<BlockDestructionProgress>> destructionProgress) {
@@ -346,7 +349,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
 		entities.invalidate();
 		effects.invalidate();
 		if (lateInit != null) {
-			if (lateInit.actors != null) lateInit.actors.actors.close();
+			if (lateInit.actors != null) lateInit.actors.close();
 			lateInit.engine.delete();
 		}
 	}

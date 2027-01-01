@@ -23,19 +23,54 @@ public final class ActorGeometry {
 	}
 
 	final Part[] parts;
+	final QuadMesh whole;
 	private final Source source;
 
 	public ActorGeometry(int[] counts, Source source) {
-		ActorMesh.pages(counts);
+		var pages = ActorMesh.pages(counts);
 		this.source = source;
 		parts = new Part[counts.length];
 		for (int i = 0; i < counts.length; ++i) {
 			parts[i] = new Part(i, counts[i]);
 		}
+		whole = new Whole(pages[pages.length - 1]);
 	}
 
 	public int partCount() {
 		return parts.length;
+	}
+
+	private final class Whole implements QuadMesh {
+		private final int count;
+		private final Vector4f bounds = new Vector4f();
+
+		Whole(int count) {
+			this.count = count;
+			for (var part : parts) {
+				var s = part.sphere;
+				float reach = (float) Math.sqrt(s.x * s.x + s.y * s.y + s.z * s.z) + s.w;
+				bounds.w = Math.max(bounds.w, reach);
+			}
+		}
+
+		@Override
+		public int vertexCount() {
+			return count;
+		}
+
+		@Override
+		public Vector4fc boundingSphere() {
+			return bounds;
+		}
+
+		@Override
+		public void write(MutableVertexList list) {
+			int base = 0;
+			for (Part part : parts) {
+				part.write(list, base, part.slot);
+				base += part.count;
+			}
+		}
 	}
 
 	final class Part implements QuadMesh {
@@ -64,12 +99,16 @@ public final class ActorGeometry {
 
 		@Override
 		public void write(MutableVertexList list) {
+			write(list, 0, 0);
+		}
+
+		void write(MutableVertexList list, int base, int slotId) {
 			var writer = new Vertex() {
-				int at;
+				int at = base;
 
 				@Override
 				public void vertex(float x, float y, float z, int argb, float u, float v, float nx, float ny, float nz) {
-					if (at >= count) throw new IllegalStateException("Changed actor source");
+					if (at - base >= count) throw new IllegalStateException("Changed actor source");
 					list.x(at, x);
 					list.y(at, y);
 					list.z(at, z);
@@ -83,12 +122,12 @@ public final class ActorGeometry {
 					list.normalY(at, ny);
 					list.normalZ(at, nz);
 					list.light(at, 0);
-					list.overlay(at, 0);
+					list.overlay(at, slotId);
 					at++;
 				}
 			};
 			source.write(slot, writer);
-			if (writer.at != count) throw new IllegalStateException("Changed actor source");
+			if (writer.at - base != count) throw new IllegalStateException("Changed actor source");
 		}
 	}
 

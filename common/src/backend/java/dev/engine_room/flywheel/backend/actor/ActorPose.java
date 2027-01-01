@@ -1,6 +1,7 @@
 package dev.engine_room.flywheel.backend.actor;
 
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.util.Arrays;
 
 import org.joml.Matrix3fc;
@@ -66,7 +67,6 @@ public final class ActorPose {
 		status[slot] |= 1;
 	}
 
-	/** Hidden by default. A visibility bit without a matrix must not resurrect an old pose. */
 	/** Keep luminous parts in their authored order without splitting the mesh or growing the palette. */
 	public void set(int slot, Matrix4fc position, Matrix3fc normal, int packedLight) {
 		set(slot, position, normal);
@@ -75,6 +75,7 @@ public final class ActorPose {
 		data[at + 23] = packedLight >>> 16;
 	}
 
+	/** Hidden by default. A visibility bit without a matrix must not resurrect an old pose. */
 	public void show(int slot) {
 		check(slot);
 		status[slot] |= 2;
@@ -92,7 +93,40 @@ public final class ActorPose {
 		return status[slot] == 3;
 	}
 
-	void place(PosedInstance instance, int slot, Matrix4fc position, Matrix3fc normal, float x, float y, float z) {
+	// The bottom row is redundant in an affine matrix. Carry the local sphere in
+	// those four floats for the compute shader without growing the pose payload.
+	void palette(FloatBuffer out, ActorGeometry geometry, boolean centerLight) {
+		int first = out.position();
+		out.put(data, 0, count * STRIDE);
+		for (int i = 0; i < count; ++i) {
+			var sphere = geometry.parts[i].boundingSphere();
+			int at = first + i * STRIDE;
+			out.put(at + 3, sphere.x());
+			out.put(at + 7, sphere.y());
+			out.put(at + 11, sphere.z());
+			out.put(at + 15, visible(i) ? sphere.w() : -1);
+			if (centerLight && out.get(at + 19) >= 0) {
+				out.put(at + 19, out.get(at + 19) + 8);
+				out.put(at + 23, out.get(at + 23) + 8);
+			}
+		}
+	}
+
+	// 26.1's entity shader samples the texel center. Native Flywheel divides by
+	// 256 without that half-texel shift. Colorwheel consumes separate light UVs.
+	static int worldLight(int packed, boolean centerLight) {
+		if (!centerLight) return packed;
+		int block = Math.min(240, packed & 65535), sky = Math.min(240, packed >>> 16);
+		return (block + 8) | ((sky + 8) << 16);
+	}
+
+	void appearance(ActorInstance instance, boolean centerLight) {
+		instance.color(red, green, blue, alpha);
+		instance.overlay(overlay);
+		instance.light(worldLight(light, centerLight));
+	}
+
+	void place(PosedInstance instance, int slot, Matrix4fc position, Matrix3fc normal, float x, float y, float z, boolean centerLight) {
 		int at = slot * STRIDE;
 		instance.pose.set(data, at).mulLocal(position).translateLocal(x, y, z);
 		instance.normal.set(data[at + 16], data[at + 17], data[at + 18],
@@ -100,7 +134,8 @@ public final class ActorPose {
 				data[at + 24], data[at + 25], data[at + 26]).mulLocal(normal);
 		instance.color(red, green, blue, alpha);
 		instance.overlay(overlay);
-		instance.light(data[at + 19] < 0 ? light : ((int) data[at + 19] | (int) data[at + 23] << 16));
+		int packed = data[at + 19] < 0 ? light : ((int) data[at + 19] | (int) data[at + 23] << 16);
+		instance.light(worldLight(packed, centerLight));
 		instance.setChanged();
 	}
 

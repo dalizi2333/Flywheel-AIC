@@ -16,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 
+import dev.engine_room.flywheel.api.backend.Engine;
 import dev.engine_room.flywheel.api.backend.RenderContext;
 import dev.engine_room.flywheel.api.material.CardinalLightingMode;
 import dev.engine_room.flywheel.api.material.Transparency;
@@ -40,6 +41,21 @@ import net.minecraft.world.level.Level;
  */
 public final class WorldActors {
 	private static final ThreadLocal<WorldActors> CURRENT = new ThreadLocal<>();
+	private static final Set<String> ENTITY_FLAGS = Set.of("NO_CARDINAL_LIGHTING", "NO_OVERLAY");
+	private static final Map<String, String> CUTOUT = Map.of("ALPHA_CUTOUT", "0.1");
+	private static volatile boolean shaderHost;
+
+	/** Called by an interested client host before a world is loaded. Does not touch GL or choose a backend. */
+	public static void requestShaderPass() {
+		shaderHost = true;
+	}
+
+	/** Automatic selection only for the shader path and only where the full palette fits. */
+	public static boolean enabled(boolean shaders, boolean paletteAvailable) {
+		var explicit = System.getProperty("flywheel.actor.indirect");
+		return explicit == null ? shaderHost && shaders && paletteAvailable && ActorPalette.supported()
+				: Boolean.parseBoolean(explicit);
+	}
 
 	private final Map<Key, Batch> batches = new HashMap<>();
 	private final Function<Identifier, VisualizationContext> contexts;
@@ -49,16 +65,19 @@ public final class WorldActors {
 	private final Matrix3f normal = new Matrix3f();
 	private boolean shadowSpace;
 	private final VisualizationContext world;
+	private final @Nullable ActorPalette palette;
 	private RenderContext frame;
 	private Vec3i origin;
 	private boolean ready, shadowDone, mainDone;
 
 	public WorldActors(VisualizationContext world, Function<Identifier, VisualizationContext> contexts,
-			Runnable awaitFrame, @Nullable Supplier<Matrix4fc> shadowView) {
+			Runnable awaitFrame, @Nullable Supplier<Matrix4fc> shadowView, boolean paletteAvailable) {
 		this.world = world;
 		this.contexts = contexts;
 		this.awaitFrame = awaitFrame;
 		this.shadowView = shadowView;
+		palette = paletteAvailable && Boolean.parseBoolean(System.getProperty("flywheel.actor.palette", "true")) && ActorPalette.supported()
+				? new ActorPalette() : null;
 	}
 
 	/** Render-thread lookup. Always re-check for every layer and never retain this reference. */
@@ -83,8 +102,8 @@ public final class WorldActors {
 				&& (pipeline.getColorTargetState().equals(base.getColorTargetState())
 						|| pipeline.getColorTargetState().equals(RenderPipelines.ENTITY_TRANSLUCENT.getColorTargetState()))
 				&& pipeline.getSamplers().contains("Sampler0") && base.getSamplers().containsAll(pipeline.getSamplers())
-				&& Set.of("NO_CARDINAL_LIGHTING", "NO_OVERLAY", "PER_FACE_LIGHTING").containsAll(defines.flags())
-				&& (defines.values().isEmpty() || defines.values().equals(Map.of("ALPHA_CUTOUT", "0.1")));
+				&& ENTITY_FLAGS.containsAll(defines.flags())
+				&& (defines.values().isEmpty() || defines.values().equals(CUTOUT));
 	}
 
 	public void begin(RenderContext frame) {
@@ -93,6 +112,7 @@ public final class WorldActors {
 		shadowSpace = false;
 		position.identity();
 		normal.identity();
+		if (palette != null) palette.begin();
 		CURRENT.set(this);
 	}
 
@@ -129,8 +149,9 @@ public final class WorldActors {
 				normal.identity();
 			}
 		}
-		var key = new Key(entity, geometry, pipeline, texture);
-		var batch = batches.computeIfAbsent(key, k -> new Batch(k, contexts.apply(k.entity)));
+		var stream = palette != null && palette.fits(geometry.partCount()) ? palette : null;
+		var key = new Key(entity, geometry, pipeline, texture, stream);
+		var batch = batches.computeIfAbsent(key, k -> new Batch(k, contexts.apply(k.entity), shadowView == null));
 		var camera = frame.cameraRenderState().pos;
 		batch.place(pose, shadow, position, normal, (float) (camera.x - origin.getX()), (float) (camera.y - origin.getY()),
 				(float) (camera.z - origin.getZ()));
@@ -155,9 +176,15 @@ public final class WorldActors {
 		frame = null;
 	}
 
+	public void render(Engine engine, RenderContext context) {
+		if (palette == null) engine.render(context);
+		else palette.render(engine, context);
+	}
+
 	public void close() {
 		end();
 		clear();
+		if (palette != null) palette.close();
 	}
 
 	private void clear() {
@@ -165,17 +192,22 @@ public final class WorldActors {
 		batches.clear();
 	}
 
-	private record Key(Identifier entity, ActorGeometry geometry, RenderPipeline pipeline, Identifier texture) {
+	private record Key(Identifier entity, ActorGeometry geometry, RenderPipeline pipeline, Identifier texture, @Nullable ActorPalette palette) {
 	}
 
 	private static final class Batch {
 		private final VisualizationContext context;
 		private final List<PosedInstance[]> slots = new ArrayList<>();
+		private final List<ActorInstance> actors = new ArrayList<>();
+		private final Key key;
+		private final boolean centerLight;
 		private final Model[] models;
 		private int used;
 		private boolean shadow;
 
-		Batch(Key key, VisualizationContext context) {
+		Batch(Key key, VisualizationContext context, boolean centerLight) {
+			this.centerLight = centerLight;
+			this.key = key;
 			this.context = context;
 			var pipeline = key.pipeline;
 			boolean translucent = pipeline.getColorTargetState().blendFunction().isPresent();
@@ -190,6 +222,10 @@ public final class WorldActors {
 					.cutout(pipeline.getShaderDefines().values().isEmpty() ? CutoutShaders.OFF : CutoutShaders.ONE_TENTH)
 					.transparency(translucent ? Transparency.TRANSLUCENT : Transparency.OPAQUE)
 					.build();
+			if (key.palette != null) {
+				models = new Model[]{new SimpleModel(List.of(new Model.ConfiguredMesh(material, key.geometry.whole)))};
+				return;
+			}
 			var parts = key.geometry.parts;
 			models = new Model[parts.length];
 			for (int i = 0; i < parts.length; i++) {
@@ -200,6 +236,17 @@ public final class WorldActors {
 		void place(ActorPose pose, boolean shadow, Matrix4f position, Matrix3f normal, float x, float y, float z) {
 			if (used != 0 && this.shadow != shadow) used = 0;
 			this.shadow = shadow;
+			if (key.palette != null) {
+				if (used == actors.size()) actors.add(context.instancerProvider().instancer(ActorInstance.TYPE, models[0]).createInstance());
+				var instance = actors.get(used++);
+				pose.appearance(instance, centerLight);
+				instance.pose.set(position).translateLocal(x, y, z);
+				instance.normal.set(normal);
+				instance.first = key.palette.append(key.geometry, pose, centerLight);
+				instance.count = key.geometry.partCount();
+				instance.setChanged();
+				return;
+			}
 			if (used == slots.size()) slots.add(new PosedInstance[models.length]);
 			var instances = slots.get(used++);
 			for (int i = 0; i < instances.length; ++i) {
@@ -207,7 +254,7 @@ public final class WorldActors {
 					if (instances[i] == null) {
 						instances[i] = context.instancerProvider().instancer(InstanceTypes.POSED, models[i]).createInstance();
 					}
-					pose.place(instances[i], i, position, normal, x, y, z);
+					pose.place(instances[i], i, position, normal, x, y, z, centerLight);
 				} else if (instances[i] != null) {
 					instances[i].delete();
 					instances[i] = null;
@@ -217,13 +264,14 @@ public final class WorldActors {
 
 		boolean finish(boolean shadow) {
 			if (this.shadow != shadow) used = 0;
+			while (actors.size() > used) actors.removeLast().delete();
 			while (slots.size() > used) {
 				for (var instance : slots.removeLast()) {
 					if (instance != null) instance.delete();
 				}
 			}
 			used = 0;
-			return slots.isEmpty();
+			return slots.isEmpty() && actors.isEmpty();
 		}
 
 		void clear() {
