@@ -9,6 +9,7 @@
     "CameraAccessor",
     "CameraMixin",
     "CameraRenderStateMixin",
+    "EntityRenderDispatcherMixin",
     "FogRendererMixin",
     "GlStateManagerAccessor",
     "GlStateManagerMixin",

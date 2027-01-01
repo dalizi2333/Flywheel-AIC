@@ -14,6 +14,7 @@ param(
     [ValidatePattern('^[a-z]{2,3}_[a-z]{2,3}$')][string] $Language = 'en_us',
     [switch] $SecondViewer,
     [switch] $WorldActors,
+    [ValidatePattern('^[a-z0-9_.-]+:[a-z0-9_./-]+$')][string[]] $CheckWorld = @(),
     [switch] $ActorPalette,
     [switch] $ActorSolve,
     [switch] $ActorAuto,
@@ -122,6 +123,12 @@ if ($ShaderPack) {
     if ([IO.Path]::GetExtension($ShaderPack) -ne '.zip') { throw 'Supply a shader ZIP' }
     $Sources += "$PSScriptRoot/shaders"
 }
+if ($CheckWorld) {
+    if ($WorldActors -or $Mode -ne 'flywheel' -or !$ShaderPack -or $ExpectedBackend -ne 'colorwheel:indirect') {
+        throw 'Use -CheckWorld with the automatic Colorwheel path, a shader pack and no forced backend'
+    }
+    $Sources += "$PSScriptRoot/world"
+}
 if ($WorldActors) {
     if ($Mode -ne 'flywheel' -or $HostProperty -or $SecondViewer) { throw 'Use one isolated indirect scene' }
     $Sources += $(if ($ActorStudy) { "$PSScriptRoot/study" } else { "$PSScriptRoot/indirect" })
@@ -157,14 +164,16 @@ if ($LocalAvatar) {
         injectors = @{ defaultRequire = 1 }
     } | ConvertTo-Json | Set-Content "$classes/actor.lighting.mixins.json" -Encoding ascii
 }
-if ($WorldActors) {
+if ($WorldActors -or $CheckWorld) {
     @('[[mixins]]', 'config="actor.indirect.mixins.json"') | Add-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
     @{
         required = $true
         minVersion = '0.8'
         package = 'dev.engine_room.flywheel.actorcheck.mixin'
         compatibilityLevel = 'JAVA_25'
-        client = @(if ($ActorStudy) {
+        client = @(if ($CheckWorld) {
+            @('WorldHostMixin','WorldCommandMixin')
+        } elseif ($ActorStudy) {
             $studyMixins = @('StudyWorldMixin','StudyPaletteMixin','StudyDirectMixin','StudyCommandsMixin',
               'StudyEngineMixin','StudyEntityMixin','StudyFeaturesMixin','StudyGeometryMixin','StudySolverMixin')
             if ($StudyFrozen -and $ActorSolve -and $ShaderPack) { $studyMixins += 'DokiStudyCapture' }
@@ -227,6 +236,7 @@ foreach ($role in $actorRoles) {
     if ($LegacyActors) { $launch.args = @('-Dactor.legacy=true') + $launch.args }
     if ($YsmMaid) { $launch.args = @('-Dactor.ysmMaid=true') + $launch.args }
     if ($ExactReturn) { $launch.args = @('-Dactor.exactReturn=true') + $launch.args }
+    if ($CheckWorld -and $role -ne 'Server') { $launch.args = @('-Dactor.checkWorld=true') + $launch.args }
     if ($WorldActors -and $role -ne 'Server') {
         $launch.args = @('-Ddoki.verifyIndirect=true') + $launch.args
         if (!$ActorAuto) {
@@ -387,7 +397,14 @@ try {
         $lines = Get-Content "$base/$role/$role.log"
         if ($lines -match 'ACTOR_FAIL|Encountered an unexpected exception') { throw "See $role.log" }
         $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC|DOKI_WORLD|BLADE_|MAID_|HAND_TIMING_|HAND_FIXTURE_|HAND_ATLAS_|HAND_FRAME_PASS|SUBMISSION_PASS' }
-        if ($ActorStudy -and $role -eq 'ViewerA') {
+        if ($CheckWorld -and $role -eq 'ViewerA') {
+            foreach ($entity in $CheckWorld) {
+                foreach ($shadow in 'false','true') {
+                    $match = 'ACTOR_WORLD backend=colorwheel:indirect entity=' + [regex]::Escape($entity) + " shadow=$shadow .*samples=[1-9]"
+                    if (!($lines -match $match)) { throw "No visible Colorwheel commands for $entity shadow=$shadow" }
+                }
+            }
+        } elseif ($ActorStudy -and $role -eq 'ViewerA') {
             $blocks = if ($ActorAuto) { 6 } elseif ($ActorSolve) { 16 } else { 12 }
             if ($ActorAuto -and !($lines -match 'ACTOR_PACK_RETURN_PASS')) { throw 'Missing shader toggle check' }
             if (!($lines -match 'ACTOR_STUDY_PASS') -or @($lines -match 'ACTOR_STUDY actors=').Count -ne $blocks) { throw 'Incomplete study' }

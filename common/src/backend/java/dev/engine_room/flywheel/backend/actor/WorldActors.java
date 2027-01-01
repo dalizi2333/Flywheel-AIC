@@ -32,7 +32,10 @@ import dev.engine_room.flywheel.lib.model.SimpleModel;
 import dev.engine_room.flywheel.lib.util.IdentifierUtil;
 import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.Vec3i;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.Level;
 
@@ -72,6 +75,7 @@ public final class WorldActors {
 	private final VisualizationContext world;
 	private final @Nullable ActorPalette palette;
 	private RenderContext frame;
+	private @Nullable EntityRenderState entity;
 	private Vec3i origin;
 	private boolean ready, shadowDone, mainDone;
 
@@ -91,6 +95,28 @@ public final class WorldActors {
 		if (actors == null || actors.frame.level() != level || actors.mainDone) return null;
 		if (ShadersModHelper.isRenderingShadowPass() && actors.shadowDone) return null;
 		return actors;
+	}
+
+	/** Entity type for equipment submitted synchronously by a world renderer. Never infer it from the local player. */
+	public @Nullable Identifier entityType() {
+		if (entity == null || entity.entityType == null || entity.outlineColor != 0) return null;
+		return BuiltInRegistries.ENTITY_TYPE.getKey(entity.entityType);
+	}
+
+	/** Dispatcher hook. Nested submissions restore the outer owner, including on exceptional exit. */
+	public static void duringEntity(EntityRenderState state, CameraRenderState camera, Runnable submit) {
+		var actors = CURRENT.get();
+		if (actors == null) {
+			submit.run();
+			return;
+		}
+		var previous = actors.entity;
+		try {
+			actors.entity = camera == actors.frame.cameraRenderState() || ShadersModHelper.isRenderingShadowPass() ? state : null;
+			submit.run();
+		} finally {
+			actors.entity = previous;
+		}
 	}
 
 	public static boolean supports(RenderPipeline pipeline) {
@@ -189,6 +215,7 @@ public final class WorldActors {
 
 	public void end() {
 		if (CURRENT.get() == this) CURRENT.remove();
+		entity = null;
 		frame = null;
 	}
 
