@@ -16,6 +16,13 @@ public final class ClientScene {
 	private long previous;
 	private int direct, shadowBaseline, suppressedBaseline;
 
+	public ClientScene() {
+		if (Boolean.getBoolean("actor.checkWorld")) {
+			ActorViewer.skipActor = Samples::skipCaster;
+			ActorViewer.measureActor = Samples::measure;
+		}
+	}
+
 	@SubscribeEvent
 	public void begin(RenderFrameEvent.Pre event) {
 		previous = PlayerModels.packStats().solved();
@@ -72,6 +79,11 @@ public final class ClientScene {
 		}
 		LOG.info("ACTOR_LIGHTING_PASS {} litSamples={} shadowSamples={} material={} glErrors={}",
 				stats, Samples.lit, Samples.shadow, Samples.maps, Samples.errors);
+		long indirect = PlayerModels.indirectSubmissions();
+		LOG.info("ACTOR_LIGHTING_INDIRECT accepted={}", indirect);
+		if (Boolean.getBoolean("actor.checkWorld")) {
+			check(indirect > 0 && indirect == stats.world() + stats.shadows(), "Body bypassed the world pass");
+		} else check(indirect == 0, "Unexpected world path in fallback test");
 		if (Boolean.getBoolean("actor.expectMaps")) check(Samples.maps >= 3, "Missing actor or hand PBR maps");
 		check(Samples.errors == 0, "GL error or wrong depth target");
 		return true;

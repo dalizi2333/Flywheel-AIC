@@ -15,6 +15,7 @@ import dev.engine_room.flywheel.api.backend.Backend;
 import dev.engine_room.flywheel.api.backend.BackendManager;
 import dev.engine_room.flywheel.api.model.Mesh;
 import dev.engine_room.flywheel.backend.actor.ActorGeometry;
+import dev.engine_room.flywheel.backend.actor.SkinnedGeometry;
 import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
@@ -46,20 +47,37 @@ public final class WorldTrace {
 
 	public static void accept(Identifier entity, ActorGeometry mesh, Identifier texture) {
 		try {
-			int count = ((Mesh) whole.get(mesh)).vertexCount() / 4 * 6;
-			int image = ((GlTexture) Minecraft.getInstance().getTextureManager().getTexture(texture).getTexture()).glId();
-			var key = new Key(ShadersModHelper.isRenderingShadowPass(), image, count);
-			submitted.computeIfAbsent(key, ignored -> new HashSet<>()).add(new Host(entity, texture.getNamespace()));
+			accept(entity, (Mesh) whole.get(mesh), texture);
 		} catch (IllegalAccessException failure) {
 			throw new AssertionError(failure);
 		}
 	}
 
-	public static void before(int start, int end, long stride) {
-		if (submitted.isEmpty() || end <= start || GL46C.glGetQueryi(GL46C.GL_SAMPLES_PASSED, GL46C.GL_CURRENT_QUERY) != 0) return;
+	public static void skin(Identifier entity, SkinnedGeometry mesh, Identifier texture) {
+		try {
+			for (String name : new String[]{"solid", "blend"}) {
+				var f = SkinnedGeometry.class.getDeclaredField(name);
+				f.setAccessible(true);
+				if (f.get(mesh) instanceof Mesh layer) accept(entity, layer, texture);
+			}
+		} catch (ReflectiveOperationException failure) {
+			throw new AssertionError(failure);
+		}
+	}
+
+	private static void accept(Identifier entity, Mesh mesh, Identifier texture) {
+		int count = mesh.vertexCount() / 4 * 6;
+		int image = ((GlTexture) Minecraft.getInstance().getTextureManager().getTexture(texture).getTexture()).glId();
+		var key = new Key(ShadersModHelper.isRenderingShadowPass(), image, count);
+		submitted.computeIfAbsent(key, ignored -> new HashSet<>()).add(new Host(entity, texture.getNamespace()));
+	}
+
+	private static int checked;
+	public static boolean suppress(int start, int end, long stride) {
+		if (submitted.isEmpty() || end <= start || GL46C.glGetQueryi(GL46C.GL_SAMPLES_PASSED, GL46C.GL_CURRENT_QUERY) != 0) return false;
 		boolean shadow = ShadersModHelper.isRenderingShadowPass();
 		int image = GL46C.glGetIntegeri(GL46C.GL_TEXTURE_BINDING_2D, 0);
-		if (submitted.keySet().stream().noneMatch(k -> k.shadow == shadow && k.image == image)) return;
+		if (submitted.keySet().stream().noneMatch(k -> k.shadow == shadow && k.image == image)) return false;
 		// Ignore empty commands and reject ambiguous mixtures. Only attribute the
 		// measured samples if every live command matches the same accepted host.
 		int step = Math.toIntExact(stride) / Integer.BYTES;
@@ -73,21 +91,23 @@ public final class WorldTrace {
 				int count = buffer.get(i), n = buffer.get(i + 1);
 				if (count == 0 || n == 0) continue;
 				var hosts = submitted.get(new Key(shadow, image, count));
-				if (hosts == null || hosts.size() != 1) return;
+				if (hosts == null || hosts.size() != 1) return false;
 				Host host = hosts.iterator().next();
-				if (selected != null && !selected.equals(host)) return;
+				if (selected != null && !selected.equals(host)) return false;
 				selected = host;
 				largest = Math.max(largest, n);
 				total += count * n;
 			}
 		}
-		if (selected == null) return;
+		if (selected == null) return false;
 		visit = new Visit(selected, shadow, largest > 1);
-		if (seen.contains(visit)) return;
+		if (ActorViewer.skipActor != null && ActorViewer.skipActor.getAsBoolean()) return true;
+		if (seen.contains(visit) && (ActorViewer.measureActor == null || ++checked % 17 != 2)) return false;
 		instances = largest;
 		indices = total;
 		query = GL46C.glGenQueries();
 		GL46C.glBeginQuery(GL46C.GL_SAMPLES_PASSED, query);
+		return false;
 	}
 
 	public static void after() {
@@ -96,8 +116,8 @@ public final class WorldTrace {
 		int samples = GL46C.glGetQueryObjecti(query, GL46C.GL_QUERY_RESULT);
 		GL46C.glDeleteQueries(query);
 		query = 0;
-		if (samples <= 0) return;
-		seen.add(visit);
+		if (ActorViewer.measureActor != null) ActorViewer.measureActor.accept(samples);
+		if (samples <= 0 || !seen.add(visit)) return;
 		System.out.println("ACTOR_WORLD backend=" + Backend.REGISTRY.getIdOrThrow(BackendManager.currentBackend())
 				+ " entity=" + visit.host.entity + " shadow=" + visit.shadow + " texture=" + visit.host.namespace
 				+ " max=" + instances + " indices=" + indices + " samples=" + samples);

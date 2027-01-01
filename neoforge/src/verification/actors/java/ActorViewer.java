@@ -19,6 +19,9 @@ import static dev.engine_room.flywheel.actorcheck.Control.signal;
 
 @Mod(value = "aic_actor_check", dist = Dist.CLIENT)
 public final class ActorViewer {
+	static java.util.function.BooleanSupplier skipActor;
+	static java.util.function.IntConsumer measureActor;
+
 	interface Shaders {
 		boolean shadow();
 		String current();

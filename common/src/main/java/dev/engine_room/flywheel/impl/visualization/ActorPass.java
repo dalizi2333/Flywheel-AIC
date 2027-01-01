@@ -31,7 +31,7 @@ final class ActorPass {
 			return new ActorPass(new WorldActors(world, id -> world, awaitFrame, null, true), null);
 		}
 		if (!backend.toString().equals("colorwheel:indirect") || !IrisCompat.isShaderPackInUse()) return null;
-		boolean palette = IrisCompat.availableActorPalette();
+		boolean palette = IrisCompat.availableActorPalette(WorldActors.ACTOR_BINDING);
 		if (!WorldActors.enabled(true, palette)) return null;
 		try {
 			var entityContext = world.getClass().getMethod("getEntityVisualCtx", int.class);
@@ -42,7 +42,7 @@ final class ActorPass {
 				} catch (ReflectiveOperationException e) {
 					throw new IllegalStateException("Failed to obtain the Colorwheel entity context", e);
 				}
-			}, awaitFrame, IrisCompat::shadowView, palette), begin);
+			}, awaitFrame, IrisCompat::shadowView, palette, IrisCompat.availableActorPalette(WorldActors.SKIN_BINDING)), begin);
 		} catch (ReflectiveOperationException e) {
 			FlwImpl.LOGGER.warn("Keeping host actor submissions. Colorwheel lacks the expected entity pass API.", e);
 			return null;

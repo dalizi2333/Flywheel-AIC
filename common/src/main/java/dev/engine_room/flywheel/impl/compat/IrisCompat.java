@@ -72,16 +72,16 @@ public final class IrisCompat {
 		return Internals.shadowView();
 	}
 
-	public static boolean availableActorPalette() {
-		return ACTIVE && Internals.availableActorPalette();
+	public static boolean availableActorPalette(int binding) {
+		return ACTIVE && Internals.availableActorPalette(binding);
 	}
 
 	private static final class Internals {
-		static boolean availableActorPalette() {
+		static boolean availableActorPalette(int binding) {
 			// The official Colorwheel 1.3.2 pipeline shifts shader-pack SSBOs by ten.
 			return Iris.getCurrentPack().map(pack -> {
 				var buffers = pack.getBufferObjects();
-				return buffers == null || !buffers.containsKey(5) && !buffers.containsKey(15);
+				return buffers == null || !buffers.containsKey(binding - 10) && !buffers.containsKey(binding);
 			}).orElse(false);
 		}
 

@@ -40,6 +40,10 @@ public final class Samples {
 		int samples = glGetQueryObjecti(query, GL_QUERY_RESULT);
 		glDeleteQueries(query);
 		query = 0;
+		measure(samples);
+	}
+
+	static void measure(int samples) {
 		boolean dark = ActorViewer.shadowPass(), hand = SkinnedEntityPass.inHand();
 		if (dark) shadow += samples;
 		else if (!hand) {

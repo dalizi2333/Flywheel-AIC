@@ -1,6 +1,6 @@
 # YSM 在 Iris 中的实体光照、投影与景深
 
-适用于 Minecraft 26.1.2、NeoForge 26.1.2.126 和 Java 25。两端安装 [Flywheel-AIC 1.0.7.6](aic-install.md) 及[配套 YSM-AIC](https://github.com/dalizi2333/YesSteveModel/tree/codex/26.1.2-gpu-vertices/neoforge)。以下光影选件只放在客户端。实测版本为 Iris 1.11.4、Sodium 0.9.2 和可选的官方 Colorwheel 1.3.2。
+适用于 Minecraft 26.1.2、NeoForge 26.1.2.126 和 Java 25。两端安装 [Flywheel-AIC 1.0.7.8](aic-install.md) 及[配套 YSM-AIC](https://github.com/dalizi2333/YesSteveModel/tree/codex/26.1.2-gpu-vertices/neoforge)。以下光影选件只放在客户端。实测版本为 Iris 1.11.4、Sodium 0.9.2 和可选的官方 Colorwheel 1.3.2。
 
 ## 使用
 
@@ -16,14 +16,16 @@
 ## 绘制顺序
 
 - 生物提交时，YSM 保留宿主的姿态、受伤覆盖、光照、颜色和实体标识。主世界和阴影分别提交。骨骼、物理与动作按每个实例每帧最多求解一次。相机和太阳使用各自的视图变换。装备、名称和其他层仍由宿主控制。
-- [SkinnedEntityPass](../neoforge/src/main/java/dev/engine_room/flywheel/backend/actor/SkinnedEntityPass.java) 直接使用常驻网格和骨骼缓冲。[计算着色器](../neoforge/src/main/resources/assets/flywheel/pose/entity.comp) 把每顶点 36 字节的三角形数据转换为 Iris 当前的 56 字节扩展实体格式，包含法线、切线、UV 中心、分部件光照、颜色和标识。支持 GPU 调色板，也能上传已有 CPU 调色板。渲染线程复用输出缓冲，正式绘制无需读回蒙皮后的顶点。
+- 使用官方 Colorwheel 1.3.2、当前后端为 `colorwheel:indirect` 且槽位可用时，世界身体进入 [WorldActors](../common/src/backend/java/dev/engine_room/flywheel/backend/actor/WorldActors.java)。YSM 等待本次实体的姿态回调结束，读取一次已合成的宿主动作。两个阶段分别复制相同的骨骼结果，主画面无需重复推进动画。骨骼为 GPU 结果时直接复制缓冲区，每根 128 字节，CPU 结果则只上传现有姿态。透明与不透明部件共用本次提交的骨骼数据。
+- [SkinnedGeometry](../common/src/backend/java/dev/engine_room/flywheel/backend/actor/SkinnedGeometry.java) 只接受同骨骼、同分区且两个重复顶点完全相同的 `012,230`。保留每个四边形 112 字节的重建数据，YSM 将这部分计入资源预算。遇到不匹配的网格、槽位冲突或容量不足，整个身体保留原路径。第一人称手臂继续用 Iris 手部阶段。
+- 独立路径的 [SkinnedEntityPass](../neoforge/src/main/java/dev/engine_room/flywheel/backend/actor/SkinnedEntityPass.java) 直接使用常驻网格和骨骼缓冲。[计算着色器](../neoforge/src/main/resources/assets/flywheel/pose/entity.comp) 把每顶点 36 字节的三角形数据转换为 Iris 当前的 56 字节扩展实体格式，包含法线、切线、UV 中心、分部件光照、颜色和标识。支持 GPU 调色板，也能上传已有 CPU 调色板。渲染线程复用输出缓冲，正式绘制无需读回蒙皮后的顶点。
 - 实体裁剪、半透明、阴影和第一人称手部分别在宿主对应阶段使用活动程序、投影与深度目标。世界合成前就有角色深度，光影包据此处理景深和遮挡。材质链接把基础纹理及成对的法线、高光纹理提供给 Iris。阴影程序按包需求只取基础纹理也能正常工作。
 - 车万女仆等使用本地 YSM 的宿主可传入 `SubmitNodeCollector` 请求接管身体。旧重载仍可用。回收或重新选择时，失效的排队绘制不会重新激活旧模型。断线、撤权、重载沿用原有生命周期。
 - `colorwheel:indirect` 和 `flywheel:off` 描述常规世界实例化后端。独立的 YSM 蒙皮和实体提交不以该读数判断成功。Photon 不安装 Colorwheel 的实测中，常规后端为 `flywheel:off`，世界、阴影和手部提交仍分别达到 896、1,120 和 112 次，合成后回退为零。
 
 ## 支持范围
 
-当前桥接要求 OpenGL 计算着色器、SSBO 和已识别的 Iris 扩展布局。硬件或格式不支持、缓冲上限不足时保留合成后身体和宿主手部、阴影。管线异常会记录警告，资源重载后可重试。无光影包时独立路径不受影响。
+客户端可设 `-Dysm.colorwheel=false` 只关闭 YSM 的世界接入，或设 `-Dflywheel.actor.indirect=false` 一并关闭世界角色接入。官方 Colorwheel 为 Iris 缓冲绑定增加 10，故宿主占用 3 或 13 时不启用皮肤缓冲，5 或 15 被占用时自动关闭角色缓冲。独立桥接要求 OpenGL 计算着色器、SSBO 和已识别的 Iris 扩展布局。硬件或格式不支持、缓冲上限不足时保留合成后身体和宿主手部、阴影。管线异常会记录警告，资源重载后可重试。无光影包时独立路径不受影响。
 
 原有的角色适用条件继续生效。玩家站立、潜行和兼容的本地生物姿态可用，隐身、旁观、发光轮廓、死亡、乘坐和其他未接管的玩家姿态由游戏处理。特殊透明材质的深度写入与排序、阴影距离、全局光照和后处理取决于具体光影包。未对全部第三方包和驱动做兼容保证。
 
@@ -43,6 +45,8 @@ foreach ($n in 4,14) {
     & $run -Mods $mods -LocalAvatar $model -ClientMods $clients -ShaderPack $photon -PackOptions ($photo + "DOF_FOCUS=$n.0")
     & $run -Mods $mods -LocalAvatar $model -ClientMods $clients -ShaderPack $comp -PackOptions ($unbound + "WB_DOF_FOCUS=$n")
 }
+# 同一组模组，显式关闭角色间接绘制，验证独立 Iris 提交。
+& $run -Mods $mods -LocalAvatar $model -ClientMods $clients -ShaderPack $photon -PackOptions ($photo + 'DOF_FOCUS=4.0') -Mode host
 & $run -Mods $mods -LocalAvatar $model -ClientMods $iris,$sodium -ShaderPack $photon -PackOptions ($photo + 'DOF_FOCUS=4.0') -ExpectedBackend 'flywheel:off'
 # 取同一个光影包焦点 4 和 14 两次输出的 ViewerA 目录。
 java "$actors/measure/FocusComparison.java" $nearViewerA $farViewerA

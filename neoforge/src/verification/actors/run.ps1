@@ -123,6 +123,9 @@ if ($ShaderPack) {
     if ([IO.Path]::GetExtension($ShaderPack) -ne '.zip') { throw 'Supply a shader ZIP' }
     $Sources += "$PSScriptRoot/shaders"
 }
+if ($LocalAvatar -and $ShaderPack -and $Mode -eq 'flywheel' -and $ExpectedBackend -eq 'colorwheel:indirect' -and !$CheckWorld) {
+    $CheckWorld = @('minecraft:player')
+}
 if ($CheckWorld) {
     if ($WorldActors -or $Mode -ne 'flywheel' -or !$ShaderPack -or $ExpectedBackend -ne 'colorwheel:indirect') {
         throw 'Use -CheckWorld with the automatic Colorwheel path, a shader pack and no forced backend'
@@ -160,7 +163,7 @@ if ($LocalAvatar) {
         minVersion = '0.8'
         package = 'dev.engine_room.flywheel.actorcheck.mixin'
         compatibilityLevel = 'JAVA_25'
-        client = @('ShaderDrawMixin')
+        client = @('ShaderDrawMixin', 'FixedViewMixin')
         injectors = @{ defaultRequire = 1 }
     } | ConvertTo-Json | Set-Content "$classes/actor.lighting.mixins.json" -Encoding ascii
 }
@@ -236,7 +239,7 @@ foreach ($role in $actorRoles) {
     if ($LegacyActors) { $launch.args = @('-Dactor.legacy=true') + $launch.args }
     if ($YsmMaid) { $launch.args = @('-Dactor.ysmMaid=true') + $launch.args }
     if ($ExactReturn) { $launch.args = @('-Dactor.exactReturn=true') + $launch.args }
-    if ($CheckWorld -and $role -ne 'Server') { $launch.args = @('-Dactor.checkWorld=true') + $launch.args }
+    if ($CheckWorld) { $launch.args = @('-Dactor.checkWorld=true') + $launch.args }
     if ($WorldActors -and $role -ne 'Server') {
         $launch.args = @('-Ddoki.verifyIndirect=true') + $launch.args
         if (!$ActorAuto) {
