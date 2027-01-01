@@ -16,7 +16,7 @@ abstract class StudyPaletteMixin {
 
 	@Inject(method = "fits", at = @At("HEAD"), cancellable = true)
 	private void study$select(CallbackInfoReturnable<Boolean> cir) {
-		if (ActorStudy.path() < 2) cir.setReturnValue(false);
+		if (!ActorStudy.ADAPTIVE && ActorStudy.path() < 2) cir.setReturnValue(false);
 	}
 
 	@Inject(method = "append", at = @At("RETURN"))

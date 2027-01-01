@@ -23,6 +23,7 @@ final class ActorPalette implements AutoCloseable {
 	private final int capacity;
 	private final List<Span> spans = new ArrayList<>();
 	private @Nullable ActorSolver solver;
+	private final @Nullable ActorPopulation population;
 	private int used;
 	private FloatBuffer data;
 	private int buffer;
@@ -39,20 +40,24 @@ final class ActorPalette implements AutoCloseable {
 				&& GL43C.glGetInteger(GL43C.GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS) >= 8;
 	}
 
-	ActorPalette() {
+	ActorPalette(boolean shaders) {
 		int bytes = Math.min(MAX_BYTES, GL43C.glGetInteger(GL43C.GL_MAX_SHADER_STORAGE_BLOCK_SIZE));
 		capacity = bytes / Float.BYTES;
-		if (Boolean.getBoolean("flywheel.actor.compute")) {
+		var policy = System.getProperty("flywheel.actor.compute", shaders ? "auto" : "false");
+		boolean adaptive = policy.equalsIgnoreCase("auto");
+		if (adaptive || Boolean.parseBoolean(policy)) {
 			try {
 				solver = ActorSolver.create();
 			} catch (RuntimeException failure) {
 				FlwPrograms.LOGGER.warn("Local hierarchy shader unavailable, keeping host bone transforms", failure);
 			}
 		}
+		population = adaptive && solver != null ? new ActorPopulation() : null;
 	}
 
 	void begin() {
 		reset();
+		if (population != null) population.advance();
 		live = false;
 	}
 
@@ -72,12 +77,21 @@ final class ActorPalette implements AutoCloseable {
 	}
 
 	boolean hasSolver() {
-		return solver != null;
+		return solver != null && (population == null || population.active());
 	}
 
 	boolean canSolve(ActorLocalPose pose) {
 		return solver != null && solver.count() < ActorSolver.MAX_GROUPS && fits(pose.geometry.partCount())
-				&& pose.size() <= capacity / ActorPose.STRIDE - used;
+				&& pose.size() <= capacity / ActorPose.STRIDE - used
+				&& (population == null || population.selected(pose.geometry));
+	}
+
+	void observe(ActorGeometry mesh, ActorPose pose) {
+		if (population == null) return;
+		Object token = pose.layerGroup();
+		// Count one public rig per host submission, even if two layers have
+		// overlapping bones and the second needs its own palette allocation.
+		if (token != null && (group != token || geometry != mesh)) population.observe(mesh);
 	}
 
 	int append(ActorGeometry geometry, ActorPose pose, boolean centerLight) {
@@ -96,12 +110,11 @@ final class ActorPalette implements AutoCloseable {
 		locals = pose.locals;
 		layerMask = token == null ? 0 : 1;
 		groupStart = used;
-		int destination = used;
 		if (pose.locals != null) {
 			if (solver == null) throw new IllegalStateException("Local pose without a solver");
-			solver.append(pose.locals, destination);
+			solver.append(pose.locals, groupStart);
 			used += pose.locals.size();
-			return destination;
+			return groupStart;
 		}
 		if (used != 0 && solver != null && solver.count() != 0
 				&& (spans.isEmpty() || spans.getLast().end != used)) {
@@ -121,7 +134,7 @@ final class ActorPalette implements AutoCloseable {
 		pose.palette(data, geometry, centerLight);
 		used += geometry.partCount();
 		if (!spans.isEmpty()) spans.getLast().end = used;
-		return destination;
+		return groupStart;
 	}
 
 	// CPU matrices are packed densely in staging. Upload each contiguous run once and
@@ -195,6 +208,7 @@ final class ActorPalette implements AutoCloseable {
 	@Override
 	public void close() {
 		reset();
+		if (population != null) population.clear();
 		if (solver != null) solver.close();
 		solver = null;
 		if (data != null) MemoryUtil.memFree(data);

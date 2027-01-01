@@ -17,6 +17,7 @@ import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 
 /** Only in the separate probe mod. Keep reference poses in memory and retire timestamps per block. */
 public final class ActorStudy {
+	public static final boolean ADAPTIVE = Boolean.getBoolean("actor.study.adaptive");
 	private static final boolean FROZEN = Boolean.getBoolean("actor.study.frozen");
 	// Keep diagnostic captures close together in real time. Moving clouds and TAA are not part of the pose.
 	static final int SAMPLES = FROZEN ? 16 : 160;

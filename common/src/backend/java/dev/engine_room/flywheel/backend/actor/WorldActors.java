@@ -82,7 +82,7 @@ public final class WorldActors {
 		this.awaitFrame = awaitFrame;
 		this.shadowView = shadowView;
 		palette = paletteAvailable && Boolean.parseBoolean(System.getProperty("flywheel.actor.palette", "true")) && ActorPalette.supported()
-				? new ActorPalette() : null;
+				? new ActorPalette(shadowView != null) : null;
 	}
 
 	/** Render-thread lookup. Always re-check for every layer and never retain this reference. */
@@ -262,6 +262,7 @@ public final class WorldActors {
 				pose.appearance(instance, centerLight);
 				instance.pose.set(position).translateLocal(x, y, z);
 				instance.normal.set(normal);
+				if (!shadow) key.palette.observe(key.geometry, pose);
 				instance.first = key.palette.append(key.geometry, pose, centerLight);
 				instance.layerMask = key.palette.layerMask;
 				instance.count = key.geometry.partCount();

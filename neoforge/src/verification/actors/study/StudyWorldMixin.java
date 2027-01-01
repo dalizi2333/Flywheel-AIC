@@ -17,12 +17,12 @@ import net.minecraft.resources.Identifier;
 abstract class StudyWorldMixin {
 	@Inject(method = "current", at = @At("HEAD"), cancellable = true)
 	private static void study$switch(CallbackInfoReturnable<WorldActors> cir) {
-		if (ActorStudy.path() == 0) cir.setReturnValue(null);
+		if (!ActorStudy.ADAPTIVE && ActorStudy.path() == 0) cir.setReturnValue(null);
 	}
 
 	@Inject(method = "supportsLocalPoses", at = @At("HEAD"), cancellable = true)
 	private void study$solver(CallbackInfoReturnable<Boolean> cir) {
-		if (ActorStudy.path() != 3) cir.setReturnValue(false);
+		if (ActorStudy.path() != 3 && !ActorStudy.ADAPTIVE) cir.setReturnValue(false);
 	}
 
 	@Inject(method = "submit", at = @At("HEAD"))

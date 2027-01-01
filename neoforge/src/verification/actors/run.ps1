@@ -45,7 +45,7 @@ $ErrorActionPreference = 'Stop'
 if ($StudyFrozen) { $ActorStudy = $true }
 if ($SeparateLayers -and !$ActorStudy) { throw 'Use -SeparateLayers for an actor study' }
 if ($ActorAuto) {
-    if (!$ShaderPack -or $ActorStudy) { throw 'Use -ActorAuto for shader verification without any overrides' }
+    if (!$ShaderPack -or $ActorSolve -or $StudyFrozen -or $SeparateLayers) { throw 'Use -ActorAuto for shader verification without any overrides' }
     $ActorPalette = $true
 }
 if ($ActorStudy -or $ActorSolve) { $ActorPalette = $true }
@@ -204,21 +204,21 @@ foreach ($role in $actorRoles) {
     if ($WorldActors -and $role -ne 'Server') {
         $launch.args = @('-Ddoki.verifyIndirect=true') + $launch.args
         if (!$ActorAuto) {
-            $launch.args = @('-Dflywheel.actor.indirect=true', "-Dflywheel.actor.palette=$([bool]$ActorPalette)") + $launch.args
+            $launch.args = @('-Dflywheel.actor.indirect=true', "-Dflywheel.actor.palette=$([bool]$ActorPalette)",
+                "-Dflywheel.actor.compute=$([bool]$ActorSolve)") + $launch.args
         }
         if ($StudyFrozen) { $launch.args = @('-Dactor.study.frozen=true') + $launch.args }
+        if ($ActorAuto -and $ActorStudy) { $launch.args = @('-Dactor.study.adaptive=true') + $launch.args }
         if ($SeparateLayers) { $launch.args = @('-Ddokimobs.aic.shareLayers=false') + $launch.args }
-        if ($ActorSolve) {
-            $launch.args = @('-Dflywheel.actor.compute=true') + $launch.args
-            if (!$ActorStudy -or $StudyFrozen) { $launch.args = @('-Ddoki.verifyHierarchy=true') + $launch.args }
+        if ($ActorSolve -and (!$ActorStudy -or $StudyFrozen)) {
+            $launch.args = @('-Ddoki.verifyHierarchy=true') + $launch.args
         }
     }
     if ($SessionSolve) { $launch.args = @('-Dactor.sessionSolve=true') + $launch.args }
     if ($ProtectedActors -and $role -ne 'Server') {
         if ($SessionPbr) { $launch.args = @('-Dactor.sessionPbr=true') + $launch.args }
         if ($SessionIndirect) {
-            $launch.args = @('-Dactor.sessionIndirect=true') + $launch.args
-            if ($SessionSolve) { $launch.args = @('-Dflywheel.actor.compute=true') + $launch.args }
+            $launch.args = @('-Dactor.sessionIndirect=true', "-Dflywheel.actor.compute=$([bool]$SessionSolve)") + $launch.args
             if (!$ShaderPack) { $launch.args = @('-Dflywheel.actor.indirect=true') + $launch.args }
         } elseif ($ShaderPack) {
             $launch.args = @('-Dflywheel.actor.indirect=false') + $launch.args
@@ -354,7 +354,8 @@ try {
         if ($lines -match 'ACTOR_FAIL|Encountered an unexpected exception') { throw "See $role.log" }
         $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC|DOKI_WORLD|BLADE_|MAID_|HAND_TIMING_|HAND_FIXTURE_|HAND_ATLAS_|HAND_FRAME_PASS|SUBMISSION_PASS' }
         if ($ActorStudy -and $role -eq 'ViewerA') {
-            $blocks = if ($ActorSolve) { 16 } else { 12 }
+            $blocks = if ($ActorAuto) { 6 } elseif ($ActorSolve) { 16 } else { 12 }
+            if ($ActorAuto -and !($lines -match 'ACTOR_PACK_RETURN_PASS')) { throw 'Missing shader toggle check' }
             if (!($lines -match 'ACTOR_STUDY_PASS') -or @($lines -match 'ACTOR_STUDY actors=').Count -ne $blocks) { throw 'Incomplete study' }
         } elseif ($WorldActors -and $role -eq 'ViewerA') {
             $expected = if ($ShaderPack) { $ExpectedBackend } else { 'flywheel:indirect' }
