@@ -20,6 +20,7 @@ param(
     [switch] $ActorSolve,
     [switch] $ActorAuto,
     [switch] $ActorStudy,
+    [switch] $WorldTiming,
     [switch] $SeparateLayers,
     [switch] $StudyFrozen,
     [switch] $ProtectedActors,
@@ -133,6 +134,13 @@ if ($CheckWorld) {
     }
     $Sources += "$PSScriptRoot/world"
 }
+if ($WorldTiming) {
+    if ($Mode -ne 'flywheel' -or $HostProperty -or $SecondViewer -or !$ShaderPack -or
+            $ExpectedBackend -ne 'colorwheel:indirect' -or $CheckWorld -or $WorldActors -or $ActorAuto) {
+        throw 'Use -WorldTiming for a single Colorwheel viewer with a timing scene, without draw queries or overrides'
+    }
+    $Sources += "$PSScriptRoot/study"
+}
 if ($WorldActors) {
     if ($Mode -ne 'flywheel' -or $HostProperty -or $SecondViewer) { throw 'Use one isolated indirect scene' }
     $Sources += $(if ($ActorStudy) { "$PSScriptRoot/study" } else { "$PSScriptRoot/indirect" })
@@ -168,7 +176,7 @@ if ($LocalAvatar) {
         injectors = @{ defaultRequire = 1 }
     } | ConvertTo-Json | Set-Content "$classes/actor.lighting.mixins.json" -Encoding ascii
 }
-if ($WorldActors -or $CheckWorld) {
+if ($WorldActors -or $CheckWorld -or $WorldTiming) {
     @('[[mixins]]', 'config="actor.indirect.mixins.json"') | Add-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
     @{
         required = $true
@@ -177,6 +185,9 @@ if ($WorldActors -or $CheckWorld) {
         compatibilityLevel = 'JAVA_25'
         client = @(if ($CheckWorld) {
             @('WorldHostMixin','WorldCommandMixin')
+        } elseif ($WorldTiming) {
+            @('StudyWorldMixin','StudyCommandsMixin','StudyEngineMixin','StudyEntityMixin',
+              'StudyFeaturesMixin','StudyGeometryMixin','StudyPaletteMixin','StudySkinMixin','StudySkinMeshMixin')
         } elseif ($ActorStudy) {
             $studyMixins = @('StudyWorldMixin','StudyPaletteMixin','StudyDirectMixin','StudyCommandsMixin',
               'StudyEngineMixin','StudyEntityMixin','StudyFeaturesMixin','StudyGeometryMixin','StudySolverMixin')
@@ -242,6 +253,7 @@ foreach ($role in $actorRoles) {
     if ($YsmMaid) { $launch.args = @('-Dactor.ysmMaid=true') + $launch.args }
     if ($ExactReturn) { $launch.args = @('-Dactor.exactReturn=true') + $launch.args }
     if ($CheckWorld) { $launch.args = @('-Dactor.checkWorld=true') + $launch.args }
+    if ($WorldTiming) { $launch.args = @('-Dactor.timing=true') + $launch.args }
     if ($WorldActors -and $role -ne 'Server') {
         $launch.args = @('-Ddoki.verifyIndirect=true') + $launch.args
         if (!$ActorAuto) {
@@ -301,7 +313,7 @@ foreach ($role in $actorRoles) {
     }
     if ($role -ne 'Server') {
         $options = @(Get-Content -LiteralPath "$dir/options.txt" | Where-Object { $_ -notmatch '^(lang|overrideWidth|overrideHeight):' })
-        if ($HandLive -or $ActorStudy) {
+        if ($HandLive -or $ActorStudy -or $WorldTiming) {
             $options = @($options | Where-Object { $_ -notmatch '^(maxFps|enableVsync):' }) + @('maxFps:260','enableVsync:false')
         }
         ($options + @("lang:$Language", "overrideWidth:$Width", "overrideHeight:$Height")) |
@@ -416,6 +428,11 @@ try {
                     }
                 }
             }
+        } elseif ($WorldTiming -and $role -eq 'ViewerA') {
+            foreach ($route in 'direct','world') {
+                if (@($lines -match "ACTOR_STUDY .* mode=$route n=160 ").Count -ne 4) { throw "Missing $route timings" }
+            }
+            if (!($lines -match 'ACTOR_TIMING_PASS')) { throw 'World comparison did not finish' }
         } elseif ($ActorStudy -and $role -eq 'ViewerA') {
             $blocks = if ($ActorAuto) { 6 } elseif ($ActorSolve) { 16 } else { 12 }
             if ($ActorAuto -and !($lines -match 'ACTOR_PACK_RETURN_PASS')) { throw 'Missing shader toggle check' }

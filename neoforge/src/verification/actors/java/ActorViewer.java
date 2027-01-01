@@ -39,6 +39,14 @@ public final class ActorViewer {
 	}
 
 	private static Shaders shaders;
+	interface Timing {
+		void begin();
+		void end();
+
+		/** Count baseline draws and world submissions outside the timed frame. */
+		boolean hold(int actors, long[] baseline, long... submissions);
+	}
+	static Timing timing;
 	private static boolean disabled;
 	private static volatile Throwable captureFailure;
 
@@ -63,10 +71,17 @@ public final class ActorViewer {
 			shaders = (Shaders) Class.forName(getClass().getPackageName() + ".ShaderCheck").getDeclaredConstructor().newInstance();
 		}
 		NeoForge.EVENT_BUS.register(scene);
+		if (Boolean.getBoolean("actor.timing")) {
+			timing = (Timing) Class.forName(getClass().getPackageName() + ".WorldTiming").getDeclaredConstructor().newInstance();
+			NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> {
+				if (!finished) timing.begin();
+			});
+		}
 		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, event -> {
 			if (finished) return;
 			var mc = Minecraft.getInstance();
 			try {
+				if (timing != null) timing.end();
 				if (captureFailure != null) throw captureFailure;
 				if (mc.player == null || mc.level == null || mc.getOverlay() != null || mc.screen != null) return;
 				if (expected != null) {

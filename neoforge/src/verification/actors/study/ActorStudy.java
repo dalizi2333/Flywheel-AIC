@@ -18,6 +18,7 @@ import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 /** Only in the separate probe mod. Keep reference poses in memory and retire timestamps per block. */
 public final class ActorStudy {
 	public static final boolean ADAPTIVE = Boolean.getBoolean("actor.study.adaptive");
+	private static final boolean TIMING = Boolean.getBoolean("actor.timing");
 	private static final boolean FROZEN = Boolean.getBoolean("actor.study.frozen");
 	// Keep diagnostic captures close together in real time. Moving clouds and TAA are not part of the pose.
 	static final int SAMPLES = FROZEN ? 16 : 160;
@@ -29,10 +30,13 @@ public final class ActorStudy {
 	private static final Field DATA = field("data"), MASK = field("status"), SIZE = field("count");
 	private static final Field LOCAL = field("locals"), VALUES = localField("values"), ROOT = localField("root"), NORMAL = localField("normal");
 	private static final Map<Integer, Pose> held = new HashMap<>();
-	private static int mode, index, calls, commands, layers, shadowLayers, bytes, previousCalls, previousCommands;
+	private static int mode = TIMING ? 2 : 0;
+	private static int index, calls, commands, layers, shadowLayers, bytes, previousCalls, previousCommands;
 	private static long started, submitted, frame;
 	private static boolean measuring;
 	private static int palette, reused, matrixBytes;
+	private static int skinCopies, skinUploads, skinCapacity;
+	private static int lastMatrixBytes, lastCopies, lastUploads, lastCapacity;
 	private static int dispatches, jobs, computeBytes;
 	private static boolean shader;
 
@@ -61,6 +65,7 @@ public final class ActorStudy {
 		mode = selected;
 		measuring = measured;
 		layers = shadowLayers = calls = commands = bytes = palette = reused = matrixBytes = 0;
+		skinCopies = skinUploads = skinCapacity = 0;
 		dispatches = jobs = computeBytes = 0;
 		submitted = 0;
 		if (!measured) return;
@@ -102,6 +107,13 @@ public final class ActorStudy {
 		palette++;
 		if (mask > 1) reused++;
 		else if (mode == 2) matrixBytes += parts * 112;
+	}
+
+	public static void skin(int bones, boolean device, int capacity) {
+		if (!measuring) return;
+		if (device) skinCopies += bones * 128;
+		else skinUploads += bones * 128;
+		skinCapacity = Math.max(skinCapacity, capacity);
 	}
 
 	public static void compute(int groups, int transferred) {
@@ -158,13 +170,35 @@ public final class ActorStudy {
 		}
 	}
 
-	static void end(int actors) {
+	private static void timestamp() {
 		cpu[index] = System.nanoTime() - frame;
 		GL33C.glQueryCounter(queries[index * 2 + 1], GL33C.GL_TIMESTAMP);
 		stage[index] = submitted;
 		index++;
 		measuring = false;
 		Control.check(depth == 0 && submitted > 0, "Unbalanced rendering stages");
+	}
+
+	static void endTiming() {
+		timestamp();
+		Control.check(shader, "Shader pack disabled during comparison");
+		Control.check(mode == 0 ? layers + shadowLayers == 0 : calls > 0 && layers > 0 && shadowLayers > 0,
+				"World pass drift: layers=" + layers + "/" + shadowLayers + " MDI=" + calls);
+		if (index > 1) {
+			Control.check(previousCalls == calls && previousCommands == commands, "Unstable world commands");
+			Control.check(lastMatrixBytes == matrixBytes && lastCopies == skinCopies
+					&& lastUploads == skinUploads && lastCapacity == skinCapacity, "Unstable world palette");
+		}
+		lastMatrixBytes = matrixBytes;
+		lastCopies = skinCopies;
+		lastUploads = skinUploads;
+		lastCapacity = skinCapacity;
+		previousCalls = calls;
+		previousCommands = commands;
+	}
+
+	static void end(int actors) {
+		timestamp();
 		Control.check(mode == 0 && shader || layers == actors * 2, "Unexpected layers " + layers);
 		Control.check(mode == 0 || !shader || shadowLayers == actors * 2, "Unexpected shadow layers " + shadowLayers);
 		Control.check(mode >= 2 ? palette == layers + shadowLayers : palette == 0, "Palette path drift");
@@ -193,6 +227,11 @@ public final class ActorStudy {
 		Arrays.sort(gpu);
 		Arrays.sort(stage);
 		String path = mode == 3 ? "compute" : mode == 2 ? "palette" : mode == 1 ? "parts" : shader ? "eyelib" : "direct";
+		if (TIMING) {
+			path = mode == 0 ? "direct" : "world";
+			Control.LOG.info("ACTOR_PALETTE block={} mode={} rigidUpload={} skinUpload={} skinCopy={} skinCapacity={}",
+					block, path, matrixBytes, skinUploads, skinCopies, skinCapacity);
+		}
 		Control.LOG.info(String.format(Locale.ROOT,
 				"ACTOR_STUDY actors=%d block=%d mode=%s n=%d cpuUs=%.1f/%.1f gpuUs=%.1f/%.1f stagesUs=%.1f/%.1f mdi=%d commands=%d layers=%d shadow=%d poseInput=%d meshWrites=%d frozen=%s solves=%d jobs=%d computeBytes=%d reused=%d matrixBytes=%d",
 				actors, block, path, index, micros(cpu, 50), micros(cpu, 95), micros(gpu, 50), micros(gpu, 95),
