@@ -40,7 +40,10 @@ version = "${modVersion}-mc${artifactMinecraftVersion}${mavenBuildSuffix}"
 // ${1.0.0}${+build.9999 OR -9999}
 val loaderModVersion = modVersion + if (modLoader == "fabric") semverBuildSuffix else mavenBuildSuffix
 
-val authors = getProperty("mod_authors")
+fun modMetadata(field: String) = providers.gradleProperty("${modId}_$field")
+    .getOrElse(getProperty("mod_$field"))
+
+val authors = modMetadata("authors")
 tasks.processResources {
     fun prop(name: String) = Pair(name, getProperty(name))
     fun versionProp(name: String) = Pair("${name}_version", versionOf(name))
@@ -52,8 +55,8 @@ tasks.processResources {
         "mod_description" to modDescription,
         "mod_authors" to authors,
         "mod_authors_json" to authors.formatForJson(),
-        prop("mod_homepage"),
-        prop("mod_sources"),
+        "mod_homepage" to modMetadata("homepage"),
+        "mod_sources" to modMetadata("sources"),
         prop("mod_issues"),
         prop("mod_license"),
         versionProp("minecraft"),

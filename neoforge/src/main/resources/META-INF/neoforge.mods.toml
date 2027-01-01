@@ -2,7 +2,6 @@ modLoader = "javafml"
 # The loader version doesn't matter. Modify the NeoForge and/or Minecraft version ranges instead.
 loaderVersion = "[0,)"
 license = "${mod_license}"
-issueTrackerURL = "${mod_issues}"
 
 [[mods]]
 modId = "${mod_id}"
@@ -19,7 +18,9 @@ modId = "flywheel_aic"
 # The last component is the companion API revision. Keep the upstream flywheel ID unchanged.
 version = "${mod_version}.8"
 displayName = "Flywheel-AIC"
-description = "Shared render extensions and session assets for Flywheel-AIC hosts."
+description = "Adds per-viewer appearances, server-managed session assets and a client panel API for compatible mods. Included in the same file as Flywheel."
+logoFile = "logo.png"
+displayURL = "${mod_homepage}"
 authors = "${mod_authors}"
 displayTest = "IGNORE_ALL_VERSION"
 

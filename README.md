@@ -1,3 +1,5 @@
+<img src="common/src/main/resources/logo.png" alt="Flywheel-AIC" width="112" align="right">
+
 # Flywheel-AIC
 
 Flywheel-AIC 是基于 [Engine-Room/Flywheel](https://github.com/Engine-Room/Flywheel) 的独立开源渲染项目，面向 Minecraft 26.1.2 的 NeoForge 模组和独立桌面应用。下游负责模型格式、动作和游戏逻辑，Flywheel-AIC 提供渲染接口。多个模组可以共用一套客户端 WebGUI 运行库。
