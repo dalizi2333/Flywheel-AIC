@@ -218,6 +218,7 @@ if ($ProtectedActors) {
         compatibilityLevel = 'JAVA_25'
         client = @(
             'SkinTrafficMixin'
+            if ($CheckWorld -and $SessionIndirect) { 'StandGlowMixin' }
             if ($SessionSolve) { 'MixedPaletteMixin'; 'SessionRigMixin' }
             if ($RigReference) { 'SolveProbeMixin' }
             if ($SessionPbr) { 'SessionDrawMixin' }
@@ -403,8 +404,13 @@ try {
         if ($CheckWorld -and $role -eq 'ViewerA') {
             foreach ($entity in $CheckWorld) {
                 foreach ($shadow in 'false','true') {
-                    $match = 'ACTOR_WORLD backend=colorwheel:indirect entity=' + [regex]::Escape($entity) + " shadow=$shadow .*samples=[1-9]"
+                    $prefix = 'ACTOR_WORLD backend=colorwheel:indirect entity=' + [regex]::Escape($entity) + " shadow=$shadow "
+                    $match = $prefix + $(if ($ProtectedActors) { 'texture=flywheel ' } else { '' }) + '.*samples=[1-9]'
                     if (!($lines -match $match)) { throw "No visible Colorwheel commands for $entity shadow=$shadow" }
+                    if ($YsmMaid -and $entity -eq 'touhou_little_maid:maid' -and
+                            !($lines -match ($prefix + 'texture=ysm_aic .*samples=[1-9]'))) {
+                        throw "No visible local YSM maid before the session override, shadow=$shadow"
+                    }
                 }
             }
         } elseif ($ActorStudy -and $role -eq 'ViewerA') {

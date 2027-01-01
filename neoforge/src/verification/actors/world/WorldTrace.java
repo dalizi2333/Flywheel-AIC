@@ -101,6 +101,11 @@ public final class WorldTrace {
 		}
 		if (selected == null) return false;
 		visit = new Visit(selected, shadow, largest > 1);
+		if (!shadow && ActorViewer.hideSessionStand && selected.namespace.equals("flywheel")
+				&& selected.entity.toString().equals("slashblade:blade_stand_entity")) {
+			ActorViewer.hiddenStandCommands++;
+			return true;
+		}
 		if (ActorViewer.skipActor != null && ActorViewer.skipActor.getAsBoolean()) return true;
 		if (seen.contains(visit) && (ActorViewer.measureActor == null || ++checked % 17 != 2)) return false;
 		instances = largest;

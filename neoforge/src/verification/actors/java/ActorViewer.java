@@ -21,6 +21,16 @@ import static dev.engine_room.flywheel.actorcheck.Control.signal;
 public final class ActorViewer {
 	static java.util.function.BooleanSupplier skipActor;
 	static java.util.function.IntConsumer measureActor;
+	static boolean hideSessionStand;
+	static int hiddenStandCommands;
+	static boolean hideStandGlow;
+	static int hiddenGlowLayers;
+
+	public static boolean skipStandGlow() {
+		if (!hideStandGlow) return false;
+		hiddenGlowLayers++;
+		return true;
+	}
 
 	interface Shaders {
 		boolean shadow();

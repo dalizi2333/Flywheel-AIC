@@ -35,6 +35,7 @@ public final class ClientScene {
 	private volatile String sample;
 	private int left, right, center, steel;
 	private int publicLeft, publicRight, publicCenter, publicSteel;
+	private int hiddenSteel = -1, glowSteel = -1;
 	private final int[][] captures = new int[4][5];
 	private int captured;
 	private boolean reading, seen;
@@ -181,9 +182,21 @@ public final class ClientScene {
 		if (INDIRECT) {
 			if (bell.host != 0 || bell.gpu != 0) throw new AssertionError("Unexpected session fallback " + bell);
 		} else check(bell.indirect == 0 && bell.shadows == 0, "Unexpected session indirect path");
-		long m = IRIS ? maid.host() : maid.gpu();
-		long b = IRIS ? blade.host() : blade.gpu();
+		long maidWorld = MaidGeometry.worldStats().session();
+		long bladeWorld = BladeGeometry.worldStats().session();
+		long m = INDIRECT ? maidWorld : IRIS ? maid.host() : maid.gpu();
+		// Stage 1 is the local first-person hand. Foil and glow remain separate at all stages.
+		long b = INDIRECT && stage != 1 ? bladeWorld : IRIS ? blade.host() : blade.gpu();
+		if (!INDIRECT) check(maidWorld == 0 && bladeWorld == 0, "Unexpected world submission");
 		if (frames++ == 0) {
+			// In the shared camera the local YSM maid also contributes green pixels to
+			// the stand region. Isolate the blade with a second, same-rig control.
+			if (A && stage == 13 && INDIRECT && Boolean.getBoolean("actor.checkWorld")) {
+				ActorViewer.hiddenStandCommands = 0;
+				ActorViewer.hiddenGlowLayers = 0;
+				ActorViewer.hideStandGlow = true;
+				ActorViewer.hideSessionStand = true;
+			}
 			began = System.nanoTime();
 			lastBell = d;
 			lastShadow = bell.shadows;
@@ -199,7 +212,8 @@ public final class ClientScene {
 					+ " blade=" + blade + " bytes=" + Traffic.bytes + " references=" + Traffic.references);
 		}
 		if (!A) {
-			check(d == 0 && bell.shadows == 0, "B drew a protected actor");
+			check(d == 0 && bell.shadows == 0 && maidWorld == 0 && bladeWorld == 0
+					&& maid.gpu() == 0 && blade.gpu() == 0 && maid.host() == 0 && blade.host() == 0, "B drew a protected actor");
 			check(Traffic.models.get() == 0 && Traffic.references.get() == 0 && Traffic.bytes.get() == 0,
 					"B received protected data");
 			nothing();
@@ -258,6 +272,8 @@ public final class ClientScene {
 		if (++stable < 12 || System.nanoTime() - began < 850_000_000L) return false;
 		if (INDIRECT && !granted) {
 			check(bell.residency.uploads() == bell.residency.releases(), "Retained session geometry");
+			check(maid.residency().uploads() == maid.residency().releases()
+					&& blade.residency().uploads() == blade.residency().releases(), "Retained session equipment");
 			MaterialWitness.released();
 		}
 		if (A && !MaterialWitness.ready(stage)) return false;
@@ -293,6 +309,21 @@ public final class ClientScene {
 			steel = captures[3][2];
 			LOG.info("ACTOR_MEDIAN stage={} left={} right={} center={} stand={} n={}", stage, left, right, center, steel, captured);
 			captured = 0;
+			if (ActorViewer.hideSessionStand) {
+				check(ActorViewer.hiddenStandCommands > 0, "No matching stand command to isolate");
+				if (ActorViewer.hideStandGlow) {
+					check(ActorViewer.hiddenGlowLayers > 0, "No host glow to isolate");
+					ActorViewer.hideStandGlow = false;
+					hiddenSteel = steel;
+				} else {
+					glowSteel = steel;
+					ActorViewer.hideSessionStand = false;
+				}
+				settled = 0;
+				reading = false;
+				sample = null;
+				return false;
+			}
 		}
 		if (checkMaid) LOG.info("ACTOR_MAID_BODY viewer={} stage={} source={}", ROLE, stage, local ? "YSM" : "session");
 		// Compare the same fixed camera with the wrong rig and the restored rig. The original
@@ -307,6 +338,12 @@ public final class ClientScene {
 			int maidChange = Math.abs(center - publicCenter);
 			LOG.info("ACTOR_REGION_DELTA sheep={}/{} maid={} stand={}",
 					left - publicLeft, right - publicRight, maidChange, steel - publicSteel);
+			if (hiddenSteel >= 0) {
+				LOG.info("ACTOR_STAND_CONTROL omitted={} glowLayers={} hidden={} glowOnly={} visible={} delta={}",
+						ActorViewer.hiddenStandCommands, ActorViewer.hiddenGlowLayers, hiddenSteel, glowSteel, steel, steel - hiddenSteel);
+				// The opaque sheath can mask the bright stripe or contribute more diffuse jade.
+				check(steel >= hiddenSteel + 8 && Math.abs(steel - glowSteel) >= 8, "Stand indistinguishable from control");
+			}
 			check(left > publicLeft && right > publicRight && maidChange > 0 && steel >= publicSteel + 8,
 					"Session models missing on screen after rig recovery: " + sample);
 		}
@@ -321,6 +358,7 @@ public final class ClientScene {
 					stage, Traffic.nodes, Traffic.layoutBytes, inputs, matrices, Traffic.mainLocal, Traffic.shadowLocal);
 			check(Traffic.mainLocal == expectedLocal && Traffic.shadowLocal == expectedLocal, "Unexpected session rig choice");
 		}
+		if (INDIRECT) LOG.info("ACTOR_SESSION_WORLD role={} stage={} sheep={} maid={} blade={}", ROLE, stage, d, maidWorld, bladeWorld);
 		LOG.info("ACTOR_WIRE role={} stage={} full={} ref={} clear={} bytes={} draws={}/{}/{} {}",
 				ROLE, stage, Traffic.models, Traffic.references, Traffic.removals, Traffic.bytes, d, m, b, sample);
 		try {

@@ -165,6 +165,11 @@ final class ServerScene {
 		for (String command : new String[]{"weather clear", "time set 6000", "gamerule minecraft:advance_time false"}) {
 			server.getCommands().performPrefixedCommand(source, command);
 		}
+		if (Boolean.getBoolean("actor.checkWorld")) {
+			// The marker is jade. Keep sunlit grass out of the stand's projected region.
+			int floor = y - 1;
+			server.getCommands().performPrefixedCommand(source, "fill -12 " + floor + " -2 12 " + floor + " 16 minecraft:smooth_stone");
+		}
 		var dispatcher = server.getCommands().getDispatcher();
 		check(!dispatcher.getRoot().getChild("aic_target").canUse(source.withPermission(PermissionSet.NO_PERMISSIONS)),
 				"Non-admin argument tree exposes the target command");
