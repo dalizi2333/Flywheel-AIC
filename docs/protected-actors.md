@@ -83,6 +83,7 @@ $env:JDK_JAVA_OPTIONS = '-Dtouhou_little_maid.offline=true'
 & $actors -Mods $mods -SecondViewer -ProtectedActors -ClientMods $shaderMods -ShaderPack $photon
 & $actors -Mods $mods -SecondViewer -ProtectedActors -SessionIndirect -ExactReturn -ClientMods $shaderMods -ShaderPack $photon
 & $actors -Mods $mods -SecondViewer -ProtectedActors -SessionSolve -ExactReturn -ClientMods $shaderMods -ShaderPack $photon -ViewerAHeapMiB 2048
+& $actors -Mods $mods -SecondViewer -ProtectedActors -SessionSolve -SessionPbr -ExactReturn -ClientMods $shaderMods -ShaderPack $photon -ViewerAHeapMiB 2048
 ```
 
 [S10 测试](../neoforge/src/verification/actors/skins)给 B 写入相同的目标绑定，但不给摘要授权。计数点在客户端连接收包入口，会检查捆绑包里的模型及引用。A 和 B 都未预装测试文件。日志只输出计数，屏幕颜色在内存中统计，受保护模型不生成截图。测试结束检查连接、纹理、网格和目标引用的释放，扫描客户端文件、归档、解码图像及 JFR 记录。测试只证明这些检查范围内未发现落盘。
@@ -119,6 +120,23 @@ $env:JDK_JAVA_OPTIONS = '-Dtouhou_little_maid.offline=true'
 ```
 
 无光影实测后端为 `POSTGRESQL`，完成上述 14 阶段。A 首次收到 43,461 B，离开跟踪后返回共收到 86,922 B，重载和撤权没有再发包体。两次连接均检查了 A 的重新安装，B 的模型、引用与字节数均为零。两端各验证 14 个写入对照点、1,301 个文件。脚本退出后确认数据库已关闭，未访问外部云实例。
+
+### Photon 会话材质取样
+
+`-SessionPbr` 将测试铃铛的非金属材质分为三档，保持 `_s.R/G/A` 为 61、10、255，令蓝通道为 0、160、255。测试模型另留两格未使用的标志色供文件扫描识别，刀鞘外层改用易识别的玉色。普通样本和网络格式保持原样。仅在 Photon v1.4 下使用此探针。
+
+仅核对着色器里存在采样器会漏检错图。首次实测底图纹理名正确，法线与镜面纹理仍是默认的 1、2，变深的 6,154 个像素全部漏掉目标材质。绑定二维底图时同步通知 Iris 后，验证模组在真实的多重间接绘制前后读取 A 的深度，筛选此次绘制覆盖的像素，逐个核对 Photon 材质附件中的两组打包值，检查三张纹理的绑定和退役情况。
+
+| A 的阶段 | 蓝 0 | 蓝 160 | 蓝 255 | 深度变化像素 |
+| --- | --- | --- | --- | --- |
+| 1 | 3,356 | 1,249 | 1,716 | 6,321 |
+| 7 | 3,269 | 1,225 | 1,726 | 6,220 |
+| 8 | 3,219 | 1,264 | 1,713 | 6,196 |
+| 10 | 3,189 | 1,228 | 1,726 | 6,143 |
+| 11 | 3,204 | 1,277 | 1,729 | 6,210 |
+| 13 | 3,367 | 1,231 | 1,708 | 6,306 |
+
+六次都匹配底图、法线和镜面纹理，三档像素之和均等于深度变化总数。重载、重连和重新绑定后验证了新纹理。A 在主画面和阴影各观察到 416 个混合批次。双端 14 阶段、28 次服务端对账通过，B 收到的模型数据为 0 B。两端各扫描 1,314 个文件、6,778 个归档条目和 382 张图，并核对 JFR 写入。没有保存会话画面。上述数字验证 DokiMobs 的 G-buffer 输入，不能据此推断女仆、刀剑或其他光影包的最终散射强度。
 
 ### 组合安装和轻量材质
 
