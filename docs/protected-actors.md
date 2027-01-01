@@ -1,6 +1,6 @@
 # 按观察者下发生物外观与拔刀剑
 
-Minecraft 26.1.2，NeoForge 26.1.2.126，Java 25。专服和客户端各安装一份 Flywheel-AIC。使用新版 DokiMobs 时需要 `flywheel_aic [1.0.7.7,1.1)`，仅使用女仆或刀剑时最低为 `1.0.7.6`，另装实际需要的下游。DokiMobs 仍依赖原版 Eyelib。服务端不装 Iris、Sodium 或 Colorwheel。
+Minecraft 26.1.2，NeoForge 26.1.2.126，Java 25。专服和客户端各安装一份 Flywheel-AIC。使用新版 DokiMobs 时需要 `flywheel_aic [1.0.7.7,1.1)`，配套的女仆和刀剑最低为 `1.0.7.8`，另装实际需要的下游。DokiMobs 仍依赖原版 Eyelib。服务端不装 Iris、Sodium 或 Colorwheel。
 
 这三条路由都支持替换几何和材质。目标决定哪一个实体或物品换装，玩家 UUID 决定谁能看。玩家实际拿着物品也不会因此获权。两个观察者可以看同一把刀的不同外观。
 
@@ -44,7 +44,7 @@ $env:FW_TARGET = 'flywheel:entity/<上一步返回的实体 UUID>'
 
 服务端使用 [SkinAsset](../standalone/api/src/main/java/dev/engine_room/flywheel/api/skin/SkinAsset.java) 校验字节。FWS1 包含 16×16 色板、32×32 图标和命名四边形。FWS2 另附 16×16 法线及高光贴图。每包上限 180,224 字节、4,096 个四边形、1 到 32 个不重复分组，名字限 1 到 64 字符且匹配 `[A-Za-z0-9_.-]+`。坐标为有符号 16 位整数除以 1,024，限定在 [−2, 2]。UV 为归一化无符号 16 位整数。模型不携带脚本、AI、新骨架或任意宿主文件。
 
-分组名区分大小写。Doki 和女仆需要当前骨架包含所请求的全部分组。拔刀剑按所需主体组判断，缺少时沿用对应公开绘制。数据包格式有效也可能不适合当前宿主。宿主会保留原模型的游戏逻辑和装备，遇到不匹配时跳过不兼容的外观。新版 DokiMobs 在支持的光影环境下通过[世界实例](world-actors.md)提交，材质和阴影由官方 Colorwheel 与 Iris 接管。女仆、刀剑和无法实例化的场合沿用宿主提交。
+分组名区分大小写。Doki 和女仆需要当前骨架包含所请求的全部分组。拔刀剑按所需主体组判断，缺少时沿用对应公开绘制。数据包格式有效也可能不适合当前宿主。宿主会保留原模型的游戏逻辑和装备，遇到不匹配时跳过不兼容的外观。新版 DokiMobs 在支持的光影环境下通过[世界实例](world-actors.md)提交，材质和阴影由官方 Colorwheel 与 Iris 接管。配套女仆和刀剑的适配见[世界模型接入范围](colorwheel-hosts.md)。无法实例化的场合仍沿用宿主提交。
 
 ## 从自己的 OBJ 制作外观
 

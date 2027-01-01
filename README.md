@@ -13,7 +13,7 @@ Flywheel-AIC 是基于 [Engine-Room/Flywheel](https://github.com/Engine-Room/Fly
 | 桌面渲染库 | `./gradlew -p standalone desktopLibraries` | [模块及可选依赖](standalone/MODULES.md) |
 | Stage 视觉小说运行时 | `./gradlew -p standalone :stage:installDist` | [Stage](standalone/stage/README.md)，需要 YSM 的 model 工程 |
 
-**安装时只放一个 Flywheel-AIC JAR。** 此分支的构建同时声明 `flywheel` 1.0.7 和 `flywheel_aic` 1.0.7.7。客户端和专服各安装一份，按模组列表中的扩展版本检查兼容性。请勿再安装官方 Flywheel，或将后端嵌入下游 JAR。
+**安装时只放一个 Flywheel-AIC JAR。** 此分支的构建同时声明 `flywheel` 1.0.7 和 `flywheel_aic` 1.0.7.8。客户端和专服各安装一份，按模组列表中的扩展版本检查兼容性。请勿再安装官方 Flywheel，或将后端嵌入下游 JAR。
 
 ## Minecraft 模组开发
 
@@ -49,7 +49,7 @@ Flywheel-AIC 是基于 [Engine-Room/Flywheel](https://github.com/Engine-Room/Fly
    [[dependencies.ysm_aic]]
    modId="flywheel_aic"
    type="required"
-   versionRange="[1.0.7.7,1.1)"
+   versionRange="[1.0.7.8,1.1)"
    side="BOTH"
    ```
 
@@ -63,7 +63,7 @@ CurseMaven 不会按 NeoForge 元数据递归安装其他模组。请分别声�
 
 启用 Iris 光影包后，两个常规后端会让出绘制。兼容环境下可选装客户端 Colorwheel。日志中的 `flywheel:off` 只说明常规世界实例化后端关闭。判断独立网格、骨骼计算和光影是否生效，还需检查相应绘制路径。参阅 [YSM 与 Iris](docs/ysm-iris.md)。
 
-在 1.0.7.7 上，配套的 DokiMobs AIC 可把公开模型和获授权的会话模型交给官方 `colorwheel:indirect`，主画面与阴影分别提交。其他下游保留各自的路径。[角色世界绘制](docs/world-actors.md)记录了能力选择、透明材质边界和实机对照。
+配套的 DokiMobs、女仆、拔刀剑、YSM 和 TaCZ 可把受支持的世界模型交给官方 `colorwheel:indirect`，主画面与阴影分别提交。第一人称、物品栏和预览继续由宿主安排。[各模组的接入范围和验证方法](docs/colorwheel-hosts.md)说明如何核对实际绘制，[DokiMobs 的世界实例](docs/world-actors.md)另有分组计算与小规模对照。
 
 服务端接入见[会话换肤](docs/session-skins.md)、[资产数据库](docs/asset-database.md)和[按观察者替换生物与刀剑](docs/protected-actors.md)。
 

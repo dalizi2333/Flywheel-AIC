@@ -236,6 +236,8 @@ $hostGun = 'build/fixture/tacz/fwprobe'
 
 ### Iris 下的独立网格
 
+下面记录独立 Iris 路径的实现和早期对照。使用 1.0.7.8 配套的 TaCZ 时，开启官方 Colorwheel 的地面和第三人称可由[世界实例](colorwheel-hosts.md)整网格提交。此时检查一次有效间接提交及其样本，第一人称仍检查三个连续区间。光影关掉、未装 Colorwheel 或退出世界实体作用域时各自保留原路径。
+
 授权、协议和 FWS1 格式沿用原有实现。TaCZ 在提交组完整、骨骼顺序一致且光照和顶点格式匹配时，按目标取当前授权。每个布局上传一个按骨骼分段的扩展实体缓冲。手部与世界分别注册 Iris 的 HAND 和 ENTITIES 程序。每根骨骼独立绘制，保证着色器读取该骨骼的模型视图和法线变换。工作台使用 Flywheel 的离屏入口和常规刚性合批。
 
 [绘制探针](../neoforge/src/protectedProbe/java/dev/engine_room/flywheel/protectedprobe/GunCheck.java)核对扩展步长、缓冲身份、连续顶点区间、会话纹理、Iris 变换 uniform 及通过深度测试的样本。测试包须提供 `iris_NormalMat` 或 `iris_ModelViewMatInverse`。关闭光影后还要确认旧扩展缓冲已释放。同一阶段内不允许因光影切换而额外收包。

@@ -2,18 +2,21 @@
 
 ## 后端读数
 
-同一客户端可以同时使用下列路径。世界实例化的后端标识只描述第一行。
+1.0.7.8 配套宿主的[实际世界绘制与对照方法](colorwheel-hosts.md)覆盖下表。世界实例化的后端标识只说明当前可用后端。每类内容还要确认实例、纹理和有效绘制命令。
 
 |内容|不开光影|Iris 光影开启|
 |---|---|---|
 |常规世界实例|Flywheel indirect，取决于硬件和配置|无兼容扩展的既有测试回退到 `flywheel:off`。下述兼容组合运行 `colorwheel:indirect`|
-|YSM 角色|宿主选模型，算局部动作，Flywheel 的 GlBuffer 持有网格。可选 GpuPose 层次和约束求解，YSM 的 BonePipeline 驱动顶点蒙皮和透明合成|1.0.7.5 配套版在 [Iris 的实体、手部与阴影阶段](ysm-iris.md)使用同一套骨骼和材质。光影包可使用角色写入的场景深度做景深。不兼容时保留旧合成路径|
-|TaCZ 独立枪身|宿主更新时间线和刚体矩阵。符合条件的 cutout 走 FlywheelParts 和 RigidPartMesh，三段合并成一次索引绘制|宿主的 ShaderMesh 上传 Iris 格式网格，用对应的手部或世界程序逐段绘制。常规世界后端改变不会自动合并这些段|
-|TaCZ 原生方块枪身|近景高模的地面和第三人称可复用 ActorMesh 和逐部件姿态，附件仍由宿主处理|按宿主原有世界提交，不对该类枪开启 ActorMesh|
+|YSM 角色|宿主选模型，算局部动作，Flywheel 的 GlBuffer 持有网格。可选 GpuPose 层次和约束求解，YSM 的 BonePipeline 驱动顶点蒙皮和透明合成|满足条件的身体经 Colorwheel 蒙皮实例写入实体和阴影阶段。手部与回退使用 [Iris 直接路径](ysm-iris.md)|
+|TaCZ 独立枪身|宿主更新时间线和刚体矩阵。符合条件的 cutout 走 FlywheelParts 和 RigidPartMesh，三段合并成一次索引绘制|第三人称与掉落物可用 Colorwheel 刚性部件实例，公开镜片单独提交。第一人称、预览及回退仍有独立路径。多边形投影服从宿主配置|
+|TaCZ 原生方块枪身|近景高模的地面和第三人称可复用 ActorMesh 和逐部件姿态，附件仍由宿主处理|符合条件的高模用 Colorwheel 刚性部件实例，其他保留宿主提交|
+|生物、刀身与刀鞘|[常驻网格与宿主矩阵](actor-rendering.md)|DokiMobs、女仆、拔刀剑的兼容世界层用 Colorwheel。发光、附魔和特殊效果按层选择|
 
 两种适配器继续负责资源含义和行为。已安装的模型、上传的缓冲、有效实例、实际提交、可见样本和最终保留像素是不同读数。只见到 GPU draw 无法判定姿态由谁求解。只有扩展功能实际走了 GPU 且没有回退的样本才进入对照。
 
 ## 官方 Colorwheel
+
+以下记录使用接入世界绘制前的宿主版本。常规标记实例证明当时 Colorwheel 可以与独立网格共存。各段的样本数、独立提交耗时和选择结论只适用于对应版本和通道。1.0.7.8 的[三名女仆与装备对照](colorwheel-hosts.md#三名女仆的提交耗时)专门测量开启光影后的世界阶段，和下文的离屏、手部及无光影试验分开统计。
 
 [发布页](https://modrinth.com/mod/colorwheel/versions)检查时没有匹配的 26.1.2 二进制。使用官方 [26.1/dev 的 322321b](https://github.com/djefrey/Colorwheel/commit/322321b3dd30f8a968829cf4ab33bd4cca1ca1b0) 归档的 common 和 NeoForge 源码，本机离线构建只调整 Gradle 入口和依赖解析，未改渲染源码。开发构件为 1.3.2+mc26.1.2，编译依赖 Flywheel 1.0.6，运行侧为 Flywheel-AIC 1.0.7。本次测试 JAR 的 SHA-256 为 `cab82236094ba27d075f5822e1e930c788c218ace7028125b9500d9af82b64c0`。不同的构建环境和归档时间可能影响摘要。它与桌面模块无关，无需放入游戏服务器。没有建立下游 Fork。
 

@@ -1,6 +1,6 @@
 # YSM 在 Iris 中的实体光照、投影与景深
 
-适用于 Minecraft 26.1.2、NeoForge 26.1.2.126 和 Java 25。两端安装 [Flywheel-AIC 1.0.7.8](aic-install.md) 及[配套 YSM-AIC](https://github.com/dalizi2333/YesSteveModel/tree/codex/26.1.2-gpu-vertices/neoforge)。以下光影选件只放在客户端。实测版本为 Iris 1.11.4、Sodium 0.9.2 和可选的官方 Colorwheel 1.3.2。
+适用于 Minecraft 26.1.2、NeoForge 26.1.2.126 和 Java 25。两端安装 [Flywheel-AIC 1.0.7.8](aic-install.md) 及配套 YSM-AIC。世界实例测试使用 YSM 的 `codex/26.1.2/colorwheel-hosts` 分支。以下光影选件只放在客户端。实测版本为 Iris 1.11.4、Sodium 0.9.2 和可选的官方 Colorwheel 1.3.2。
 
 ## 使用
 
@@ -56,7 +56,27 @@ java "$actors/measure/FocusComparison.java" $nearViewerA $farViewerA
 
 [画面对照](../neoforge/src/verification/actors/measure/FocusComparison.java)仅为 854×480、当前 Mare-io 身形与相机选取区域。亮度使用 0–255 的 RGB 加权值。清晰度用固定区域内亮度拉普拉斯响应的均方根表示。更换角色、场景或尺寸后应重新确定采样位置。读回和截图会改变帧时间，这组结果不用于推断性能。
 
+## 1.0.7.8 世界实例复测
+
+在同一台机器上使用 Mare-io 的 21 骨骼模型。表中命令要求实体为 `minecraft:player`，纹理来自 `ysm_aic`，每次有 1,596 个索引。仅跳过这个身体的阴影后，脚边明显变亮。恢复后亮度回到原值，远处对照点变化很小。
+
+| 检查 | Photon v1.4 | Complementary Unbound r5.8.1 |
+| --- | ---: | ---: |
+| 主画面和阴影命令的可见样本 | 13,546 / 4,891 | 13,463 / 3,030 |
+| 主画面、阴影、姿态求解、手臂提交 | 672 / 785 / 785 / 113 | 674 / 786 / 786 / 112 |
+| 人物亮度，直射 → 石顶 → 恢复 | 150.01 → 60.69 → 150.78 | 148.94 → 53.59 → 149.15 |
+| 脚边亮度，投影 → 跳过 → 恢复 | 108.58 → 188.67 → 108.44 | 106.77 → 198.42 → 106.45 |
+| 地面另一处亮度变化 | 0.03 | 0.10 |
+| 焦点 4 → 14，脸和衣服清晰度 | 65.23 → 22.65 | 65.60 → 29.43 |
+| 焦点 4 → 14，远处砖墙清晰度 | 15.29 → 48.00 | 18.24 → 31.85 |
+
+两次近焦运行的材质检查均覆盖三类程序，合成后回退和采样点 GL 错误为零。另用 Photon 分别关闭角色间接绘制和移除 Colorwheel，前者常规后端仍是 `colorwheel:indirect`，后者为 `flywheel:off`，两者均能使用独立 Iris 路径。关闭光影后 Iris 统计归零。其他宿主见[世界模型接入范围](colorwheel-hosts.md)。
+
+Photon 近焦场景还复测了两种骨骼来源。设置 `-Dysm.gpu.palette=ubo` 后，YSM 确认使用 `compute / ubo`，角色主画面和投影的可见样本分别为 13,451 和 4,889，求解 785 次。再加 `-Dysm.gpu.pose=cpu` 后确认使用 `cpu / ubo`，对应为 13,568 和 4,892，求解 788 次。两轮均经 `colorwheel:indirect` 绘制，相同的 1,596 个索引覆盖两个阶段，三类程序材质检查通过，无合成后回退和采样点 GL 错误。这里的 UBO 指 YSM 侧的调色板设置。世界实例绘制仍从 SSBO 读取姿态，每根骨骼占 128 字节。
+
 ## 结果
+
+以下记录为独立 Iris 路径的原始对照。该路径分别统计每个材质层，和上表按身体计算的提交次数口径不同。
 
 2026-12-31，GeForce RTX 3060 Laptop GPU，两个包各运行一次近焦和一次远焦。下表前四项来自固定机位的近焦运行。光影包的曝光和色调不同，应在同一行、同一包内比较变化。
 

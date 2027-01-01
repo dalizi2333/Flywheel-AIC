@@ -2,7 +2,9 @@
 
 # DokiMobs 世界实例绘制
 
-NeoForge 26.1.2.126，Java 25。Flywheel-AIC 的 `flywheel_aic` 版本为 1.0.7.7，配合 DokiMobs AIC 和原版 Eyelib 21.1.42。下游只依赖一个独立的 Flywheel-AIC JAR。光影只在客户端加装 Sodium 0.9.2、Iris 1.11.4、官方 Colorwheel 1.3.2 和光影包。下列结果只适用于这条生物路径。YSM、TaCZ、拔刀剑和女仆各自的提交方式见[宿主分工](actor-rendering.md)。
+此页记录 DokiMobs 的世界实例与局部骨骼计算。1.0.7.8 的其他四个宿主及各自回退条件见[世界模型接入范围](colorwheel-hosts.md)。
+
+NeoForge 26.1.2.126，Java 25。Flywheel-AIC 的 `flywheel_aic` 最低版本为 1.0.7.7，配合 DokiMobs AIC 和原版 Eyelib 21.1.42。下游只依赖一个独立的 Flywheel-AIC JAR。光影只在客户端加装 Sodium 0.9.2、Iris 1.11.4、官方 Colorwheel 1.3.2 和光影包。下列结果只适用于这条生物路径。YSM、TaCZ、拔刀剑和女仆各自的提交方式见[宿主分工](actor-rendering.md)。
 
 ## 如何选择
 
