@@ -111,6 +111,53 @@ $env:JDK_JAVA_OPTIONS = '-Dtouhou_little_maid.offline=true'
 
 另用独立空库和配套 `local.ps1` 对三个通道逐一执行 `show / equip / show / revoke / show`，每个通道均观察到修订号 0 → 1 → 2。测试中的 B 未授权绑定和保留绑定撤权由隔离专服的测试写入器构造。
 
+### 会话骨骼合成
+
+在上面的双客户端场景中，另为 DokiMobs 放置一只始终使用公开外观的绵羊。以下命令单独运行，各自检查 14 个阶段、两个观察者的收包次数和字节、纹理与网格释放、写入审计及文件扫描。求解对照使用同一款三档铃铛和玉色刀鞘，避免把不同底色的亮度差归因于后端。普通示例保持原样。
+
+```powershell
+$pair = @{ Mods=$mods; SecondViewer=$true; ProtectedActors=$true; ExactReturn=$true; ViewerAHeapMiB=2048 }
+$sh = @{ ClientMods=$shaderMods; ShaderPack=$photon }
+& $actors @pair -SessionRig
+& $actors @pair @sh -SessionSolve -SessionPbr
+& $actors @pair @sh -SessionRig -SessionPbr
+& $actors @pair @sh -RigReference -SessionPbr
+& $actors @pair @sh -SessionCrowd -SessionPbr
+& $actors @pair @sh -SessionJoints -SessionPbr
+$pair.ViewerAHeapMiB = 2560
+& $actors @pair @sh -SessionJoints -RigReference -SessionPbr
+& $actors @pair -ClientMods $shaderMods -ShaderPack $complementary -RigReference -PackOptions @('RP_MODE=3','ENTITY_SHADOW=2')
+```
+
+| 选项 | 会话外观处理 | 本机 A 端抽查 |
+| --- | --- | --- |
+| `-SessionSolve` | 公开角色用 GPU，会话角色强制宿主矩阵 | Photon 主画面和阴影各 518 个混合批次，分别提交 989 次会话角色 |
+| `-SessionRig` | 强制会话和公开角色都在 GPU 合成骨骼，无读回 | 原生间接主画面 1,047 次，Photon 主画面与阴影各 1,066 次 |
+| `-RigReference` | 同时保留宿主参考，按部件读回姿态缓冲 | Photon 主画面和阴影各 918 次会话提交，Complementary 各 1,003 次 |
+| `-SessionCrowd` | 四只同款铃铛按实际数量和上传量选择 | Photon 主画面和阴影各 2,049 次会话提交，铃铛走宿主矩阵，共享网格仍间接绘制 |
+
+四部件铃铛的 95 骨宿主裁剪后只需 18 根。四实例的局部通道、作业、根变换与布局共需 4,020 B，已求得的矩阵只需 1,792 B。自动选择优先后者。数量与成本均由会话网格自身统计。公开角色的计算调度不算作会话模型已在 GPU 合成的证据。客户端可用 `-Ddokimobs.aic.skinCompute=false` 单独关闭会话骨骼计算。
+
+另用 `-SessionJoints` 检查默认选择的另一种结果。这个开关启用四个同款自制发条模型，经由公开挂点增加配重、表盘、冠饰和腿部零件。14 个输出部件依赖 20 个节点。四实例计算输入是 764 + 4 × (112 + 20 × 40) = 4,412 B，宿主矩阵是 4 × 14 × 112 = 6,272 B，每阶段减少 29.7%。这是姿态数据量的比较。服务端对 A 发一份完整身体和三个引用，不会因为 GPU 在本地创建了四份姿态而下发四份模型。核对主画面和阴影都自动选用 GPU、阶段 5 对一只羊关闭 Doki 变体后都切回三实例的宿主矩阵、阶段 7 恢复四只后都回到 GPU。
+
+Photon 的主画面与阴影各有 2,179 次发条模型提交，Complementary 各 2,057 次。再同时装入 YSM、TaCZ、DokiMobs、拔刀剑和女仆，用 `-SessionJoints -RigReference` 在 Photon 复测两个发条模型，强制计算并逐骨对照，主画面和阴影各 1,033 次。这里验证的是 DokiMobs 的会话网格。其他模组的提交路径分别记录。
+
+读回检查涵盖位置、线性变换、可见性和退化标记。法线会受接近零的缩放影响，逐元素要求误差不超过 `0.00025 × max(1, |参考值|)`，另检查非退化法线列归一化后方向差不超过 0.0005。验收比较与性能计时分开。上述各轮中，A 的已使用会话骨架有五次释放，B 未接收模型或引用，未创建会话绑定。提交次数随帧率变化。
+
+### 直接绘制与缺少 Colorwheel 的对照
+
+以下沿用上面的 `$pair`。无光影时检查默认直接绘制，另以原生 Indirect 的计算路径回读旧版 FWS1。打开 Photon 并只安装 Iris 和 Sodium 时检查自动回退，不传强制关闭间接绘制的参数。
+
+```powershell
+& $actors @pair
+& $actors @pair -LegacyActors -RigReference
+$off = @{ ShaderPack=$photon; ClientMods=@($iris,$sodium); ExpectedBackend='flywheel:off' }
+& $actors @pair @off -LabMaterials
+& $actors @pair @off -Width 1280 -Height 720
+```
+
+默认直接绘制与 FWS1 回读均通过。缺少 Colorwheel 时实际后端为 `flywheel:off`，两端仍走宿主绘制。原深色刀鞘在 854 × 480 时标志色只增加 6 个像素，低于 8 个的验收线。这一次未通过屏幕检查。保留同一阈值和原刀鞘，在 1280 × 720 时标志色增加 15 个像素。同一机位、原分辨率改用求解对照的玉色刀鞘时增加 2,435 个像素。两次复测均通过所有 28 个收包检查点、JFR 审计和文件扫描。这里的屏幕检查只表示局部有对应标志色，不能据此推断完整的光照一致性。
+
 ### PostgreSQL 对照
 
 在同一 Windows 测试机用 `-PgBin` 指向含 `initdb.exe`、`pg_ctl.exe` 的 PostgreSQL 二进制目录。脚本新建空库、生成一次性口令、只监听 `127.0.0.1`，仅将配置传给专服，并核对实际启动的后端。测试写入器与服务共用隔离的测试库，为了构造未授权绑定而使用写权限。实际部署的游戏服可按[读写权限说明](flywheel-aic-postgres.md)单独配置。
