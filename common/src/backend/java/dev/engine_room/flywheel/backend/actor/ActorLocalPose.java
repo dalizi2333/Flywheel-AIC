@@ -99,6 +99,13 @@ public final class ActorLocalPose {
 		return slots.length;
 	}
 
+	// Some outfits reference a few bones at the ends of deep public chains. Avoid uploading
+	// more data than their evaluated matrices, including the amortized schedule and job table.
+	boolean savesUpload() {
+		int group = ActorPopulation.GROUP_SIZE;
+		return layout.length + group * (3 + 25 + values.length) < group * geometry.partCount() * ActorPose.STRIDE;
+	}
+
 	public void reset(Matrix4fc transform, Matrix3fc normal) {
 		root.set(transform);
 		this.normal.set(normal);

@@ -3,9 +3,12 @@ package dev.engine_room.flywheel.backend.actor;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3fc;
 
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -19,8 +22,8 @@ import dev.engine_room.flywheel.api.skin.SkinUpdate;
 import net.minecraft.resources.Identifier;
 
 /**
- * Render-thread FWS receiver for actor hosts. Bindings are per target. Only the immutable geometry
- * and material are shared across targets. Never store a Model in a persistent render state, a
+ * Render-thread FWS receiver for actor hosts. Bindings are per target. Geometry, material and
+ * reusable rig scratch belong to the live model. Never store a Model in a persistent render state, a
  * resource pack or an atlas. Resolve it from the public target when submitting each frame.
  */
 public final class SessionParts implements ClientSkins.Receiver {
@@ -110,6 +113,12 @@ public final class SessionParts implements ClientSkins.Receiver {
 		void add(float x, float y, float z, float u, float v, float nx, float ny, float nz);
 	}
 
+	/** Constructs a skeleton bound to the session mesh without exposing the mesh or its source. */
+	@FunctionalInterface
+	public interface PoseFactory {
+		ActorLocalPose create(int[] parents, Vector3fc[] pivots, int[] slots);
+	}
+
 	public final class Model {
 		private final SkinAsset asset;
 		private final Identifier texture;
@@ -117,6 +126,8 @@ public final class SessionParts implements ClientSkins.Receiver {
 		private final ActorMesh[] groups;
 		private ActorMesh body;
 		private ActorGeometry world;
+		private Object skeleton;
+		private Object bound;
 		private int references;
 
 		private Model(SkinAsset asset, Identifier texture) {
@@ -134,15 +145,34 @@ public final class SessionParts implements ClientSkins.Receiver {
 			return -1;
 		}
 
-		/** Submit only a live binding. Keep the session geometry internal to avoid host retention. */
-		public boolean submit(WorldActors actors, Identifier entity, ActorPose pose, RenderPipeline pipeline) {
-			if (references == 0 || !WorldActors.supports(pipeline) || pipeline.getStencilTest().isPresent()) return false;
+		private ActorGeometry geometry() {
+			if (references == 0) throw new IllegalStateException("Released session model");
 			if (world == null) {
 				world = new ActorGeometry(counts(), (slot, out) ->
 						write(slot, (x, y, z, u, v, nx, ny, nz) -> out.vertex(x, y, z, -1, u, v, nx, ny, nz)));
 				uploads++;
 			}
-			return actors.submit(entity, world, pose, pipeline, texture);
+			return world;
+		}
+
+		/**
+		 * Bind only the latest public skeleton by identity. Scratch is reused synchronously, never
+		 * across a reload, replacement or final release. Do not retain the factory or the result.
+		 */
+		public <T> T bindRig(Object skeleton, Class<T> type, Function<PoseFactory, T> build) {
+			if (references == 0) throw new IllegalStateException("Released session model");
+			if (this.skeleton != skeleton || !type.isInstance(bound)) {
+				T created = build.apply((parents, pivots, slots) -> new ActorLocalPose(geometry(), parents, pivots, slots));
+				bound = Objects.requireNonNull(created);
+				this.skeleton = skeleton;
+			}
+			return type.cast(bound);
+		}
+
+		/** Submit only a live binding. Keep the session geometry internal to avoid host retention. */
+		public boolean submit(WorldActors actors, Identifier entity, ActorPose pose, RenderPipeline pipeline) {
+			if (references == 0 || !WorldActors.supports(pipeline) || pipeline.getStencilTest().isPresent()) return false;
+			return actors.submit(entity, geometry(), pose, pipeline, texture);
 		}
 
 		private int[] counts() {
@@ -188,6 +218,7 @@ public final class SessionParts implements ClientSkins.Receiver {
 		}
 
 		private void releaseMeshes() {
+			skeleton = bound = null;
 			if (world != null) {
 				world.retire();
 				world = null;

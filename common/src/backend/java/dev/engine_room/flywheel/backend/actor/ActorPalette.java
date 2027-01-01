@@ -83,7 +83,7 @@ final class ActorPalette implements AutoCloseable {
 	boolean canSolve(ActorLocalPose pose) {
 		return solver != null && solver.count() < ActorSolver.MAX_GROUPS && fits(pose.geometry.partCount())
 				&& pose.size() <= capacity / ActorPose.STRIDE - used
-				&& (population == null || population.selected(pose.geometry));
+				&& (population == null || population.selected(pose.geometry) && pose.savesUpload());
 	}
 
 	void observe(ActorGeometry mesh, ActorPose pose) {

@@ -26,6 +26,12 @@ class ActorLocalPoseTest {
 	private final Vector3fc[] pivots = {zero, one, zero};
 
 	@Test
+	void comparesSharedLayoutAndLocalChannelsToTheSlotsActuallyDrawn() {
+		assertTrue(new ActorLocalPose(mesh, new int[]{-1, 0}, new Vector3fc[]{zero, one}, new int[]{0, 1}).savesUpload());
+		assertFalse(new ActorLocalPose(mesh, new int[]{-1, 0, 1}, pivots, new int[]{0, -1, 1}).savesUpload());
+	}
+
+	@Test
 	void sortsUnorderedParentsAndKeepsEmptyPivotsAfterDrawableSlots() {
 		var local = new ActorLocalPose(mesh, new int[]{1, 2, -1}, pivots, new int[]{1, -1, 0});
 		assertArrayEquals(new float[]{3, 1, 2, 3}, Arrays.copyOf(local.layout, 4));
