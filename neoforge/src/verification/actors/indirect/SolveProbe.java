@@ -17,6 +17,8 @@ public final class SolveProbe {
 	private static final List<Expected> pending = new ArrayList<>();
 	private static final int[] frames = new int[2], checked = new int[2], singular = new int[2];
 	private static final float[] error = new float[2];
+	private static final float[] position = new float[2], linear = new float[2], relative = new float[2];
+	private static final double[] direction = new double[2];
 	private static final Field DATA = field(ActorPose.class, "data");
 	private static final Field STATUS = field(ActorPose.class, "status");
 	private static final Field LOCAL = field(ActorPose.class, "locals");
@@ -60,7 +62,9 @@ public final class SolveProbe {
 		int n = ++frames[pass];
 		if (n == 16 || n % 200 == 0) {
 			System.out.println("ACTOR_SOLVE_PASS shadow=" + shadow + " batches=" + n + " bones=" + checked[pass]
-					+ " singular=" + singular[pass] + " maxError=" + error[pass]);
+					+ " singular=" + singular[pass] + " maxError=" + error[pass]
+					+ " translation=" + position[pass] + " linear=" + linear[pass]
+					+ " relative=" + relative[pass] + " normalDirection=" + direction[pass]);
 		}
 	}
 
@@ -86,8 +90,29 @@ public final class SolveProbe {
 					throw new AssertionError("Hierarchy mismatch part=" + slot + " lane=" + i + " gpu=" + actual + " host=" + reference);
 				}
 				error[pass] = Math.max(error[pass], delta);
+				relative[pass] = Math.max(relative[pass], delta / Math.max(1, Math.abs(reference)));
+				if (i < 12) linear[pass] = Math.max(linear[pass], delta);
+				else if (i < 15) position[pass] = Math.max(position[pass], delta);
+			}
+			// Inverse scales can make one component enormous. Compare normalized column
+			// directions in addition to the per-component check, excluding collapsed axes.
+			for (int i = at + 16; i < at + 28; i += 4) {
+				double h = length(expected.pose, i), g = length(gpu, i);
+				if (h < 1e-8 || g < 1e-8) continue;
+				double delta = 0;
+				for (int j = 0; j < 3; j++) {
+					double d = expected.pose[i + j] / h - gpu[i + j] / g;
+					delta += d * d;
+				}
+				direction[pass] = Math.max(direction[pass], Math.sqrt(delta));
+				if (!(direction[pass] <= .0005)) throw new AssertionError("Normal direction mismatch " + direction[pass]);
 			}
 			checked[pass]++;
 		}
+	}
+
+	private static double length(float[] xyz, int first) {
+		double x = xyz[first], y = xyz[first + 1], z = xyz[first + 2];
+		return Math.sqrt(x * x + y * y + z * z);
 	}
 }

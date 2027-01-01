@@ -26,6 +26,8 @@ public final class ClientScene {
 	private static final boolean LEGACY = Boolean.getBoolean("actor.legacy");
 	private static final boolean IRIS = System.getProperty("actor.expectedBackend") != null;
 	private static final boolean INDIRECT = Boolean.getBoolean("actor.sessionIndirect");
+	private static final boolean CROWD = Boolean.getBoolean("actor.sessionCrowd");
+	private static final int BELLS = CROWD ? 4 : 2;
 	private long lastShadow;
 	private int stage, frames, stable, settled;
 	private long began, lastBell, lastMaid, lastBlade;
@@ -210,7 +212,7 @@ public final class ClientScene {
 			reload.join();
 		}
 		if (granted) {
-			boolean ready = bell.residency.targets() == (stage == 5 ? 1 : 2)
+			boolean ready = bell.residency.targets() == BELLS - (stage == 5 ? 1 : 0)
 					&& bell.residency.models() == 1 && maid.residency().targets() == 1 && blade.residency().targets() == 1
 					&& (mismatch
 						? bell.incompatible > oldBellMismatch && maid.incompatible() > oldMaidMismatch && blade.unmatched() > oldBladeMismatch
@@ -244,7 +246,7 @@ public final class ClientScene {
 			}
 			check(Traffic.materials.get() == (LEGACY ? 0 : Traffic.models.get()), "Unexpected material count on the wire");
 			if (stage == 1) {
-				check(Traffic.models.get() == 3 && Traffic.references.get() == 1, "Expected one reference for two bells");
+				check(Traffic.models.get() == 3 && Traffic.references.get() == BELLS - 1, "Expected shared bell references");
 				firstBytes = Traffic.bytes.get();
 				check(firstBytes > 0, "Missing full model data");
 			}
@@ -308,6 +310,17 @@ public final class ClientScene {
 			check(left > publicLeft && right > publicRight && maidChange > 0 && steel >= publicSteel + 8,
 					"Session models missing on screen after rig recovery: " + sample);
 		}
+		if (CROWD && granted && !mismatch) {
+			check(Traffic.nodes > 0, "No session layout");
+			int matrices = BELLS * Traffic.parts * 112;
+			int inputs = Traffic.layoutBytes + BELLS * (112 + Traffic.nodes * 40);
+			boolean dense = Boolean.getBoolean("actor.sessionJoints");
+			check((inputs < matrices) == dense, "Fixture no longer exercises the expected cost decision");
+			boolean expectedLocal = stage != 5 && dense;
+			LOG.info("ACTOR_ADAPTIVE stage={} nodes={} layout={} fourInputs={} fourMatrices={} main={} shadow={}",
+					stage, Traffic.nodes, Traffic.layoutBytes, inputs, matrices, Traffic.mainLocal, Traffic.shadowLocal);
+			check(Traffic.mainLocal == expectedLocal && Traffic.shadowLocal == expectedLocal, "Unexpected session rig choice");
+		}
 		LOG.info("ACTOR_WIRE role={} stage={} full={} ref={} clear={} bytes={} draws={}/{}/{} {}",
 				ROLE, stage, Traffic.models, Traffic.references, Traffic.removals, Traffic.bytes, d, m, b, sample);
 		try {
@@ -318,7 +331,7 @@ public final class ClientScene {
 		}
 		if (stage == 11) {
 			if (A) check(logouts == 1 && Traffic.models.get() == beforeRejoin + 3
-					&& Traffic.references.get() == beforeReferences + 1 && Traffic.bytes.get() == beforeBytes + firstBytes,
+					&& Traffic.references.get() == beforeReferences + BELLS - 1 && Traffic.bytes.get() == beforeBytes + firstBytes,
 					"Rejoin must start with a fresh dictionary");
 		}
 		if (A && mismatch) {
@@ -328,10 +341,15 @@ public final class ClientScene {
 		if (stage == 13) {
 			if (Boolean.getBoolean("actor.sessionSolve")) {
 				check(Traffic.computed > 0, "Public rig never dispatched");
-				if (A) check(Traffic.mixed > 0 && (!IRIS || Traffic.mixedShadows > 0), "Missing mixed output");
-				else check(Traffic.mixed == 0 && Traffic.mixedShadows == 0, "Unexpected session palette on B");
-				LOG.info("ACTOR_MIXED_PASS viewer={} computed={} mixed={} shadows={}",
-						ROLE, Traffic.computed, Traffic.mixed, Traffic.mixedShadows);
+				boolean solve = Boolean.getBoolean("actor.sessionRig");
+				if (A) {
+					check(Traffic.rigs > 0 && (!IRIS || Traffic.rigShadows > 0), "No live session rig");
+					check(Traffic.rigReleases >= 3, "Session rig not retired");
+				} else check(Traffic.rigs == 0 && Traffic.rigShadows == 0 && Traffic.rigReleases == 0, "Session binding on B");
+				if (A && !solve && !CROWD) check(Traffic.mixed > 0 && (!IRIS || Traffic.mixedShadows > 0), "Missing mixed output");
+				if (!A || solve) check(Traffic.mixed == 0 && Traffic.mixedShadows == 0, "Unexpected session matrices");
+				LOG.info("ACTOR_MIXED_PASS viewer={} computed={} mixed={} shadows={} rig={} rigShadows={} nodes={} releases={}",
+						ROLE, Traffic.computed, Traffic.mixed, Traffic.mixedShadows, Traffic.rigs, Traffic.rigShadows, Traffic.nodes, Traffic.rigReleases);
 			}
 			LOG.info("ACTOR_PROTECTED_PASS {} {} {} {}", ROLE, bell, maid, blade);
 			stage++;

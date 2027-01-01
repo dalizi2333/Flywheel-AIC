@@ -48,6 +48,7 @@ final class ServerScene {
 	private static final boolean EXACT = Boolean.getBoolean("actor.exactReturn");
 	private int tick, phase = -1, changed, y;
 	private Sheep first, second;
+	private final Sheep[] extra = new Sheep[Boolean.getBoolean("actor.sessionCrowd") ? 2 : 0];
 	private EntityMaid maid;
 	private BladeStandEntity stand;
 	private Identifier sword;
@@ -93,6 +94,7 @@ final class ServerScene {
 			if (allow) {
 				bind(db, Dokimobs.SKIN, EntitySkinHost.key(first.getUUID()), mismatch ? "jade" : "bell");
 				bind(db, Dokimobs.SKIN, EntitySkinHost.key(second.getUUID()), mismatch ? "jade" : "bell");
+				for (var sheep : extra) bind(db, Dokimobs.SKIN, EntitySkinHost.key(sheep.getUUID()), mismatch ? "jade" : "bell");
 				bind(db, TouhouLittleMaid.SKIN, EntitySkinHost.key(maid.getUUID()), mismatch ? "jade" : "courier");
 				bind(db, SlashBlade.SKIN, sword, mismatch ? "bell" : "jade");
 			} else {
@@ -130,7 +132,13 @@ final class ServerScene {
 		second = place(level, EntityType.SHEEP.create(level, EntitySpawnReason.COMMAND), 2, "BellB");
 		EntityDokiData.setDoki(first, true);
 		EntityDokiData.setDoki(second, true);
-		if (Boolean.getBoolean("actor.sessionSolve")) {
+		for (int i = 0; i < extra.length; i++) {
+			int x = i == 0 ? -3 : 3;
+			extra[i] = place(level, EntityType.SHEEP.create(level, EntitySpawnReason.COMMAND), x, "Extra" + i);
+			extra[i].snapTo(x + .5, y, 7.5, 180, 0);
+			EntityDokiData.setDoki(extra[i], true);
+		}
+		if (extra.length == 0 && Boolean.getBoolean("actor.sessionSolve")) {
 			// A public, unbound rig guarantees a mixed palette even once both grants have settled.
 			var free = place(level, EntityType.SHEEP.create(level, EntitySpawnReason.COMMAND), 4, "Public");
 			free.snapTo(4.5, y, 6.4, 180, 0);

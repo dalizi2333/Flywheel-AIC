@@ -8,9 +8,10 @@ import * as zlib from 'node:zlib';
 const out = process.argv[2];
 const source = process.argv[3] === '--source';
 const legacy = process.argv[3] === '--legacy';
-const steps = process.argv[3] === '--lab-steps';
+const articulated = process.argv[3] === '--lab-joints';
+const steps = process.argv[3] === '--lab-steps' || articulated;
 assert(out && process.argv.length === (source || legacy || steps ? 4 : 3),
-    'Supply an output directory and optionally --source, --legacy or --lab-steps');
+    'Supply an output directory and optionally --source, --legacy, --lab-steps or --lab-joints');
 mkdirSync(out, {recursive: true});
 const ink = 0, trim = 1, shell = 2, glow = 3, glass = 4, white = 5;
 const colors = [0x111934, 0xeab654, 0x18799b, 0x71ffef, 0x233668, 0xfff2d5];
@@ -130,6 +131,21 @@ for (const i of [-1,1]) {
 }
 box('body', shell, 0, .55, 0, .43,.43,.38,0,1);
 box('body', trim, 0, .38, 0, .49,.09,.42,0,1);
+if (articulated) {
+    // A wind-up toy with separate counterweight, dial, crown and knee assemblies.
+    // Only public Doki attachment names are used. All dimensions are in our own bell's rest space.
+    box('root', trim, 0,.12,.18,.17,.06,.1,0,1);
+    box('centroid', ink, 0,.33,0,.30,.09,.32,0,1);
+    box('downbody', trim, 0,.48,-.195,.20,.07,.045,0,1);
+    box('upperbody', glass, 0,.64,-.20,.22,.15,.055,0,1);
+    box('allhead', trim, 0,1.50,0,.32,.046,.09,0,1);
+    box('mhead', glow, 0,1.55,0,.09,.085,.09,0,1);
+    box('leg1', shell, -.1,.31,0,.16,.13,.19,0,1);
+    box('leg2', shell, .1,.31,0,.16,.13,.19,0,1);
+    for (const i of [-1, 1]) {
+        box(i < 0 ? 'leftlowerleg' : 'rightlowerleg', trim, i*.095,.22,0,.14,.09,.16,0,1);
+    }
+}
 save('bell');
 
 // A six-bone rose courier. Maid part coordinates are relative to each Bedrock pivot (+Y down).

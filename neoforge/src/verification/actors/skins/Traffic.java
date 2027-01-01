@@ -12,6 +12,8 @@ import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 /** Observe decoded packets *before* any receiver, never store payloads. */
 public final class Traffic {
 	public static int computed, mixed, mixedShadows;
+	public static int rigs, rigShadows, rigReleases, nodes, parts, layoutBytes;
+	public static boolean mainLocal, shadowLocal;
 	static final AtomicInteger models = new AtomicInteger(), references = new AtomicInteger(),
 			bytes = new AtomicInteger(), removals = new AtomicInteger(), materials = new AtomicInteger();
 

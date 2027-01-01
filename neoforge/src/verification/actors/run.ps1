@@ -23,6 +23,11 @@ param(
     [switch] $ProtectedActors,
     [switch] $SessionIndirect,
     [switch] $SessionSolve,
+    [switch] $SessionRig,
+    [switch] $SessionCrowd,
+    [switch] $SessionJoints,
+    [switch] $LabMaterials,
+    [switch] $RigReference,
     [switch] $SessionPbr,
     [string] $PgBin,
     [switch] $ExactReturn,
@@ -43,6 +48,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($StudyFrozen) { $ActorStudy = $true }
+if ($LabMaterials -and (!$ProtectedActors -or $LegacyActors)) {
+    throw 'Use -LabMaterials with the protected FWS2 fixtures'
+}
 if ($SeparateLayers -and !$ActorStudy) { throw 'Use -SeparateLayers for an actor study' }
 if ($ActorAuto) {
     if (!$ShaderPack -or $ActorSolve -or $StudyFrozen -or $SeparateLayers) { throw 'Use -ActorAuto for shader verification without any overrides' }
@@ -59,6 +67,21 @@ if ($SessionPbr) {
     $Sources += "$PSScriptRoot/session-pbr"
     $SessionIndirect = $true
 }
+if ($RigReference) {
+    $SessionRig = $true
+    $Sources += @("$PSScriptRoot/indirect/SolveProbe.java", "$PSScriptRoot/indirect/SolveProbeMixin.java")
+}
+if ($SessionJoints) {
+    if ($LegacyActors) { throw 'Session joints need the lab FWS2 fixture' }
+    if (!$SessionRig) { $SessionCrowd = $true }
+}
+if ($SessionCrowd) {
+    if (!$ShaderPack -or $SessionRig -or $ExpectedBackend -ne 'colorwheel:indirect') {
+        throw 'Use -SessionCrowd with Colorwheel and without a forced hierarchy'
+    }
+    $SessionSolve = $true
+}
+if ($SessionRig) { $SessionSolve = $true }
 if ($SessionSolve) { $SessionIndirect = $true }
 if ($SessionIndirect -and !$ProtectedActors) { throw 'Use -SessionIndirect with the private two-viewer scene' }
 if ($SessionIndirect -and $Mode -ne 'flywheel') { throw 'Session indirect verification needs the Flywheel world path' }
@@ -170,7 +193,9 @@ if ($ProtectedActors) {
     $null = New-Item "$base/protected-actors" -ItemType File
     $formatArgs = @()
     if ($LegacyActors) { $formatArgs += '--legacy' }
-    if ($SessionPbr) { $formatArgs += '--lab-steps' }
+    # Use the same three-band bell and opaque jade scabbard in every solver A/B run.
+    if ($SessionJoints) { $formatArgs += '--lab-joints' }
+    elseif (($SessionPbr -or $SessionSolve -or $LabMaterials) -and !$LegacyActors) { $formatArgs += '--lab-steps' }
     & node "$PSScriptRoot/../../../../tools/skin-service/make-actors.mjs" "$base/Server/test-input" @formatArgs
     if ($LASTEXITCODE) { throw 'Cannot generate server-only actor fixtures' }
     @('[[mixins]]', 'config="actor.traffic.mixins.json"') | Add-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
@@ -181,7 +206,8 @@ if ($ProtectedActors) {
         compatibilityLevel = 'JAVA_25'
         client = @(
             'SkinTrafficMixin'
-            if ($SessionSolve) { 'MixedPaletteMixin' }
+            if ($SessionSolve) { 'MixedPaletteMixin'; 'SessionRigMixin' }
+            if ($RigReference) { 'SolveProbeMixin' }
             if ($SessionPbr) { 'SessionDrawMixin' }
         )
         injectors = @{ defaultRequire = 1 }
@@ -215,12 +241,20 @@ foreach ($role in $actorRoles) {
         }
     }
     if ($SessionSolve) { $launch.args = @('-Dactor.sessionSolve=true') + $launch.args }
+    if ($SessionCrowd) { $launch.args = @('-Dactor.sessionCrowd=true') + $launch.args }
+    if ($SessionJoints) { $launch.args = @('-Dactor.sessionJoints=true') + $launch.args }
     if ($ProtectedActors -and $role -ne 'Server') {
+        if ($SessionSolve -and !$SessionCrowd) {
+            $launch.args = @("-Ddoki.verifyHierarchy=$([bool]$RigReference)", "-Dactor.sessionRig=$([bool]$SessionRig)",
+                "-Ddokimobs.aic.skinCompute=$([bool]$SessionRig)") + $launch.args
+        }
         if ($SessionPbr) { $launch.args = @('-Dactor.sessionPbr=true') + $launch.args }
         if ($SessionIndirect) {
-            $launch.args = @('-Dactor.sessionIndirect=true', "-Dflywheel.actor.compute=$([bool]$SessionSolve)") + $launch.args
+            $launch.args = @('-Dactor.sessionIndirect=true') + $launch.args
+            if (!$SessionCrowd) { $launch.args = @("-Dflywheel.actor.compute=$([bool]$SessionSolve)") + $launch.args }
             if (!$ShaderPack) { $launch.args = @('-Dflywheel.actor.indirect=true') + $launch.args }
-        } elseif ($ShaderPack) {
+        } elseif ($ShaderPack -and $ExpectedBackend -ne 'flywheel:off') {
+            # Keep the opt-out comparison separate from the automatic missing-Colorwheel fallback.
             $launch.args = @('-Dflywheel.actor.indirect=false') + $launch.args
         }
         Copy-Item -LiteralPath "$PSScriptRoot/../protected/writes.jfc" -Destination $dir
@@ -372,7 +406,7 @@ try {
         }
     }
     if ($ProtectedActors) {
-        & "$PSScriptRoot/Test-ActorTraffic.ps1" -RunDirectory $base
+        & "$PSScriptRoot/Test-ActorTraffic.ps1" -RunDirectory $base -BellCount $(if ($SessionCrowd) { 4 } else { 2 })
         $clients = @("$base/ViewerA", "$base/ViewerB")
         foreach ($client in $clients) {
             $viewer = Split-Path $client -Leaf
@@ -382,6 +416,13 @@ try {
             }
             if ($SessionSolve -and !(Select-String -LiteralPath $clientLog -SimpleMatch "ACTOR_MIXED_PASS viewer=$viewer ")) {
                 throw "Missing mixed palette verification in $client"
+            }
+            if ($RigReference) {
+                foreach ($phase in @('false') + $(if ($ShaderPack) { @('true') } else { @() })) {
+                    if ($phase -and !(Select-String -LiteralPath $clientLog -SimpleMatch "ACTOR_SOLVE_PASS shadow=$phase ")) {
+                        throw "Missing CPU and GPU hierarchy comparison in $client (shadow=$phase)"
+                    }
+                }
             }
             if ($SessionPbr) {
                 $steps = @(Select-String -LiteralPath $clientLog -Pattern 'ACTOR_MAPS_PASS stage=(\d+) ' |
