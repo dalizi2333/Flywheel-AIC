@@ -41,9 +41,11 @@ public final class ActorGeometry {
 		return parts.length;
 	}
 
-	// Session sources can retain the entire decoded asset. Sever this edge before
-	// the engine compacts its mesh pool, even if the world is no longer rendered.
-	void retire() {
+	/**
+	 * Permanently invalidate this mesh and release its source, even if the world stops
+	 * rendering before pool compaction. Call on the render thread after the last use.
+	 */
+	public void retire() {
 		source = null;
 	}
 

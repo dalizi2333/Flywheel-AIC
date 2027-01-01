@@ -4,13 +4,15 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.Arrays;
 
+import org.joml.Matrix3f;
 import org.joml.Matrix3fc;
 import org.joml.Matrix4fc;
+import org.jspecify.annotations.Nullable;
 
 import dev.engine_room.flywheel.lib.instance.PosedInstance;
 
 /**
- * Reusable scratch for one synchronous submission. The host has already evaluated the rig.
+ * Reusable scratch for one synchronous submission, with evaluated matrices or local channels.
  * Slots are dense indices in the mesh, not entity or animation-library identifiers.
  */
 public final class ActorPose {
@@ -23,13 +25,22 @@ public final class ActorPose {
 	private int count;
 	private float red, green, blue, alpha;
 	private int light, overlay;
+	@Nullable ActorLocalPose locals;
+	private final Matrix3f areaNormal = new Matrix3f();
 
 	/** Number of transforms in a single draw, independent of the total mesh size. */
 	public static int pageCapacity() {
 		return PAGE;
 	}
 
+	/** Drop references to the last local rig while retaining reusable numeric storage. */
+	public void clear() {
+		locals = null;
+		count = 0;
+	}
+
 	public void reset(int parts, float red, float green, float blue, float alpha, int light, int overlay) {
+		clear();
 		if (parts <= 0) throw new IllegalArgumentException("Empty pose");
 		if (status.length < parts) {
 			data = new float[Math.multiplyExact(parts, STRIDE)];
@@ -46,11 +57,22 @@ public final class ActorPose {
 		this.overlay = overlay;
 	}
 
+	/** Select a complete local hierarchy instead of baked world matrices for this submission. */
+	public void solve(ActorLocalPose pose) {
+		if (pose.geometry.partCount() != count || !pose.complete()) throw new IllegalArgumentException("Incomplete pose");
+		locals = pose;
+	}
+
 	/** Copy both matrices before the host reuses or pops its stack. Only affine poses are supported. */
 	public void set(int slot, Matrix4fc position, Matrix3fc normal) {
 		check(slot);
 		int at = slot * STRIDE;
 		position.get(data, at);
+		// A single collapsed axis makes the inverse transpose undefined. The cofactor
+		// still maps the normals of any surviving planes and never divides by scale.
+		boolean singular = !normal.isFinite();
+		if (singular) normal = areaNormal.set(position).cofactor();
+		data[at + 27] = singular ? 1 : 0;
 		// Copy the host normal matrix, including mirrored scales and non-uniform scaling.
 		data[at + 16] = normal.m00();
 		data[at + 17] = normal.m01();

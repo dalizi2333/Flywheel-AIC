@@ -122,6 +122,15 @@ public final class WorldActors {
 		CURRENT.set(this);
 	}
 
+	public boolean supportsLocalPoses() {
+		return palette != null && palette.hasSolver();
+	}
+
+	/** Check before omitting host matrices. A host can still submit its evaluated pose on failure. */
+	public boolean canSolve(ActorLocalPose pose) {
+		return palette != null && !pose.geometry.retired() && palette.canSolve(pose);
+	}
+
 	private void prepare() {
 		if (ready) return;
 		// Joining once on demand avoids racing the asynchronous recreation/compaction plan.
@@ -155,6 +164,7 @@ public final class WorldActors {
 				normal.identity();
 			}
 		}
+		if (pose.locals != null && (pose.locals.geometry != geometry || !canSolve(pose.locals))) return false;
 		var stream = palette != null && palette.fits(geometry.partCount()) ? palette : null;
 		var key = new Key(entity, geometry, pipeline, texture, stream);
 		var batch = batches.computeIfAbsent(key, k -> new Batch(k, contexts.apply(k.entity), shadowView == null));
