@@ -14,7 +14,8 @@ param(
     [ValidatePattern('^[a-z]{2,3}_[a-z]{2,3}$')][string] $Language = 'en_us',
     [switch] $SecondViewer,
     [switch] $WorldActors,
-    [ValidatePattern('^[a-z0-9_.-]+:[a-z0-9_./-]+$')][string[]] $CheckWorld = @(),
+    # Optionally require a specific texture namespace for each equipment or body layer.
+    [ValidatePattern('^[a-z0-9_.-]+:[a-z0-9_./-]+(@[a-z0-9_.-]+)?$')][string[]] $CheckWorld = @(),
     [switch] $ActorPalette,
     [switch] $ActorSolve,
     [switch] $ActorAuto,
@@ -402,11 +403,13 @@ try {
         if ($lines -match 'ACTOR_FAIL|Encountered an unexpected exception') { throw "See $role.log" }
         $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC|DOKI_WORLD|BLADE_|MAID_|HAND_TIMING_|HAND_FIXTURE_|HAND_ATLAS_|HAND_FRAME_PASS|SUBMISSION_PASS' }
         if ($CheckWorld -and $role -eq 'ViewerA') {
-            foreach ($entity in $CheckWorld) {
+            foreach ($target in $CheckWorld) {
+                $entity, $namespace = $target -split '@', 2
+                if ($ProtectedActors -and !$namespace) { $namespace = 'flywheel' }
                 foreach ($shadow in 'false','true') {
                     $prefix = 'ACTOR_WORLD backend=colorwheel:indirect entity=' + [regex]::Escape($entity) + " shadow=$shadow "
-                    $match = $prefix + $(if ($ProtectedActors) { 'texture=flywheel ' } else { '' }) + '.*samples=[1-9]'
-                    if (!($lines -match $match)) { throw "No visible Colorwheel commands for $entity shadow=$shadow" }
+                    $match = $prefix + $(if ($namespace) { 'texture=' + [regex]::Escape($namespace) + ' ' } else { '' }) + '.*samples=[1-9]'
+                    if (!($lines -match $match)) { throw "No visible Colorwheel commands for $target shadow=$shadow" }
                     if ($YsmMaid -and $entity -eq 'touhou_little_maid:maid' -and
                             !($lines -match ($prefix + 'texture=ysm_aic .*samples=[1-9]'))) {
                         throw "No visible local YSM maid before the session override, shadow=$shadow"
