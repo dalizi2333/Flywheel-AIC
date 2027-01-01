@@ -22,14 +22,14 @@ if ($PreviousBackendJar) {
     try {
         $reader = [IO.StreamReader]::new($old.GetEntry('META-INF/neoforge.mods.toml').Open())
         try { $oldToml = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        if ($oldToml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"(1\.0\.7\.[3456])"') {
-            throw 'Expected a previously packaged Flywheel-AIC 1.0.7.3 through 1.0.7.6 backend'
+        if ($oldToml -notmatch '(?ms)modId\s*=\s*"flywheel_aic"\s*(?:#[^\n]+\n\s*)?version\s*=\s*"(1\.0\.7\.[34567])"') {
+            throw 'Expected a previously packaged Flywheel-AIC 1.0.7.3 through 1.0.7.7 backend'
         }
         $previous = $Matches[1]
     } finally { $old.Dispose() }
     if (!$PSBoundParameters.ContainsKey('Cases')) { $Cases += 'previous_aic' }
 } elseif ('previous_aic' -in $Cases) {
-    throw 'The previous_aic case requires a 1.0.7.3 through 1.0.7.6 backend via -PreviousBackendJar'
+    throw 'The previous_aic case requires a 1.0.7.3 through 1.0.7.7 backend via -PreviousBackendJar'
 }
 $GradleArgs += ':flywheel-neoforge:jar'
 . "$PSScriptRoot/../s2c/prepare.ps1"
@@ -42,9 +42,6 @@ $groupList = $groups.Group -join ';'
 $requiredIds = @($groups.Group | Select-Object -Skip 1 | ForEach-Object { ($_ -split ',')[0] })
 $numContainers = ($groupList -split '[,;]').Count
 $numFiles = $groups.Count
-if ($previous -eq '1.0.7.6' -and 'previous_aic' -in $Cases -and 'dokimobs' -notin $requiredIds) {
-    throw 'Include the new DokiMobs host to test rejection of 1.0.7.6'
-}
 $conflicts = [ordered]@{ ysm = 'ysm_aic'; yes_steve_model = 'ysm_aic'; slashblade = 'slashblade_aic'; touhou_little_maid = 'touhou_little_maid_aic' }
 foreach ($legacy in $conflicts.Keys) {
     if ($conflicts[$legacy] -notin $requiredIds) {
@@ -144,12 +141,14 @@ function Invoke-InstalledMods([string]$Role, [string]$Case) {
             } else {
                 if ($accepted) { throw "Incorrectly loaded $Role-$Case" }
                 $failed = if ($Case -eq 'previous_aic') {
-                    $newHosts = if ($previous -eq '1.0.7.6') { @('dokimobs') }
-                        else { @($requiredIds | Where-Object { $_ -in 'ysm_aic','tacz','slashblade_aic','touhou_little_maid_aic','dokimobs' }) }
+                    $newHosts = @($requiredIds | Where-Object {
+                        $_ -in 'ysm_aic','tacz','slashblade_aic','touhou_little_maid_aic' -or
+                            ($_ -eq 'dokimobs' -and $previous -ne '1.0.7.7')
+                    })
                     $body -match 'flywheel_aic' -and $body -match [regex]::Escape($previous) -and
                         ('dokimobs' -notin $newHosts -or $body -match '1\.0\.7\.7') -and
                         !($newHosts | Where-Object { $body -notmatch ("\b" + [regex]::Escape($_) + "\b") }) -and
-                        ('tacz' -notin $newHosts -or ($body -match '\btacz_aic\b' -and $body -match '1\.0\.7\.6')) -and
+                        ('tacz' -notin $newHosts -or ($body -match '\btacz_aic\b' -and $body -match '1\.0\.7\.8')) -and
                         $body -match '(?i)missing or unsupported|requires .+flywheel_aic'
                 } elseif ($Case -in 'missing','official','old_extension') {
                     $body -match 'flywheel_aic' -and !($requiredIds | Where-Object { $body -notmatch ("\b" + [regex]::Escape($_) + "\b") }) -and
