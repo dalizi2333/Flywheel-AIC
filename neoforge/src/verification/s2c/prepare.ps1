@@ -18,9 +18,6 @@ $viewers = @('ViewerA','ViewerB')
 if ($ThirdViewer) { $viewers += 'ViewerC' }
 $clientTasks = @($viewers | ForEach-Object { ":flywheel-neoforge:runS2c$_" })
 if ($ServerOnly) { $clientTasks = @() }
-& $Gradle -p $root --no-configuration-cache --console=plain -I "$PSScriptRoot/prepare.gradle" @GradleArgs `
-    "-Ps2cRun=$test" "-Ps2cPort=$port" :flywheel-neoforge:runS2cServer @clientTasks
-if ($LASTEXITCODE) { throw 'Could not prepare NeoForge launches' }
 # A second server may first load a class minutes after the clients. Use one immutable set
 # of local classes, resources and run arguments even while other Gradle builds are running.
 function Copy-ProbeInputs {
@@ -55,6 +52,10 @@ function Copy-ProbeInputs {
                 # The title-screen test identifies the program argument file to strip the multiplayer shortcut.
                 $dest = Join-Path $snapshot "$role-$i-$(Split-Path -Leaf $source)"
                 Copy-Item -LiteralPath $source -Destination $dest
+                if ($role -ne 'Server' -and $source.EndsWith('RunProgramArgs.txt') -and
+                        "127.0.0.1:$port" -notin (Get-Content -LiteralPath $dest)) {
+                    throw "Incorrect loopback address for $role in the captured ModDev inputs"
+                }
                 $data.args[$i] = '@' + $dest.Replace('\','/')
             }
         }
@@ -64,7 +65,24 @@ function Copy-ProbeInputs {
     if (!$folders.Count) { throw 'No development mod inputs were captured' }
     Write-Host "S2C_INPUTS_SNAPSHOT folders=$($folders.Count) roles=$($roles.Count)"
 }
-Copy-ProbeInputs
+# ModDev uses shared Run*Args files under the build directory. Another probe
+# must not rewrite them between this Gradle invocation and Copy-ProbeInputs.
+# Release the preparation lock before starting any game processes.
+$key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant())))
+$launchLock = [Threading.Mutex]::new($false, "FlywheelAic-S2C-$key")
+$owned = $false
+try {
+    try { $owned = $launchLock.WaitOne([TimeSpan]::FromMinutes(10)) }
+    catch [Threading.AbandonedMutexException] { $owned = $true }
+    if (!$owned) { throw 'Timed out waiting to prepare the shared ModDev inputs' }
+    & $Gradle -p $root --no-configuration-cache --console=plain -I "$PSScriptRoot/prepare.gradle" @GradleArgs `
+        "-Ps2cRun=$test" "-Ps2cPort=$port" :flywheel-neoforge:runS2cServer @clientTasks
+    if ($LASTEXITCODE) { throw 'Could not prepare NeoForge launches' }
+    Copy-ProbeInputs
+} finally {
+    if ($owned) { $launchLock.ReleaseMutex() }
+    $launchLock.Dispose()
+}
 if (Test-Path -LiteralPath "$base/Server/server.properties") { throw 'Test requires a fresh directory' }
 @"
 server-ip=127.0.0.1
