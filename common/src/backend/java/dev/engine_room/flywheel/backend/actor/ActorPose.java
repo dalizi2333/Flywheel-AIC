@@ -6,6 +6,8 @@ import java.util.Arrays;
 import org.joml.Matrix3fc;
 import org.joml.Matrix4fc;
 
+import dev.engine_room.flywheel.lib.instance.PosedInstance;
+
 /**
  * Reusable scratch for one synchronous submission. The host has already evaluated the rig.
  * Slots are dense indices in the mesh, not entity or animation-library identifiers.
@@ -84,6 +86,22 @@ public final class ActorPose {
 
 	int size() {
 		return count;
+	}
+
+	boolean visible(int slot) {
+		return status[slot] == 3;
+	}
+
+	void place(PosedInstance instance, int slot, Matrix4fc position, Matrix3fc normal, float x, float y, float z) {
+		int at = slot * STRIDE;
+		instance.pose.set(data, at).mulLocal(position).translateLocal(x, y, z);
+		instance.normal.set(data[at + 16], data[at + 17], data[at + 18],
+				data[at + 20], data[at + 21], data[at + 22],
+				data[at + 24], data[at + 25], data[at + 26]).mulLocal(normal);
+		instance.color(red, green, blue, alpha);
+		instance.overlay(overlay);
+		instance.light(data[at + 19] < 0 ? light : ((int) data[at + 19] | (int) data[at + 23] << 16));
+		instance.setChanged();
 	}
 
 	boolean preparePage(int first) {

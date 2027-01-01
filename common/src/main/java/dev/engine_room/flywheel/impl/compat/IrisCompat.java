@@ -2,15 +2,21 @@ package dev.engine_room.flywheel.impl.compat;
 
 import java.util.Map;
 
+import org.joml.Matrix4fc;
+
 import com.mojang.blaze3d.opengl.GlTexture;
 
 import dev.engine_room.flywheel.impl.FlwImpl;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.irisshaders.iris.pathways.HandRenderer;
 import net.irisshaders.iris.pbr.texture.PBRTextureManager;
+import net.irisshaders.iris.shaderpack.materialmap.NamespacedId;
+import net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings;
+import net.irisshaders.iris.shadows.ShadowRenderer;
 import net.irisshaders.iris.vertices.ImmediateState;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.resources.Identifier;
 
 public final class IrisCompat {
 	public static final boolean ACTIVE = CompatMod.IRIS.isLoaded;
@@ -52,7 +58,24 @@ public final class IrisCompat {
 		return Internals.pbrTextures(atlas);
 	}
 
+	public static int entityId(Identifier entity) {
+		return ACTIVE ? Internals.entityId(entity) : -1;
+	}
+
+	public static Matrix4fc shadowView() {
+		return Internals.shadowView();
+	}
+
 	private static final class Internals {
+		static Matrix4fc shadowView() {
+			return ShadowRenderer.MODELVIEW;
+		}
+
+		static int entityId(Identifier entity) {
+			var ids = WorldRenderingSettings.INSTANCE.getEntityIds();
+			return ids == null ? -1 : ids.applyAsInt(new NamespacedId(entity.getNamespace(), entity.getPath()));
+		}
+
 		static boolean isShaderPackInUse() {
 			return IrisApi.getInstance()
 					.isShaderPackInUse();

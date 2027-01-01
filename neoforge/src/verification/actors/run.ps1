@@ -13,6 +13,7 @@ param(
     [ValidateRange(360,2160)][int] $Height = 480,
     [ValidatePattern('^[a-z]{2,3}_[a-z]{2,3}$')][string] $Language = 'en_us',
     [switch] $SecondViewer,
+    [switch] $WorldActors,
     [switch] $ProtectedActors,
     [string] $PgBin,
     [switch] $ExactReturn,
@@ -69,6 +70,10 @@ if ($ShaderPack) {
     if ([IO.Path]::GetExtension($ShaderPack) -ne '.zip') { throw 'Supply a shader ZIP' }
     $Sources += "$PSScriptRoot/shaders"
 }
+if ($WorldActors) {
+    if ($Mode -ne 'flywheel' -or $HostProperty -or $SecondViewer) { throw 'Use one isolated indirect scene' }
+    $Sources += "$PSScriptRoot/indirect"
+}
 $Sources = @($Sources | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
 $Mods = @($Mods | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
 $ClientMods = @($ClientMods | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
@@ -99,6 +104,17 @@ if ($LocalAvatar) {
         client = @('ShaderDrawMixin')
         injectors = @{ defaultRequire = 1 }
     } | ConvertTo-Json | Set-Content "$classes/actor.lighting.mixins.json" -Encoding ascii
+}
+if ($WorldActors) {
+    @('[[mixins]]', 'config="actor.indirect.mixins.json"') | Add-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
+    @{
+        required = $true
+        minVersion = '0.8'
+        package = 'dev.engine_room.flywheel.actorcheck.mixin'
+        compatibilityLevel = 'JAVA_25'
+        client = @('IndirectDrawMixin','ActorPhaseMixin')
+        injectors = @{ defaultRequire = 1 }
+    } | ConvertTo-Json | Set-Content "$classes/actor.indirect.mixins.json" -Encoding ascii
 }
 if ($HandAtlas) {
     @('[[mixins]]', 'config="actor.atlas.mixins.json"') | Add-Content "$classes/META-INF/neoforge.mods.toml" -Encoding ascii
@@ -145,6 +161,9 @@ foreach ($role in $actorRoles) {
     if ($LegacyActors) { $launch.args = @('-Dactor.legacy=true') + $launch.args }
     if ($YsmMaid) { $launch.args = @('-Dactor.ysmMaid=true') + $launch.args }
     if ($ExactReturn) { $launch.args = @('-Dactor.exactReturn=true') + $launch.args }
+    if ($WorldActors -and $role -ne 'Server') {
+        $launch.args = @('-Dflywheel.actor.indirect=true', '-Ddoki.verifyIndirect=true') + $launch.args
+    }
     if ($ProtectedActors -and $role -ne 'Server') {
         Copy-Item -LiteralPath "$PSScriptRoot/../protected/writes.jfc" -Destination $dir
     }
@@ -271,7 +290,12 @@ try {
     foreach ($role in $actorRoles) {
         $lines = Get-Content "$base/$role/$role.log"
         if ($lines -match 'ACTOR_FAIL|Encountered an unexpected exception') { throw "See $role.log" }
-        $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC|BLADE_|MAID_|HAND_TIMING_|HAND_FIXTURE_|HAND_ATLAS_|HAND_FRAME_PASS|SUBMISSION_PASS' }
+        $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC|DOKI_WORLD|BLADE_|MAID_|HAND_TIMING_|HAND_FIXTURE_|HAND_ATLAS_|HAND_FRAME_PASS|SUBMISSION_PASS' }
+        if ($WorldActors -and $role -eq 'ViewerA') {
+            $expected = if ($ShaderPack) { $ExpectedBackend } else { 'flywheel:indirect' }
+            if (!($lines -match "ACTOR_MDI backend=$expected shadow=false .*samples=[1-9]")) { throw 'No visible indirect actor samples' }
+            if ($ShaderPack -and !($lines -match "ACTOR_MDI backend=$expected shadow=true .*samples=[1-9]")) { throw 'No indirect shadow samples' }
+        }
     }
     if ($ProtectedActors) {
         & "$PSScriptRoot/Test-ActorTraffic.ps1" -RunDirectory $base

@@ -94,6 +94,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
 
 	private class LateInit {
 		private final Engine engine;
+		private final @Nullable ActorPass actors;
 
 		private final Plan<RenderContext> framePlan;
 		private final Plan<TickableVisual.Context> tickPlan;
@@ -103,6 +104,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
 					.createEngine(level);
 
 			var visualizationContext = engine.createVisualizationContext();
+			actors = ActorPass.create(engine, visualizationContext, () -> taskExecutor.syncUntil(frameFlag::isRaised));
 
 			var recreate = SimplePlan.<RenderContext>of(context -> blockEntities.getStorage()
 					.recreateAll(visualizationContext, context.partialTick()), context -> entities.getStorage()
@@ -265,6 +267,8 @@ public class VisualizationManagerImpl implements VisualizationManager {
 		frameLimiter.tick();
 
 		lateInit().framePlan.execute(taskExecutor, context);
+		var actors = lateInit().actors;
+		if (actors != null) actors.actors.begin(context);
 	}
 
 	/**
@@ -272,7 +276,9 @@ public class VisualizationManagerImpl implements VisualizationManager {
 	 */
 	private void render(RenderContext context) {
 		taskExecutor.syncUntil(frameFlag::isRaised);
-		lateInit().engine.render(context);
+		var initialized = lateInit();
+		if (initialized.actors != null) initialized.actors.finish(initialized.engine, context);
+		initialized.engine.render(context);
 	}
 
 	private void renderCrumbling(RenderContext context, Long2ObjectMap<SortedSet<BlockDestructionProgress>> destructionProgress) {
@@ -340,6 +346,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
 		entities.invalidate();
 		effects.invalidate();
 		if (lateInit != null) {
+			if (lateInit.actors != null) lateInit.actors.actors.close();
 			lateInit.engine.delete();
 		}
 	}
