@@ -15,11 +15,13 @@ param(
     [switch] $SecondViewer,
     [switch] $WorldActors,
     [switch] $ActorPalette,
+    [switch] $ActorSolve,
     [switch] $ActorAuto,
     [switch] $ActorStudy,
     [switch] $StudyFrozen,
     [switch] $ProtectedActors,
     [switch] $SessionIndirect,
+    [switch] $SessionSolve,
     [string] $PgBin,
     [switch] $ExactReturn,
     [switch] $LegacyActors,
@@ -43,9 +45,11 @@ if ($ActorAuto) {
     if (!$ShaderPack -or $ActorStudy) { throw 'Use -ActorAuto for shader verification without any overrides' }
     $ActorPalette = $true
 }
-if ($ActorStudy) { $ActorPalette = $true }
+if ($ActorStudy -or $ActorSolve) { $ActorPalette = $true }
 if ($ActorPalette) { $WorldActors = $true }
+if ($SessionSolve) { $SessionIndirect = $true }
 if ($SessionIndirect -and !$ProtectedActors) { throw 'Use -SessionIndirect with the private two-viewer scene' }
+if ($SessionIndirect -and $Mode -ne 'flywheel') { throw 'Session indirect verification needs the Flywheel world path' }
 if (Get-ChildItem Env: | Where-Object Name -match '^FW_(PG_|REALM$|ADAPTER$|TARGET$|ITEM_|AVATAR_|PLAYER_)') {
     throw 'Use a clean environment to avoid contacting a configured database'
 }
@@ -125,10 +129,13 @@ if ($WorldActors) {
         minVersion = '0.8'
         package = 'dev.engine_room.flywheel.actorcheck.mixin'
         compatibilityLevel = 'JAVA_25'
-        client = $(if ($ActorStudy) {
-            @('StudyWorldMixin','StudyPaletteMixin','StudyDirectMixin','StudyCommandsMixin',
-              'StudyEngineMixin','StudyEntityMixin','StudyFeaturesMixin','StudyGeometryMixin')
-        } else { @('IndirectDrawMixin','ActorPhaseMixin') })
+        client = @(if ($ActorStudy) {
+            $studyMixins = @('StudyWorldMixin','StudyPaletteMixin','StudyDirectMixin','StudyCommandsMixin',
+              'StudyEngineMixin','StudyEntityMixin','StudyFeaturesMixin','StudyGeometryMixin','StudySolverMixin')
+            if ($StudyFrozen -and $ActorSolve -and $ShaderPack) { $studyMixins += 'DokiStudyCapture' }
+            $studyMixins
+        } elseif ($ActorSolve) { @('IndirectDrawMixin','ActorPhaseMixin','SolveProbeMixin') }
+          else { @('IndirectDrawMixin','ActorPhaseMixin') })
         injectors = @{ defaultRequire = 1 }
     } | ConvertTo-Json | Set-Content "$classes/actor.indirect.mixins.json" -Encoding ascii
 }
@@ -159,7 +166,10 @@ if ($ProtectedActors) {
         minVersion = '0.8'
         package = 'dev.engine_room.flywheel.actorcheck.mixin'
         compatibilityLevel = 'JAVA_25'
-        client = @('SkinTrafficMixin')
+        client = @(
+            'SkinTrafficMixin'
+            if ($SessionSolve) { 'MixedPaletteMixin' }
+        )
         injectors = @{ defaultRequire = 1 }
     } | ConvertTo-Json | Set-Content "$classes/actor.traffic.mixins.json" -Encoding ascii
 }
@@ -183,10 +193,16 @@ foreach ($role in $actorRoles) {
             $launch.args = @('-Dflywheel.actor.indirect=true', "-Dflywheel.actor.palette=$([bool]$ActorPalette)") + $launch.args
         }
         if ($StudyFrozen) { $launch.args = @('-Dactor.study.frozen=true') + $launch.args }
+        if ($ActorSolve) {
+            $launch.args = @('-Dflywheel.actor.compute=true') + $launch.args
+            if (!$ActorStudy -or $StudyFrozen) { $launch.args = @('-Ddoki.verifyHierarchy=true') + $launch.args }
+        }
     }
+    if ($SessionSolve) { $launch.args = @('-Dactor.sessionSolve=true') + $launch.args }
     if ($ProtectedActors -and $role -ne 'Server') {
         if ($SessionIndirect) {
             $launch.args = @('-Dactor.sessionIndirect=true') + $launch.args
+            if ($SessionSolve) { $launch.args = @('-Dflywheel.actor.compute=true') + $launch.args }
             if (!$ShaderPack) { $launch.args = @('-Dflywheel.actor.indirect=true') + $launch.args }
         } elseif ($ShaderPack) {
             $launch.args = @('-Dflywheel.actor.indirect=false') + $launch.args
@@ -319,7 +335,8 @@ try {
         if ($lines -match 'ACTOR_FAIL|Encountered an unexpected exception') { throw "See $role.log" }
         $lines | Where-Object { $_ -match 'ACTOR_|AIC_SCENE|DOKI_AIC|DOKI_WORLD|BLADE_|MAID_|HAND_TIMING_|HAND_FIXTURE_|HAND_ATLAS_|HAND_FRAME_PASS|SUBMISSION_PASS' }
         if ($ActorStudy -and $role -eq 'ViewerA') {
-            if (!($lines -match 'ACTOR_STUDY_PASS') -or @($lines -match 'ACTOR_STUDY actors=').Count -ne 12) { throw 'Incomplete study' }
+            $blocks = if ($ActorSolve) { 16 } else { 12 }
+            if (!($lines -match 'ACTOR_STUDY_PASS') -or @($lines -match 'ACTOR_STUDY actors=').Count -ne $blocks) { throw 'Incomplete study' }
         } elseif ($WorldActors -and $role -eq 'ViewerA') {
             $expected = if ($ShaderPack) { $ExpectedBackend } else { 'flywheel:indirect' }
             if (!($lines -match "ACTOR_MDI backend=$expected shadow=false .*samples=[1-9]")) { throw 'No visible indirect actor samples' }
@@ -328,14 +345,23 @@ try {
             $wolves += ' max=2 indices=11352 samples=[1-9]'
             if (!($lines -match "ACTOR_MDI backend=$expected shadow=false $wolves")) { throw 'Missing shared wolves' }
             if ($ShaderPack -and !($lines -match "ACTOR_MDI backend=$expected shadow=true $wolves")) { throw 'Missing shared wolf shadows' }
+            if ($ActorSolve) {
+                if (!($lines -match 'ACTOR_SOLVE_PASS shadow=false')) { throw 'Missing main hierarchy comparison' }
+                if ($ShaderPack -and !($lines -match 'ACTOR_SOLVE_PASS shadow=true')) { throw 'Missing shadow hierarchy comparison' }
+            }
         }
     }
     if ($ProtectedActors) {
         & "$PSScriptRoot/Test-ActorTraffic.ps1" -RunDirectory $base
         $clients = @("$base/ViewerA", "$base/ViewerB")
         foreach ($client in $clients) {
-            if (!(Select-String -LiteralPath "$client/$(Split-Path $client -Leaf).log" -SimpleMatch 'ACTOR_SESSION_EMPTY')) {
+            $viewer = Split-Path $client -Leaf
+            $clientLog = "$client/$viewer.log"
+            if (!(Select-String -LiteralPath $clientLog -SimpleMatch 'ACTOR_SESSION_EMPTY')) {
                 throw "Missing logout check in $client"
+            }
+            if ($SessionSolve -and !(Select-String -LiteralPath $clientLog -SimpleMatch "ACTOR_MIXED_PASS viewer=$viewer ")) {
+                throw "Missing mixed palette verification in $client"
             }
         }
         $java = (Get-Content "$base/ViewerA/launch.json" -Raw | ConvertFrom-Json).java

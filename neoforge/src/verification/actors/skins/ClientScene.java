@@ -27,12 +27,14 @@ public final class ClientScene {
 	private static final boolean IRIS = System.getProperty("actor.expectedBackend") != null;
 	private static final boolean INDIRECT = Boolean.getBoolean("actor.sessionIndirect");
 	private long lastShadow;
-	private int stage, frames, stable;
+	private int stage, frames, stable, settled;
 	private long began, lastBell, lastMaid, lastBlade;
 	private CompletableFuture<Void> reload;
 	private volatile String sample;
 	private int left, right, center, steel;
 	private int publicLeft, publicRight, publicCenter, publicSteel;
+	private final int[][] captures = new int[4][5];
+	private int captured;
 	private boolean reading, seen;
 	private Method read, drawn;
 	private Method indirectCount, shadowCount;
@@ -175,8 +177,7 @@ public final class ClientScene {
 		long d = INDIRECT ? bell.indirect : IRIS ? bell.host : bell.gpu;
 		if (INDIRECT) {
 			if (bell.host != 0 || bell.gpu != 0) throw new AssertionError("Unexpected session fallback " + bell);
-		}
-		else check(bell.indirect == 0 && bell.shadows == 0, "Unexpected session indirect path");
+		} else check(bell.indirect == 0 && bell.shadows == 0, "Unexpected session indirect path");
 		long m = IRIS ? maid.host() : maid.gpu();
 		long b = IRIS ? blade.host() : blade.gpu();
 		if (frames++ == 0) {
@@ -223,6 +224,7 @@ public final class ClientScene {
 				}
 			}
 			if (!ready) {
+				settled = captured = 0;
 				if (frames % 120 == 0) {
 					var p = mc.player;
 					var entities = new java.util.ArrayList<String>();
@@ -262,8 +264,31 @@ public final class ClientScene {
 			if (local && !drawn) return false;
 			check(!drawn || local, "Maid submitted YSM and the authorized session body together");
 		}
+		// Keep both captures away from the first frame of an ownership change and shader TAA history.
+		if (A && stage >= 12) {
+			mc.options.hideGui = true;
+			if (++settled < 24 || (!reading && settled % 4 != 0)) return false;
+		}
 		if (!reading) observe(mc);
 		if (sample == null) return false;
+		if (A && stage >= 12) {
+			captures[0][captured] = left;
+			captures[1][captured] = right;
+			captures[2][captured] = center;
+			captures[3][captured] = steel;
+			if (++captured < captures[0].length) {
+				reading = false;
+				sample = null;
+				return false;
+			}
+			for (int[] values : captures) java.util.Arrays.sort(values);
+			left = captures[0][2];
+			right = captures[1][2];
+			center = captures[2][2];
+			steel = captures[3][2];
+			LOG.info("ACTOR_MEDIAN stage={} left={} right={} center={} stand={} n={}", stage, left, right, center, steel, captured);
+			captured = 0;
+		}
 		if (checkMaid) LOG.info("ACTOR_MAID_BODY viewer={} stage={} source={}", ROLE, stage, local ? "YSM" : "session");
 		// Compare the same fixed camera with the wrong rig and the restored rig. The original
 		// maid is also pink. Its area can grow or shrink depending on pack tonemapping.
@@ -277,7 +302,7 @@ public final class ClientScene {
 			int maidChange = Math.abs(center - publicCenter);
 			LOG.info("ACTOR_REGION_DELTA sheep={}/{} maid={} stand={}",
 					left - publicLeft, right - publicRight, maidChange, steel - publicSteel);
-			check(left > publicLeft && right > publicRight && maidChange > 0 && steel > publicSteel,
+			check(left > publicLeft && right > publicRight && maidChange > 0 && steel >= publicSteel + 8,
 					"Session models missing on screen after rig recovery: " + sample);
 		}
 		LOG.info("ACTOR_WIRE role={} stage={} full={} ref={} clear={} bytes={} draws={}/{}/{} {}",
@@ -298,6 +323,13 @@ public final class ClientScene {
 					bell.incompatible - oldBellMismatch, maid.incompatible() - oldMaidMismatch, blade.unmatched() - oldBladeMismatch, stable);
 		}
 		if (stage == 13) {
+			if (Boolean.getBoolean("actor.sessionSolve")) {
+				check(Traffic.computed > 0, "Public rig never dispatched");
+				if (A) check(Traffic.mixed > 0 && (!IRIS || Traffic.mixedShadows > 0), "Missing mixed output");
+				else check(Traffic.mixed == 0 && Traffic.mixedShadows == 0, "Unexpected session palette on B");
+				LOG.info("ACTOR_MIXED_PASS viewer={} computed={} mixed={} shadows={}",
+						ROLE, Traffic.computed, Traffic.mixed, Traffic.mixedShadows);
+			}
 			LOG.info("ACTOR_PROTECTED_PASS {} {} {} {}", ROLE, bell, maid, blade);
 			stage++;
 			return true;
@@ -317,7 +349,7 @@ public final class ClientScene {
 			reconnectAt = System.nanoTime() + 1_000_000_000L;
 		}
 		signal("ok." + stage++ + "." + ROLE);
-		frames = stable = 0;
+		frames = stable = settled = 0;
 		reading = false;
 		sample = null;
 		return false;

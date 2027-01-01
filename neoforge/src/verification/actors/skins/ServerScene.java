@@ -130,6 +130,12 @@ final class ServerScene {
 		second = place(level, EntityType.SHEEP.create(level, EntitySpawnReason.COMMAND), 2, "BellB");
 		EntityDokiData.setDoki(first, true);
 		EntityDokiData.setDoki(second, true);
+		if (Boolean.getBoolean("actor.sessionSolve")) {
+			// A public, unbound rig guarantees a mixed palette even once both grants have settled.
+			var free = place(level, EntityType.SHEEP.create(level, EntitySpawnReason.COMMAND), 4, "Public");
+			free.snapTo(4.5, y, 6.4, 180, 0);
+			EntityDokiData.setDoki(free, true);
+		}
 		maid = new EntityMaid(level);
 		maid.tame(owner);
 		maid.setModelId("touhou_little_maid:hakurei_reimu");
@@ -146,6 +152,11 @@ final class ServerScene {
 		owner.getInventory().setItem(1, other);
 		var server = level.getServer();
 		var source = server.createCommandSourceStack().withSuppressedOutput();
+		// Top-lit fixed scene. The two reference captures straddle a revoke and a new grant.
+		// Keep the sun at the same angle regardless of shader compile time on either client.
+		for (String command : new String[]{"weather clear", "time set 6000", "gamerule minecraft:advance_time false"}) {
+			server.getCommands().performPrefixedCommand(source, command);
+		}
 		var dispatcher = server.getCommands().getDispatcher();
 		check(!dispatcher.getRoot().getChild("aic_target").canUse(source.withPermission(PermissionSet.NO_PERMISSIONS)),
 				"Non-admin argument tree exposes the target command");
@@ -227,7 +238,15 @@ final class ServerScene {
 			check(a.equals(owner.getUUID().toString()) && original.isRemoved(), "Expected same viewer on a new connection");
 			home(owner);
 		}
-		case 12 -> authorize(true, true); // Swap rigs without changing any permissions.
+		case 12 -> {
+			// Foil was checked while moving the same marked weapon onto the stand. Its
+			// animated hue must not mask the blade colour in the wrong/correct rig pair.
+			var display = stand.getItem().copy();
+			display.set(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE, false);
+			stand.setItem(display, false);
+			check(!stand.getItem().hasFoil() && sword.equals(id(stand.getItem())), "Display lost marked weapon");
+			authorize(true, true);
+		}
 		case 13 -> authorize(true);
 		default -> throw new AssertionError("Unexpected stage");
 		}

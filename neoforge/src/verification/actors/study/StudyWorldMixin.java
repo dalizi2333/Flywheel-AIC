@@ -20,6 +20,11 @@ abstract class StudyWorldMixin {
 		if (ActorStudy.path() == 0) cir.setReturnValue(null);
 	}
 
+	@Inject(method = "supportsLocalPoses", at = @At("HEAD"), cancellable = true)
+	private void study$solver(CallbackInfoReturnable<Boolean> cir) {
+		if (ActorStudy.path() != 3) cir.setReturnValue(false);
+	}
+
 	@Inject(method = "submit", at = @At("HEAD"))
 	private void study$start(Identifier entity, ActorGeometry mesh, ActorPose pose, RenderPipeline pipeline,
 			Identifier texture, CallbackInfoReturnable<Boolean> cir) {

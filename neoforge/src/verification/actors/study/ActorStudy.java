@@ -7,34 +7,48 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL33C;
 
+import dev.engine_room.flywheel.backend.actor.ActorLocalPose;
 import dev.engine_room.flywheel.backend.actor.ActorPose;
 import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 
 /** Only in the separate probe mod. Keep reference poses in memory and retire timestamps per block. */
 public final class ActorStudy {
-	static final int SAMPLES = 160;
 	private static final boolean FROZEN = Boolean.getBoolean("actor.study.frozen");
+	// Keep diagnostic captures close together in real time. Moving clouds and TAA are not part of the pose.
+	static final int SAMPLES = FROZEN ? 16 : 160;
 	private static final AtomicLong writes = new AtomicLong();
 	private static long meshWrites;
 	private static int depth;
 	private static final int[] queries = new int[2 * SAMPLES];
 	private static final long[] gpu = new long[SAMPLES], cpu = new long[SAMPLES], stage = new long[SAMPLES];
 	private static final Field DATA = field("data"), MASK = field("status"), SIZE = field("count");
+	private static final Field LOCAL = field("locals"), VALUES = localField("values"), ROOT = localField("root"), NORMAL = localField("normal");
 	private static final Map<Integer, Pose> held = new HashMap<>();
 	private static int mode, index, calls, commands, layers, shadowLayers, bytes, previousCalls, previousCommands;
 	private static long started, submitted, frame;
 	private static boolean measuring;
 	private static int palette;
+	private static int dispatches, jobs, computeBytes;
 	private static boolean shader;
 
-	private record Pose(float[] data, byte[] status) {
+	private record Pose(float[] data, byte[] status, float[] values, Matrix4f root, Matrix3f normal) {
+	}
+
+	private static Field localField(String name) {
+		return field(ActorLocalPose.class, name);
 	}
 
 	private static Field field(String name) {
+		return field(ActorPose.class, name);
+	}
+
+	private static Field field(Class<?> owner, String name) {
 		try {
-			var field = ActorPose.class.getDeclaredField(name);
+			var field = owner.getDeclaredField(name);
 			field.setAccessible(true);
 			return field;
 		} catch (ReflectiveOperationException e) {
@@ -46,6 +60,7 @@ public final class ActorStudy {
 		mode = selected;
 		measuring = measured;
 		layers = shadowLayers = calls = commands = bytes = palette = 0;
+		dispatches = jobs = computeBytes = 0;
 		submitted = 0;
 		if (!measured) return;
 		if (index == 0) meshWrites = writes.get();
@@ -85,8 +100,15 @@ public final class ActorStudy {
 		if (measuring) palette++;
 	}
 
+	public static void compute(int groups, int transferred) {
+		if (!measuring) return;
+		dispatches++;
+		jobs += groups;
+		computeBytes += transferred;
+	}
+
 	// Optional diagnostic only. Replay the same transforms and masks on AIC paths.
-	// Eyelib remains live. Do not include this mode in performance reports.
+	// DokiReference also freezes the Eyelib reference in a four-way shader comparison.
 	public static void pose(ActorPose pose) {
 		try {
 			int count = SIZE.getInt(pose);
@@ -95,13 +117,37 @@ public final class ActorStudy {
 			if (!FROZEN) return;
 			var data = (float[]) DATA.get(pose);
 			var status = (byte[]) MASK.get(pose);
+			var local = LOCAL.get(pose);
+			float[] values = local == null ? null : (float[]) VALUES.get(local);
 			var copy = held.get(slot);
 			if (copy == null) {
-				held.put(slot, new Pose(Arrays.copyOf(data, count * 28), Arrays.copyOf(status, count)));
+				if (values != null) {
+					var first = held.get(slot < 0 ? slot + 1 : slot - 1);
+					if (first != null && first.values != null && first.values.length == values.length) {
+						int changes = 0, masks = 0;
+						for (int i = 0; i < values.length; ++i) {
+							if (values[i] == first.values[i]) continue;
+							if (i % 10 == 9) masks++;
+							else changes++;
+						}
+						boolean basis = first.root.equals(ROOT.get(local)) && first.normal.equals(NORMAL.get(local));
+						Control.LOG.info("ACTOR_LAYERS slot={} basis={} channels={} masks={}", slot, basis, changes, masks);
+					}
+				}
+				held.put(slot, new Pose(Arrays.copyOf(data, count * 28), Arrays.copyOf(status, count),
+						local == null ? null : values.clone(),
+						local == null ? null : new Matrix4f((Matrix4f) ROOT.get(local)),
+						local == null ? null : new Matrix3f((Matrix3f) NORMAL.get(local))));
 			} else {
 				Control.check(copy.status.length == count, "Rig changed");
 				System.arraycopy(copy.data, 0, data, 0, count * 28);
 				System.arraycopy(copy.status, 0, status, 0, count);
+				if (local != null) {
+					Control.check(copy.values != null && copy.values.length == values.length, "Local rig changed");
+					System.arraycopy(copy.values, 0, values, 0, values.length);
+					((Matrix4f) ROOT.get(local)).set(copy.root);
+					((Matrix3f) NORMAL.get(local)).set(copy.normal);
+				}
 			}
 		} catch (IllegalAccessException e) {
 			throw new AssertionError(e);
@@ -117,7 +163,9 @@ public final class ActorStudy {
 		Control.check(depth == 0 && submitted > 0, "Unbalanced rendering stages");
 		Control.check(mode == 0 && shader || layers == actors * 2, "Unexpected layers " + layers);
 		Control.check(mode == 0 || !shader || shadowLayers == actors * 2, "Unexpected shadow layers " + shadowLayers);
-		Control.check(mode == 2 ? palette == layers + shadowLayers : palette == 0, "Palette path drift");
+		Control.check(mode >= 2 ? palette == layers + shadowLayers : palette == 0, "Palette path drift");
+		Control.check(mode == 3 ? jobs == palette && dispatches == (shader ? 2 : 1) && computeBytes > 0 : jobs == 0,
+				"Compute path drift, jobs=" + jobs + " dispatches=" + dispatches + " layers=" + palette);
 		Control.check(mode == 0 ? calls == 0 : calls > 0, "Indirect draw drift");
 		if (index > 1) Control.check(previousCalls == calls && previousCommands == commands, "Unstable draw counts");
 		previousCalls = calls;
@@ -138,11 +186,12 @@ public final class ActorStudy {
 		Arrays.sort(cpu);
 		Arrays.sort(gpu);
 		Arrays.sort(stage);
-		String path = mode == 2 ? "palette" : mode == 1 ? "parts" : shader ? "eyelib" : "direct";
+		String path = mode == 3 ? "compute" : mode == 2 ? "palette" : mode == 1 ? "parts" : shader ? "eyelib" : "direct";
 		Control.LOG.info(String.format(Locale.ROOT,
-				"ACTOR_STUDY actors=%d block=%d mode=%s n=%d cpuUs=%.1f/%.1f gpuUs=%.1f/%.1f stagesUs=%.1f/%.1f mdi=%d commands=%d layers=%d shadow=%d poseInput=%d meshWrites=%d frozen=%s",
+				"ACTOR_STUDY actors=%d block=%d mode=%s n=%d cpuUs=%.1f/%.1f gpuUs=%.1f/%.1f stagesUs=%.1f/%.1f mdi=%d commands=%d layers=%d shadow=%d poseInput=%d meshWrites=%d frozen=%s solves=%d jobs=%d computeBytes=%d",
 				actors, block, path, index, micros(cpu, 50), micros(cpu, 95), micros(gpu, 50), micros(gpu, 95),
-				micros(stage, 50), micros(stage, 95), calls, commands, layers, shadowLayers, bytes, writes.get() - meshWrites, FROZEN));
+				micros(stage, 50), micros(stage, 95), calls, commands, layers, shadowLayers, bytes, writes.get() - meshWrites,
+				FROZEN, dispatches, jobs, computeBytes));
 		Control.check(meshWrites == writes.get(), "Warm actor geometry rebuilt");
 		index = 0;
 	}
