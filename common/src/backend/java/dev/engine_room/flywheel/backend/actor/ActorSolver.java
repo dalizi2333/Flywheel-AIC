@@ -4,6 +4,8 @@ import java.nio.FloatBuffer;
 import java.util.IdentityHashMap;
 import java.util.List;
 
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL43C;
 import org.lwjgl.system.MemoryUtil;
 
@@ -23,6 +25,8 @@ final class ActorSolver implements AutoCloseable {
 	private static final int TARGET = GL43C.GL_SHADER_STORAGE_BUFFER;
 	private final GlProgram program;
 	private final IdentityHashMap<ActorLocalPose, Integer> layouts = new IdentityHashMap<>();
+	private final Matrix4f previousRoot = new Matrix4f();
+	private final Matrix3f previousNormal = new Matrix3f();
 	private FloatBuffer input = MemoryUtil.memAllocFloat(4096);
 	private FloatBuffer jobs = MemoryUtil.memAllocFloat(192);
 	private int buffer;
@@ -60,6 +64,13 @@ final class ActorSolver implements AutoCloseable {
 		replacement.put(old.flip());
 		MemoryUtil.memFree(old);
 		return replacement;
+	}
+
+	boolean merge(ActorLocalPose pose, int mask) {
+		int first = input.position() - pose.values.length;
+		return previousRoot.set(first - 25, input).equals(pose.root)
+				&& previousNormal.set(first - 9, input).equals(pose.normal)
+				&& pose.mergeVisibility(input, first, mask);
 	}
 
 	void append(ActorLocalPose pose, int destination) {

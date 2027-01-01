@@ -9,7 +9,13 @@ import org.joml.Vector3f;
 import org.joml.Vector3fc;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ActorLocalPoseTest {
 	private final ActorGeometry mesh = new ActorGeometry(new int[]{4, 4}, (slot, out) -> {
@@ -91,6 +97,60 @@ class ActorLocalPoseTest {
 		var deep = new ActorLocalPose(mesh, parents, points, parts);
 		assertEquals(n, deep.layout[0]);
 		assertEquals(n, deep.layout[n]);
+	}
+
+	@Test
+	void disjointLayersKeepSeparateVisibilityAndIgnoreStaleParts() {
+		var pose = new ActorPose();
+		var token = new Object();
+		var combined = FloatBuffer.allocate(2 * ActorPose.STRIDE + 3);
+		pose.reset(2, 1, 1, 1, 1, 0, 0);
+		pose.layerGroup(token);
+		pose.set(0, new Matrix4f().translation(4, 0, 0), new Matrix3f());
+		pose.show(0);
+		pose.palette(combined.position(3), mesh, false);
+		assertEquals(1, combined.get(3 + 23));
+		assertEquals(-1, combined.get(3 + 28 + 15));
+		pose.reset(2, 1, 1, 1, 1, 0, 0);
+		assertNull(pose.layerGroup());
+		pose.layerGroup(token);
+		pose.set(1, new Matrix4f().translation(8, 0, 0), new Matrix3f());
+		pose.show(1);
+		assertTrue(pose.mergeDisjoint(combined, 3, mesh, 2));
+		assertEquals(1, combined.get(3 + 23));
+		assertEquals(2, combined.get(3 + 28 + 23));
+		assertEquals(4, combined.get(3 + 12));
+		assertEquals(8, combined.get(3 + 28 + 12));
+		assertEquals(combined.capacity(), combined.position());
+		var before = combined.array().clone();
+		assertFalse(pose.mergeDisjoint(combined, 3, mesh, 4));
+		assertArrayEquals(before, combined.array());
+		pose.set(1, new Matrix4f(), new Matrix3f(), 0xf000f0);
+		assertNull(pose.layerGroup());
+	}
+
+	@Test
+	void gpuLayersShareOnlyAnExactHierarchyAndKeepMasksAtomic() {
+		var local = new ActorLocalPose(mesh, new int[]{-1, 0, 1}, pivots, new int[]{-1, 0, 1});
+		local.reset(new Matrix4f(), new Matrix3f());
+		local.append(zero, zero, one, true);
+		local.append(zero, zero, one, true);
+		local.append(zero, zero, one, false);
+		var staged = FloatBuffer.allocate(7 + local.values.length).position(7).put(local.values);
+		local.reset(new Matrix4f(), new Matrix3f());
+		local.append(zero, zero, one, true);
+		local.append(zero, zero, one, false);
+		local.append(zero, zero, one, true);
+		assertTrue(local.mergeVisibility(staged, 7, 2));
+		assertEquals(1, staged.get(7 + 9));
+		assertEquals(2, staged.get(7 + 19));
+		assertEquals(3, staged.get(7 + 29));
+		assertTrue(local.mergeVisibility(staged, 7, 0x8000));
+		assertEquals(0x8002, staged.get(7 + 19));
+		var before = staged.array().clone();
+		local.values[28] = .5f;
+		assertFalse(local.mergeVisibility(staged, 7, 4));
+		assertArrayEquals(before, staged.array());
 	}
 
 	@Test

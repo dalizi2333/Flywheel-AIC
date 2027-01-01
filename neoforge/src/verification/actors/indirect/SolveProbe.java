@@ -13,7 +13,7 @@ import dev.engine_room.flywheel.lib.util.ShadersModHelper;
 
 /** Test-only, after the dispatch and before culling. Never use in a performance run. */
 public final class SolveProbe {
-	private record Expected(int offset, float[] pose, byte[] status) {}
+	private record Expected(int offset, int layerMask, float[] pose, byte[] status) {}
 	private static final List<Expected> pending = new ArrayList<>();
 	private static final int[] frames = new int[2], checked = new int[2], singular = new int[2];
 	private static final float[] error = new float[2];
@@ -31,12 +31,12 @@ public final class SolveProbe {
 		}
 	}
 
-	public static void record(ActorGeometry mesh, ActorPose pose, int first) {
+	public static void record(ActorGeometry mesh, ActorPose pose, int first, int layerMask) {
 		try {
 			var local = LOCAL.get(pose);
 			if (local == null) throw new AssertionError("Unexpected CPU hierarchy");
 			int parts = mesh.partCount();
-			pending.add(new Expected(first, Arrays.copyOf((float[]) DATA.get(pose), parts * 28),
+			pending.add(new Expected(first, layerMask, Arrays.copyOf((float[]) DATA.get(pose), parts * 28),
 					Arrays.copyOf((byte[]) STATUS.get(pose), parts)));
 		} catch (ReflectiveOperationException e) {
 			throw new AssertionError(e);
@@ -70,7 +70,8 @@ public final class SolveProbe {
 		for (int slot = 0; slot < expected.status.length; ++slot) {
 			int at = slot * 28;
 			boolean visible = expected.status[slot] == 3;
-			if (visible != (gpu[at + 15] >= 0)) throw new AssertionError("Visibility mismatch at part " + slot);
+			boolean shown = gpu[at + 15] >= 0 && (expected.layerMask == 0 || ((int) gpu[at + 23] & expected.layerMask) != 0);
+			if (visible != shown) throw new AssertionError("Visibility mismatch at part " + slot + ", layer " + expected.layerMask);
 			if (!visible) continue;
 			gpu[at + 3] = gpu[at + 7] = gpu[at + 11] = 0;
 			gpu[at + 15] = 1;

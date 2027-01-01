@@ -263,6 +263,7 @@ public final class WorldActors {
 				instance.pose.set(position).translateLocal(x, y, z);
 				instance.normal.set(normal);
 				instance.first = key.palette.append(key.geometry, pose, centerLight);
+				instance.layerMask = key.palette.layerMask;
 				instance.count = key.geometry.partCount();
 				instance.setChanged();
 				return;

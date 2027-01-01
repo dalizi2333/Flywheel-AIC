@@ -26,6 +26,8 @@ public final class ActorPose {
 	private float red, green, blue, alpha;
 	private int light, overlay;
 	@Nullable ActorLocalPose locals;
+	private @Nullable Object layers;
+	private boolean lightOverride;
 	private final Matrix3f areaNormal = new Matrix3f();
 
 	/** Number of transforms in a single draw, independent of the total mesh size. */
@@ -36,7 +38,21 @@ public final class ActorPose {
 	/** Drop references to the last local rig while retaining reusable numeric storage. */
 	public void clear() {
 		locals = null;
+		layers = null;
+		lightOverride = false;
 		count = 0;
+	}
+
+	/**
+	 * Optional identity token for adjacent materials of the same actor in the same pass.
+	 * Use a fresh token per actor submission. Color, overlay and packed light stay per layer.
+	 */
+	public void layerGroup(Object token) {
+		layers = token;
+	}
+
+	@Nullable Object layerGroup() {
+		return lightOverride ? null : layers;
 	}
 
 	public void reset(int parts, float red, float green, float blue, float alpha, int light, int overlay) {
@@ -92,6 +108,7 @@ public final class ActorPose {
 	/** Keep luminous parts in their authored order without splitting the mesh or growing the palette. */
 	public void set(int slot, Matrix4fc position, Matrix3fc normal, int packedLight) {
 		set(slot, position, normal);
+		lightOverride = true;
 		int at = slot * STRIDE;
 		data[at + 19] = packedLight & 65535;
 		data[at + 23] = packedLight >>> 16;
@@ -120,6 +137,7 @@ public final class ActorPose {
 	void palette(FloatBuffer out, ActorGeometry geometry, boolean centerLight) {
 		int first = out.position();
 		out.put(data, 0, count * STRIDE);
+		boolean grouped = layerGroup() != null;
 		for (int i = 0; i < count; ++i) {
 			var sphere = geometry.parts[i].boundingSphere();
 			int at = first + i * STRIDE;
@@ -127,11 +145,34 @@ public final class ActorPose {
 			out.put(at + 7, sphere.y());
 			out.put(at + 11, sphere.z());
 			out.put(at + 15, visible(i) ? sphere.w() : -1);
+			if (grouped) out.put(at + 23, visible(i) ? 1 : 0);
 			if (centerLight && out.get(at + 19) >= 0) {
 				out.put(at + 19, out.get(at + 19) + 8);
 				out.put(at + 23, out.get(at + 23) + 8);
 			}
 		}
+	}
+
+	// With no per-part light override, ny.w is free for a 16-bit material mask.
+	// The first layer may not even have evaluated the hidden bones. Copy the
+	// second layer's own matrices and never require the two hidden sets to agree.
+	boolean mergeDisjoint(FloatBuffer out, int start, ActorGeometry geometry, int mask) {
+		for (int i = 0; i < count; ++i) {
+			if (visible(i) && out.get(start + i * STRIDE + 15) >= 0) return false;
+		}
+		for (int i = 0; i < count; ++i) {
+			if (!visible(i)) continue;
+			int src = i * STRIDE;
+			int at = start + src;
+			out.put(at, data, src, STRIDE);
+			var sphere = geometry.parts[i].boundingSphere();
+			out.put(at + 3, sphere.x());
+			out.put(at + 7, sphere.y());
+			out.put(at + 11, sphere.z());
+			out.put(at + 15, sphere.w());
+			out.put(at + 23, mask);
+		}
+		return true;
 	}
 
 	// 26.1's entity shader samples the texel center. Native Flywheel divides by

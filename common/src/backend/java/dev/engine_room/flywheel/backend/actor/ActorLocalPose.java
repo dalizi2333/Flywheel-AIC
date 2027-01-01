@@ -1,5 +1,6 @@
 package dev.engine_room.flywheel.backend.actor;
 
+import java.nio.FloatBuffer;
 import java.util.Arrays;
 
 import org.joml.Matrix3f;
@@ -124,5 +125,18 @@ public final class ActorLocalPose {
 
 	public boolean complete() {
 		return valid && next == slots.length;
+	}
+
+	// The staged record is immutable except for visibility. No probabilistic hashes.
+	boolean mergeVisibility(FloatBuffer input, int start, int mask) {
+		for (int i = 0; i < values.length; i += CHANNELS) {
+			for (int k = 0; k < CHANNELS - 1; ++k) {
+				if (values[i + k] != input.get(start + i + k)) return false;
+			}
+		}
+		for (int i = CHANNELS - 1; i < values.length; i += CHANNELS) {
+			if (values[i] != 0) input.put(start + i, input.get(start + i) + mask);
+		}
+		return true;
 	}
 }

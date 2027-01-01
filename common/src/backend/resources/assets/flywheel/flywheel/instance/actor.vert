@@ -5,7 +5,7 @@ void flw_instanceVertex(in FlwInstance i) {
     _FlwActorPart part = _flw_actorParts[i.firstPart + slot];
     // Every quad belongs to a single part. Collapse hidden primitives without
     // sending stale transforms to clip space or creating a division by zero.
-    if (part.t.w < 0.0) {
+    if (!_flw_actorVisible(part, i.layerMask)) {
         flw_vertexPos = i.pose[3];
     } else {
         vec3 p = mat3(part.x.xyz, part.y.xyz, part.z.xyz) * flw_vertexPos.xyz + part.t.xyz;

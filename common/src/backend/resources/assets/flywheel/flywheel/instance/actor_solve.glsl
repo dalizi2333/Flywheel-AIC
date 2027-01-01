@@ -60,7 +60,7 @@ void solveNode(int node, int channels, int first) {
     float radius = src[data + 9] > 0.0 ? src[node + 8] : -1.0;
     parts[first + slot] = Part(vec4(local[0], src[node + 5]), vec4(local[1], src[node + 6]),
         vec4(local[2], src[node + 7]), vec4(position, radius),
-        vec4(normal[0], -1.0), vec4(normal[1], 0.0), vec4(normal[2], singular ? 1.0 : 0.0));
+        vec4(normal[0], -1.0), vec4(normal[1], src[data + 9]), vec4(normal[2], singular ? 1.0 : 0.0));
 }
 
 void main() {

@@ -27,6 +27,11 @@ final class ActorPalette implements AutoCloseable {
 	private FloatBuffer data;
 	private int buffer;
 	private boolean live;
+	private @Nullable Object group;
+	private @Nullable ActorGeometry geometry;
+	private @Nullable ActorLocalPose locals;
+	private int groupStart, start;
+	int layerMask;
 
 	static boolean supported() {
 		return GL43C.glGetInteger(GL43C.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) > BINDING
@@ -52,6 +57,10 @@ final class ActorPalette implements AutoCloseable {
 	}
 
 	private void reset() {
+		group = null;
+		geometry = null;
+		locals = null;
+		layerMask = 0;
 		used = 0;
 		spans.clear();
 		if (data != null) data.clear();
@@ -72,6 +81,21 @@ final class ActorPalette implements AutoCloseable {
 	}
 
 	int append(ActorGeometry geometry, ActorPose pose, boolean centerLight) {
+		var token = pose.layerGroup();
+		if (token != null && token == group && this.geometry == geometry && locals == pose.locals && layerMask < 0x8000) {
+			int next = layerMask << 1;
+			if (locals == null ? pose.mergeDisjoint(data, start, geometry, next) : solver != null && solver.merge(locals, next)) {
+				layerMask = next;
+				return groupStart;
+			}
+		}
+		// A new group also handles a seventeenth layer, a distinct pose or an
+		// overlapping CPU part. None of those cases drop material submissions.
+		group = token;
+		this.geometry = geometry;
+		locals = pose.locals;
+		layerMask = token == null ? 0 : 1;
+		groupStart = used;
 		int destination = used;
 		if (pose.locals != null) {
 			if (solver == null) throw new IllegalStateException("Local pose without a solver");
@@ -83,8 +107,8 @@ final class ActorPalette implements AutoCloseable {
 				&& (spans.isEmpty() || spans.getLast().end != used)) {
 			spans.add(new Span(used, data == null ? 0 : data.position()));
 		}
-		int first = data == null ? 0 : data.position();
-		int required = first + geometry.partCount() * ActorPose.STRIDE;
+		start = data == null ? 0 : data.position();
+		int required = start + geometry.partCount() * ActorPose.STRIDE;
 		if (data == null || data.capacity() < required) {
 			int size = Math.min(capacity, Math.max(4096, Integer.highestOneBit(required - 1) * 2));
 			var next = MemoryUtil.memAllocFloat(size);
@@ -170,6 +194,7 @@ final class ActorPalette implements AutoCloseable {
 
 	@Override
 	public void close() {
+		reset();
 		if (solver != null) solver.close();
 		solver = null;
 		if (data != null) MemoryUtil.memFree(data);

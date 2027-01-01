@@ -25,7 +25,8 @@ final class ActorInstance extends ColoredLitOverlayInstance {
 					.matrix("pose", FloatRepr.FLOAT, 4)
 					.matrix("normal", FloatRepr.FLOAT, 3)
 					.scalar("firstPart", UnsignedIntegerRepr.UNSIGNED_INT)
-					.scalar("partCount", UnsignedIntegerRepr.UNSIGNED_INT)
+					.scalar("partCount", UnsignedIntegerRepr.UNSIGNED_SHORT)
+					.scalar("layerMask", UnsignedIntegerRepr.UNSIGNED_SHORT)
 					.build())
 			.writer((ptr, i) -> {
 				MemoryUtil.memPutByte(ptr, i.red);
@@ -37,7 +38,8 @@ final class ActorInstance extends ColoredLitOverlayInstance {
 				ExtraMemoryOps.putMatrix4f(ptr + 12, i.pose);
 				ExtraMemoryOps.putMatrix3f(ptr + 76, i.normal);
 				MemoryUtil.memPutInt(ptr + 112, i.first);
-				MemoryUtil.memPutInt(ptr + 116, i.count);
+				MemoryUtil.memPutShort(ptr + 116, (short) i.count);
+				MemoryUtil.memPutShort(ptr + 118, (short) i.layerMask);
 			})
 			.vertexShader(IdentifierUtil.id("instance/actor.vert"))
 			.cullShader(IdentifierUtil.id("instance/cull/actor.glsl"))
@@ -45,7 +47,7 @@ final class ActorInstance extends ColoredLitOverlayInstance {
 
 	final Matrix4f pose = new Matrix4f();
 	final Matrix3f normal = new Matrix3f();
-	int first, count;
+	int first, count, layerMask;
 
 	private ActorInstance(InstanceType<ActorInstance> type, InstanceHandle handle) {
 		super(type, handle);

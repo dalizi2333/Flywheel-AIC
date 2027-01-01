@@ -18,6 +18,7 @@ param(
     [switch] $ActorSolve,
     [switch] $ActorAuto,
     [switch] $ActorStudy,
+    [switch] $SeparateLayers,
     [switch] $StudyFrozen,
     [switch] $ProtectedActors,
     [switch] $SessionIndirect,
@@ -41,6 +42,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($StudyFrozen) { $ActorStudy = $true }
+if ($SeparateLayers -and !$ActorStudy) { throw 'Use -SeparateLayers for an actor study' }
 if ($ActorAuto) {
     if (!$ShaderPack -or $ActorStudy) { throw 'Use -ActorAuto for shader verification without any overrides' }
     $ActorPalette = $true
@@ -193,6 +195,7 @@ foreach ($role in $actorRoles) {
             $launch.args = @('-Dflywheel.actor.indirect=true', "-Dflywheel.actor.palette=$([bool]$ActorPalette)") + $launch.args
         }
         if ($StudyFrozen) { $launch.args = @('-Dactor.study.frozen=true') + $launch.args }
+        if ($SeparateLayers) { $launch.args = @('-Ddokimobs.aic.shareLayers=false') + $launch.args }
         if ($ActorSolve) {
             $launch.args = @('-Dflywheel.actor.compute=true') + $launch.args
             if (!$ActorStudy -or $StudyFrozen) { $launch.args = @('-Ddoki.verifyHierarchy=true') + $launch.args }
@@ -217,7 +220,10 @@ foreach ($role in $actorRoles) {
         $launch.args = @("-D$HostProperty=true") + $launch.args
     }
     if ($role -ne 'Server' -and $ShaderPack) {
-        if ($Mode -eq 'host') { $launch.args = @('-Dflywheel.actor.indirect=false') + $launch.args }
+        # Without Colorwheel, verify automatic fallback rather than forcing it.
+        if ($Mode -eq 'host' -and $ExpectedBackend -ne 'flywheel:off') {
+            $launch.args = @('-Dflywheel.actor.indirect=false') + $launch.args
+        }
         $launch.args = @("-Dactor.expectedBackend=$ExpectedBackend") + $launch.args
         if ($LocalAvatar -and ('RP_MODE=3' -in $PackOptions -or
                 ('NORMAL_MAPPING=true' -in $PackOptions -and 'SPECULAR_MAPPING=true' -in $PackOptions))) {

@@ -31,7 +31,7 @@ public final class ActorStudy {
 	private static int mode, index, calls, commands, layers, shadowLayers, bytes, previousCalls, previousCommands;
 	private static long started, submitted, frame;
 	private static boolean measuring;
-	private static int palette;
+	private static int palette, reused, matrixBytes;
 	private static int dispatches, jobs, computeBytes;
 	private static boolean shader;
 
@@ -59,7 +59,7 @@ public final class ActorStudy {
 	static void begin(int selected, boolean measured) {
 		mode = selected;
 		measuring = measured;
-		layers = shadowLayers = calls = commands = bytes = palette = 0;
+		layers = shadowLayers = calls = commands = bytes = palette = reused = matrixBytes = 0;
 		dispatches = jobs = computeBytes = 0;
 		submitted = 0;
 		if (!measured) return;
@@ -96,8 +96,11 @@ public final class ActorStudy {
 		}
 	}
 
-	public static void upload() {
-		if (measuring) palette++;
+	public static void upload(int mask, int parts) {
+		if (!measuring) return;
+		palette++;
+		if (mask > 1) reused++;
+		else if (mode == 2) matrixBytes += parts * 112;
 	}
 
 	public static void compute(int groups, int transferred) {
@@ -164,7 +167,9 @@ public final class ActorStudy {
 		Control.check(mode == 0 && shader || layers == actors * 2, "Unexpected layers " + layers);
 		Control.check(mode == 0 || !shader || shadowLayers == actors * 2, "Unexpected shadow layers " + shadowLayers);
 		Control.check(mode >= 2 ? palette == layers + shadowLayers : palette == 0, "Palette path drift");
-		Control.check(mode == 3 ? jobs == palette && dispatches == (shader ? 2 : 1) && computeBytes > 0 : jobs == 0,
+		boolean share = Boolean.parseBoolean(System.getProperty("dokimobs.aic.shareLayers", "true"));
+		Control.check(share ? reused * 2 == palette : reused == 0, "Layer reuse drift " + reused + "/" + palette);
+		Control.check(mode == 3 ? jobs + reused == palette && dispatches == (shader ? 2 : 1) && computeBytes > 0 : jobs == 0,
 				"Compute path drift, jobs=" + jobs + " dispatches=" + dispatches + " layers=" + palette);
 		Control.check(mode == 0 ? calls == 0 : calls > 0, "Indirect draw drift");
 		if (index > 1) Control.check(previousCalls == calls && previousCommands == commands, "Unstable draw counts");
@@ -188,10 +193,10 @@ public final class ActorStudy {
 		Arrays.sort(stage);
 		String path = mode == 3 ? "compute" : mode == 2 ? "palette" : mode == 1 ? "parts" : shader ? "eyelib" : "direct";
 		Control.LOG.info(String.format(Locale.ROOT,
-				"ACTOR_STUDY actors=%d block=%d mode=%s n=%d cpuUs=%.1f/%.1f gpuUs=%.1f/%.1f stagesUs=%.1f/%.1f mdi=%d commands=%d layers=%d shadow=%d poseInput=%d meshWrites=%d frozen=%s solves=%d jobs=%d computeBytes=%d",
+				"ACTOR_STUDY actors=%d block=%d mode=%s n=%d cpuUs=%.1f/%.1f gpuUs=%.1f/%.1f stagesUs=%.1f/%.1f mdi=%d commands=%d layers=%d shadow=%d poseInput=%d meshWrites=%d frozen=%s solves=%d jobs=%d computeBytes=%d reused=%d matrixBytes=%d",
 				actors, block, path, index, micros(cpu, 50), micros(cpu, 95), micros(gpu, 50), micros(gpu, 95),
 				micros(stage, 50), micros(stage, 95), calls, commands, layers, shadowLayers, bytes, writes.get() - meshWrites,
-				FROZEN, dispatches, jobs, computeBytes));
+				FROZEN, dispatches, jobs, computeBytes, reused, matrixBytes));
 		Control.check(meshWrites == writes.get(), "Warm actor geometry rebuilt");
 		index = 0;
 	}

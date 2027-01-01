@@ -7,7 +7,7 @@ void flw_transformBoundingSphere(in FlwInstance i, inout vec3 center, inout floa
     vec3 hi = -lo;
     for (uint slot = 0u; slot < i.partCount; ++slot) {
         _FlwActorPart part = _flw_actorParts[i.firstPart + slot];
-        if (part.t.w < 0.0) continue;
+        if (!_flw_actorVisible(part, i.layerMask)) continue;
         mat3 basis = mat3(i.pose) * mat3(part.x.xyz, part.y.xyz, part.z.xyz);
         vec3 p = basis * vec3(part.x.w, part.y.w, part.z.w) + (i.pose * vec4(part.t.xyz, 1.0)).xyz;
         mat3 rows = transpose(basis);
