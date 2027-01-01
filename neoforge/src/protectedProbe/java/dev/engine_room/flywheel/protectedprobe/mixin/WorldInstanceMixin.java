@@ -14,7 +14,7 @@ import dev.engine_room.flywheel.protectedprobe.ColorwheelCheck;
 abstract class WorldInstanceMixin {
 	@Inject(method = "safeMultiDrawElementsIndirect", at = @At("HEAD"))
 	private static void protectedProbe$before(GlProgram program, int mode, int type, int start, int end, long stride, CallbackInfo ci) {
-		ColorwheelCheck.begin(end - start);
+		ColorwheelCheck.begin(start, end, stride);
 	}
 
 	@Inject(method = "safeMultiDrawElementsIndirect", at = @At("RETURN"))

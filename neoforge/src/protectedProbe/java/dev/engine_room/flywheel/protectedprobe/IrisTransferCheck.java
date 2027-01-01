@@ -21,6 +21,7 @@ final class IrisTransferCheck {
 	private final IdentityHashMap<GpuBuffer, Boolean> buffers = new IdentityHashMap<>();
 	private final int[] ranges = new int[3], vertices = new int[3], samples = new int[3];
 	private final int[] seen = new int[3];
+	private final boolean[] indirect = new boolean[3];
 	private int visible, frames, gaps, misses, occluded, overlap, fallback, collectors, previous = -1;
 	private boolean armed;
 	private int pending, blank;
@@ -36,6 +37,7 @@ final class IrisTransferCheck {
 	}
 
 	void beginFrame() {
+		Arrays.fill(indirect, false);
 		Arrays.fill(ranges, 0);
 		Arrays.fill(vertices, 0);
 		Arrays.fill(samples, 0);
@@ -66,6 +68,16 @@ final class IrisTransferCheck {
 		ranges[i]++;
 		vertices[i] += entry.bone().indexCount / 6 * 4;
 		samples[i] += passed;
+	}
+
+	void indirect(boolean ground, int count, int passed) {
+		int i = ground ? FLOOR : PEER;
+		if (!first || ranges[i] != 0 || count != GunCheck.MARE)
+			throw new AssertionError("Unexpected or duplicate world submission");
+		indirect[i] = true;
+		ranges[i] = 1;
+		vertices[i] = count;
+		samples[i] = passed;
 	}
 
 	void collector() {
@@ -109,11 +121,12 @@ final class IrisTransferCheck {
 		int drawn = 0;
 		for (int i = 0; i < 3; i++) {
 			int count = i == HAND ? markedHand : i == FLOOR ? ground : remote;
+			int expected = indirect[i] ? 1 : 3;
 			if (first && (vertices[i] != 0 || ranges[i] != 0) && (count != GunCheck.MARE
-					|| vertices[i] != count || ranges[i] != 3)) throw new AssertionError("Partial transfer mesh");
+					|| vertices[i] != count || ranges[i] != expected)) throw new AssertionError("Partial transfer mesh");
 			if (count == 0) continue;
 			drawn |= 1 << i;
-			if (first && (count != GunCheck.MARE || ranges[i] != 3)) {
+			if (first && (count != GunCheck.MARE || ranges[i] != expected)) {
 				if (armed) fallback++;
 			} else if (samples[i] > 0) visible |= 1 << i;
 		}
@@ -151,6 +164,8 @@ final class IrisTransferCheck {
 	}
 
 	void checkpoint(int phase, int stable) {
+		if (first && !Probe.HANDOFF) ColorwheelCheck.check(phase, true);
+		if (first && phase >= 4 && Probe.has("poly-shadows")) GunIndirect.checkShadow(phase);
 		int view = expected(phase);
 		LogUtils.getLogger().info("IRIS_MOVE_PASS phase={} view={} vertices={} stable={} samples={} uploads={}",
 				phase, view, first ? GunCheck.MARE : GunCheck.ORIGINAL, stable, samples[view], buffers.size());

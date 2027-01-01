@@ -36,13 +36,13 @@ public final class PartCheck {
 	}
 
 	private static final class Frame {
-		int mask, glassSamples, lenses, brakes;
+		int mask, glassSamples, lenses, culled, brakes;
 		final int[] pieces = new int[3];
 		boolean opaque, late;
 
 		void reset() {
 			Arrays.fill(pieces, 0);
-			mask = glassSamples = lenses = brakes = 0;
+			mask = glassSamples = lenses = culled = brakes = 0;
 			opaque = late = false;
 		}
 
@@ -55,7 +55,7 @@ public final class PartCheck {
 
 		@Override public String toString() {
 			return mask + "/" + glassSamples + "/" + (late ? "glassFirst" : "opaqueFirst")
-					+ Arrays.toString(pieces) + " lenses=" + lenses;
+					+ Arrays.toString(pieces) + " lenses=" + lenses + " culled=" + culled;
 		}
 	}
 
@@ -84,6 +84,19 @@ public final class PartCheck {
 
 	static int worldGlassSamples() {
 		return WORLD.glassSamples;
+	}
+
+	static void worldLensCommand(int vertices) {
+		if (vertices <= 0 || vertices % COUNTS[3] != 0) throw new AssertionError("Unexpected indirect lens " + vertices);
+		WORLD.mask |= 8;
+		WORLD.lenses += vertices / COUNTS[3];
+		WORLD.culled += vertices / COUNTS[3];
+	}
+
+	static void worldLens(int vertices, int samples) {
+		WORLD.culled -= vertices / COUNTS[3];
+		if (vertices <= 0 || vertices % COUNTS[3] != 0 || WORLD.culled < 0) throw new AssertionError("Duplicate lens draw");
+		WORLD.glassSamples += samples;
 	}
 
 	static boolean markedHand() {

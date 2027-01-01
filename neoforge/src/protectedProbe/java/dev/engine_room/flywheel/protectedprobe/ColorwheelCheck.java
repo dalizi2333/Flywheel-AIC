@@ -1,10 +1,25 @@
 package dev.engine_room.flywheel.protectedprobe;
 
-import static org.lwjgl.opengl.GL43C.*;
+import static org.lwjgl.opengl.GL43C.GL_BUFFER_UPDATE_BARRIER_BIT;
+import static org.lwjgl.opengl.GL43C.GL_CURRENT_QUERY;
+import static org.lwjgl.opengl.GL43C.GL_DRAW_INDIRECT_BUFFER;
+import static org.lwjgl.opengl.GL43C.GL_QUERY_RESULT;
+import static org.lwjgl.opengl.GL43C.GL_SAMPLES_PASSED;
+import static org.lwjgl.opengl.GL43C.GL_TEXTURE_BINDING_2D;
+import static org.lwjgl.opengl.GL43C.glBeginQuery;
+import static org.lwjgl.opengl.GL43C.glDeleteQueries;
+import static org.lwjgl.opengl.GL43C.glEndQuery;
+import static org.lwjgl.opengl.GL43C.glGenQueries;
+import static org.lwjgl.opengl.GL43C.glGetBufferSubData;
+import static org.lwjgl.opengl.GL43C.glGetIntegeri;
+import static org.lwjgl.opengl.GL43C.glGetQueryObjecti;
+import static org.lwjgl.opengl.GL43C.glGetQueryi;
+import static org.lwjgl.opengl.GL43C.glMemoryBarrier;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.mojang.logging.LogUtils;
+import com.mojang.blaze3d.opengl.GlTexture;
 
 import dev.engine_room.flywheel.api.backend.Backend;
 import dev.engine_room.flywheel.api.backend.BackendManager;
@@ -17,6 +32,8 @@ import dev.engine_room.flywheel.lib.visual.AbstractEntityVisual;
 import dev.engine_room.flywheel.lib.visual.SimpleDynamicVisual;
 import dev.engine_room.flywheel.lib.visualization.SimpleEntityVisualizer;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Blocks;
@@ -35,8 +52,12 @@ public final class ColorwheelCheck {
 		NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, event -> calls = commands = pixels = shadows = visible = instances = 0);
 	}
 
-	public static void begin(int count) {
+	public static void begin(int start, int end, long stride) {
+		GunIndirect.begin(start, end, stride);
 		if (!installed) return;
+		int atlas = ((GlTexture) Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTexture()).glId();
+		if (glGetIntegeri(GL_TEXTURE_BINDING_2D, 0) != atlas) return;
+		int count = end - start;
 		if (ShadersModHelper.isRenderingShadowPass()) {
 			shadows += count;
 			return;
@@ -49,6 +70,7 @@ public final class ColorwheelCheck {
 	}
 
 	public static void end(int start, int end, long stride) {
+		GunIndirect.end();
 		if (query == 0) return;
 		glEndQuery(GL_SAMPLES_PASSED);
 		int samples = glGetQueryObjecti(query, GL_QUERY_RESULT);

@@ -21,6 +21,7 @@ param(
     [switch] $RequirePbrSamplers,
     [string] $IrisFixture,
     [string] $ColorwheelJar,
+    [switch] $PolyShadows,
     [string] $AvatarAsset,
     [string] $ServerSources,
     [string] $PgBin,
@@ -41,6 +42,8 @@ param(
     [switch] $Burst,
     [switch] $Retry,
     [switch] $Reuse,
+    [ValidateRange(512,16384)][int] $ServerHeapMiB = 1450,
+    [ValidateRange(512,16384)][int] $ViewerHeapMiB = 1450,
     [string] $Gradle, [string[]] $GradleArgs = @()
 )
 $ErrorActionPreference = 'Stop'
@@ -74,8 +77,11 @@ if ($Workbench -and !$Combined) { throw '-Workbench requires -Combined' }
 if ($Parts -and !$Handoff -and !$Workbench -and !($Observers -and $Instances -and !$YsmJar -and !$Tracking -and !$Cluster -and !$Realms -and !$Retry)) {
     throw '-Parts requires -Combined -Workbench or -Instances -Observers'
 }
-if ($ColorwheelJar -and (!$IrisFixture -or !$YsmJar -or !($Handoff -or ($Combined -and $Workbench)))) {
-    throw '-ColorwheelJar requires Iris, YSM and the handoff or combined workbench fixture'
+if ($ColorwheelJar -and (!$IrisFixture -or !($Handoff -or ($Combined -and $Workbench) -or ($Parts -and $Observers -and $Instances)))) {
+    throw '-ColorwheelJar requires an Iris handoff, combined workbench or gun transfer fixture'
+}
+if ($PolyShadows -and (!$ColorwheelJar -or !$Instances -or !$Observers -or $Handoff -or $Combined)) {
+    throw '-PolyShadows needs the Colorwheel gun transfer fixture with -Instances -Observers'
 }
 if ($IrisFixture -and !$Parts) { throw '-IrisFixture requires -Parts' }
 if (($Refit -or $Optics) -and (!$Parts -or $Workbench)) { throw '-Refit and -Optics require -Parts -Instances -Observers' }
@@ -230,6 +236,11 @@ if ($IrisFixture) {
         Copy-Item -LiteralPath $jar[0].FullName -Destination "$viewer/mods"
     }
     if ($ColorwheelJar) { Copy-Item -LiteralPath $ColorwheelJar -Destination "$viewer/mods/colorwheel.jar" }
+    if ($PolyShadows) {
+        # TaCZ disables poly_mesh shadows by default. Opt in on the isolated viewer only.
+        $null = New-Item -ItemType File "$base/poly-shadows"
+        @('[mesh_loader]', 'MeshPolyInShadow = true') | Add-Content -Encoding ascii "$viewer/config/tacz-client.toml"
+    }
     Copy-Item -LiteralPath "$iris/shaderpacks" -Destination "$viewer/shaderpacks" -Recurse
     $enable = if ($Handoff) { 'true' } else { 'false' }
     @("shaderPack=$pack", "enableShaders=$enable", 'disableUpdateMessage=true', 'maxShadowRenderDistance=32') |
@@ -467,31 +478,31 @@ database = "postgres"
         if ($Handoff) { $vars.FW_PROBE_INVENTORY = $inventoryPassword }
         Invoke-ClusterOperator 0
     }
-    $server = Start-ViewerProbeProcess Server -Variables $vars -Isolate
+    $server = Start-ViewerProbeProcess Server -Variables $vars -Isolate -HeapMiB $ServerHeapMiB
     $procs += $server
     if ($Cluster) {
         $vars2 = $vars.Clone()
         $vars2.FW_PROBE_SECOND = 'true'
         if ($Realms) { $vars2.FW_REALM = "probe_${test}_second" }
-        $second = Start-ViewerProbeProcess Second -Variables $vars2 -Isolate
+        $second = Start-ViewerProbeProcess Second -Variables $vars2 -Isolate -HeapMiB $ServerHeapMiB
         $procs += $second
         Wait-ProbeFiles 'second.ready'
     }
     Wait-ProbeFiles 'server.ready'
     if ($Optics -or ($Actions -and $avatar)) {
         # A drives the real scope controls. Let its window open last.
-        $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
+        $viewerB = Start-ViewerProbeProcess ViewerB -Isolate -HeapMiB $ViewerHeapMiB
         $procs += $viewerB
         Start-Sleep -Seconds 3
     }
-    $viewerA = Start-ViewerProbeProcess ViewerA -Isolate
+    $viewerA = Start-ViewerProbeProcess ViewerA -Isolate -HeapMiB $ViewerHeapMiB
     $procs += $viewerA
     if (!$Optics -and !($Actions -and $avatar)) {
-        $viewerB = Start-ViewerProbeProcess ViewerB -Isolate
+        $viewerB = Start-ViewerProbeProcess ViewerB -Isolate -HeapMiB $ViewerHeapMiB
         $procs += $viewerB
     }
     if ($threeViewers) {
-        $viewerC = Start-ViewerProbeProcess ViewerC -Isolate
+        $viewerC = Start-ViewerProbeProcess ViewerC -Isolate -HeapMiB $ViewerHeapMiB
         $procs += $viewerC
     }
     foreach ($phase in 0..$lastPhase) {
@@ -505,14 +516,14 @@ database = "postgres"
                 throw 'Unexpected ViewerB completion or receipt during the offline phase'
             }
         } elseif ($restartB -and $phase -eq $rejoinB) {
-            $viewerB = Start-ViewerProbeProcess ViewerB "Rejoin$phase" -Isolate
+            $viewerB = Start-ViewerProbeProcess ViewerB "Rejoin$phase" -Isolate -HeapMiB $ViewerHeapMiB
             $procs += $viewerB
         }
         if ((!$avatar -and !$Burst -and !$Instances -and $phase -in 3,5) -or ($Tracking -and $phase -eq 12) -or ($Reuse -and $phase -eq 8) -or ($LegacyYsmJar -and $phase -eq 4)) {
             Wait-ProbeFiles @("ViewerA.restart$phase","detached$phase") -Restart ViewerA
             Confirm-ProbeExit $viewerA
             Test-ProtectedClientFiles
-            $viewerA = Start-ViewerProbeProcess ViewerA "Rejoin$phase" -Isolate
+            $viewerA = Start-ViewerProbeProcess ViewerA "Rejoin$phase" -Isolate -HeapMiB $ViewerHeapMiB
             $procs += $viewerA
         }
         if ($Cluster -and $phase -in 3,6) {
@@ -680,22 +691,36 @@ database = "postgres"
     }
     if ($ColorwheelJar) {
         $required += 'backend=colorwheel:indirect live=1 instances=1 visible=1 calls='
+        $required += 'GUN_INDIRECT view=THIRD_PERSON_RIGHT_HAND replacement=true glass=false shadow=false vertices=5784 samples='
+        $required += 'GUN_INDIRECT_RELEASE retired='
+        if ($PolyShadows) {
+            $required += 'GUN_SHADOW_PASS phase=4 samples=', 'GUN_SHADOW_PASS phase=5 samples='
+            foreach ($view in 'GROUND','THIRD_PERSON_RIGHT_HAND') {
+                $required += "GUN_INDIRECT view=$view replacement=true glass=false shadow=true vertices=5784 samples="
+            }
+        }
+        if (!$Workbench -and !$Realms) {
+            $required += 'GUN_INDIRECT view=GROUND replacement=true glass=false shadow=false vertices=5784 samples='
+            $required += 'GUN_INDIRECT_LENS visible=true'
+        }
         foreach ($other in $servers + @("$base/ViewerB")) {
             if (Test-Path -LiteralPath "$other/mods/colorwheel.jar") { throw 'Colorwheel escaped ViewerA' }
         }
     }
     if ($IrisFixture -and $Handoff) {
-        $required += 'IRIS_PROGRAM world=true', 'IRIS_PROGRAM world=false'
+        $required += 'IRIS_PROGRAM world=false'
+        if (!$ColorwheelJar) { $required += 'IRIS_PROGRAM world=true' }
         if (!$Realms) {
             $required += 'IRIS_MOVE_PASS phase=3 view=0 vertices=5784', 'IRIS_MOVE_PASS phase=4 view=1 vertices=5784',
                 'IRIS_MOVE_PASS phase=5 view=2 vertices=5784', 'fallback=0 collector=0 blank=0 '
         }
     } elseif ($IrisFixture) {
         $required += "WORKBENCH_SHADER_TOGGLE enabled=true pack=$pack", "WORKBENCH_SHADER_TOGGLE enabled=false pack=$pack"
-        $required += 'IRIS_PROGRAM world='
+        if (!$ColorwheelJar -or !$Workbench) { $required += 'IRIS_PROGRAM world=' }
         if (!$Workbench) {
             $required += 'IRIS_UPLOAD world=false vertices=5784', 'IRIS_HAND_PASS frames=5 vertices=5784', 'IRIS_HAND_RETURN frames=5 vertices=5784'
-            $required += 'IRIS_PROGRAM world=true', 'IRIS_PROGRAM world=false'
+            $required += 'IRIS_PROGRAM world=false'
+            if (!$ColorwheelJar) { $required += 'IRIS_PROGRAM world=true' }
             foreach ($role in 'ViewerA','ViewerB') {
                 $trace = Get-Content -LiteralPath "$base/$role/$role.log"
                 $first = $role -eq 'ViewerA'
@@ -725,7 +750,11 @@ database = "postgres"
         if ($IrisFixture) {
             $menus = 4
             $additional = 7
-            $required += 'IRIS_UPLOAD world=true vertices=5784', 'WORKBENCH_SHADER_MESH hand=264 world=5784 grant=true ranges=3'
+            if ($ColorwheelJar) {
+                $required += 'WORKBENCH_SHADER_MESH hand=264 world=5784 grant=true ranges=1'
+            } else {
+                $required += 'IRIS_UPLOAD world=true vertices=5784', 'WORKBENCH_SHADER_MESH hand=264 world=5784 grant=true ranges=3'
+            }
             $required += 'WORKBENCH_SHADER_RETURN world=5784 uploads=2'
             foreach ($angle in 'FRONT','RIGHT','NEAR','LEFT','RETURN') {
                 $required += "WORKBENCH_IRIS_LENS view=$angle frames=5"

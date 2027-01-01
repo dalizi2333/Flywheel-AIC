@@ -15,6 +15,7 @@ import com.tacz.guns.client.renderer.item.ItemSkins;
 import cn.sh1rocu.tacz.compat.meshloader.render.PolyMeshGpuRenderer;
 
 import dev.engine_room.flywheel.api.skin.SkinPixels;
+import dev.engine_room.flywheel.backend.actor.ActorGeometry;
 import dev.engine_room.flywheel.backend.item.RigidPartMesh;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
@@ -62,6 +63,8 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 			if (Probe.PARTS) PartCheck.beginFrame();
 			if (OpticCheck.running()) OpticCheck.beginFrame();
 			ground = remote = plain = worldUploads = 0;
+			GunIndirect.frame();
+			indirect = false;
 			remoteKey = null;
 			lastSamples = handSamples = groundSamples = remoteSamples = 0;
 			if (transfer != null) transfer.beginFrame();
@@ -131,6 +134,33 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 			plain += count;
 			remoteSamples += samples;
 		}
+	}
+
+	private static boolean indirect;
+	private static boolean indirectWorkspace;
+
+	@Override
+	public void worldIndirect(ItemDisplayContext context, Identifier key, Identifier albedo, ActorGeometry geometry,
+			boolean replacement, int count, boolean shadow, boolean glass) {
+		if (Probe.HANDOFF && replacement) {
+			if (transfer == null) transfer = new IrisTransferCheck(true);
+			if (base == null) captureImages(ItemSkins.model(key));
+		}
+		GunIndirect.offer(context, key, albedo, geometry, replacement, count, shadow, glass);
+	}
+
+	static void indirectDraw(ItemDisplayContext context, int count, int passed) {
+		if (indirect || count != MARE || !GunIndirect.live()) throw new AssertionError("Bad world command");
+		if (transfer != null) transfer.indirect(context == ItemDisplayContext.GROUND, count, passed);
+		indirect = true;
+		indirectWorkspace |= Probe.WORKBENCH;
+		shaderRanges++;
+		shaderVertices += count;
+		shaderSamples += passed;
+	}
+
+	private static boolean fullDraw() {
+		return shaderRanges == (indirect ? 1 : 3) && shaderVertices == MARE && shaderSamples > 0;
 	}
 
 	@Override
@@ -229,7 +259,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	static boolean transferMatches(boolean first, int phase) {
 		if (!transfer.matches(phase)) return false;
 		if (!first) return matches(false, false) && worldMatches(false, phase, false);
-		return !batched && draws == 3 && uploads == 0 && worldUploads == 0 && shaderRanges == 3
+		return !batched && draws == 3 && uploads == 0 && worldUploads == 0 && fullDraw()
 				&& handTotal == (phase == 3 ? MARE : ORIGINAL)
 				&& ground == (phase == 4 ? MARE : 0) && remote == (phase == 5 ? MARE : 0)
 				&& plain == (phase == 5 ? 0 : ORIGINAL);
@@ -244,11 +274,12 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 		if (handTotal != (view == 3 ? expected : ORIGINAL) || ground != (view == 4 ? expected : 0)
 				|| remote != (view == 5 ? expected : 0) || plain != (view == 5 ? 0 : ORIGINAL)) return false;
 		if (!installed) return shaderRanges == 0 && shaderVertices == 0 && ItemSkins.model(Probe.TARGET) == null;
-		return shaderRanges == 3 && shaderVertices == MARE && shaderSamples > 0 && transfer != null
+		return fullDraw() && transfer != null
 				&& base != null && base.open() && icon.open() && ItemSkins.model(Probe.TARGET) != null;
 	}
 
 	private static boolean shaderMesh() {
+		if (indirect) return fullDraw() && GunIndirect.live() && ItemSkins.model(Probe.TARGET) != null;
 		return shaderRanges == 3 && shaderVertices == MARE && shaderSamples > 0 && shaderUploads == 1
 				&& shaderVbo != null && !shaderVbo.isClosed() && ItemSkins.model(Probe.TARGET) != null;
 	}
@@ -265,7 +296,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 
 	static boolean scoped(boolean held) {
 		if (handTotal != (held ? MARE : ORIGINAL) || (held ? plain : remote) != (held ? ORIGINAL : MARE)) return false;
-		if (Probe.SHADERS) return !batched && draws == 3 && shaderVertices == MARE && shaderRanges == 3 && shaderSamples > 0;
+		if (Probe.SHADERS) return !batched && draws == 3 && fullDraw();
 		return batched && draws == 1 && handSamples > 0 && remoteSamples > 0 && worldUploads == 0 && uploads == 0;
 	}
 
@@ -292,7 +323,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	}
 
 	static boolean shaderReturn() {
-		if (shaderVbo == null || !shaderVbo.isClosed() || shaderRanges != 0) return false;
+		if (shaderRanges != 0 || (indirectWorkspace ? GunIndirect.live() : shaderVbo == null || !shaderVbo.isClosed())) return false;
 		if (!batched || draws != 1 || vertices != ORIGINAL || remote != MARE || remoteSamples <= 0
 				|| worldUploads != 0 || ItemSkins.model(Probe.TARGET) == null) return false;
 		verifyRebuild(2);
@@ -421,6 +452,7 @@ public final class GunCheck implements PolyMeshGpuRenderer.DrawObserver {
 	}
 
 	static void released() {
+		GunIndirect.released();
 		MaterialCheck.released();
 		for (var buffer : transferBuffers)
 			if (!buffer.isClosed()) throw new AssertionError("Transfer shader VBO still open");

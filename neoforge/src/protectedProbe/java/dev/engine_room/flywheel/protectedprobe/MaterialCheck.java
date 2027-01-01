@@ -114,9 +114,12 @@ final class MaterialCheck {
 	}
 
 	static void range(int program, DrawEntry entry) {
+		range(program, entry.world() == null ? "hand" : OpticCheck.narrow() ? "scope" : entry.world().context().name());
+	}
+
+	static void range(int program, String view) {
 		if (!Probe.MATERIAL) return;
 		if (normal == null || !normal.open() || !specular.open()) throw new AssertionError("Missing live FWS2 maps");
-		String view = entry.world() == null ? "hand" : OpticCheck.narrow() ? "scope" : entry.world().context().name();
 		boolean n = bound(program, "normals", normal);
 		boolean s = bound(program, "specular", specular);
 		if (seen.add(program + ":" + view))
